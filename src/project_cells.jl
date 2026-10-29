@@ -716,8 +716,9 @@ end
 
 # Whether each candidate query cell has a module instance whose fold flags it as an outlier of its projected metacell,
 # as in `compute_outlier_certificates`. The expectation is punctuated only for the cells in `is_own_per_query_cell`,
-# which belong to their projected metacell. The loop is parallel over the projected metacells, so each metacell's module
-# UMIs are summed once. A cell with no UMIs of a module is tested like any other, with zero actual UMIs.
+# which belong to their projected metacell. A first pass over the atlas metacell columns sums each projected metacell's
+# module UMIs once. A second pass streams the candidate query cells' columns. A cell with no UMIs of a module is tested
+# like any other, with zero actual UMIs.
 function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
     query_daf::DafReader,
     atlas_daf::DafReader,
@@ -731,6 +732,7 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
 )::Vector{Bool}
     n_query_cells = length(is_candidate_per_query_cell)
     n_query_genes = axis_length(query_daf, "gene")
+    n_atlas_genes = axis_length(atlas_daf, "gene")
     n_metacells = axis_length(atlas_daf, "metacell")
 
     total_found_modules = collect_total_found_modules(;
@@ -755,98 +757,100 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
     end
 
     block_index_per_metacell = atlas_daf["@ metacell : block : index"].array
-    UMIs_per_atlas_gene_per_metacell = plain_array(get_matrix(atlas_daf, "gene", "metacell", "UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(atlas_daf, "metacell", "total_UMIs"))
+    indices_of_candidate_query_cells = findall(is_candidate_per_query_cell)
 
-    UMIs_per_query_gene_per_query_cell = plain_array(get_matrix(query_daf, "gene", "cell", "UMIs"))::SparseMatrixCSC
-    row_index_per_stored = rowvals(UMIs_per_query_gene_per_query_cell)
-    UMIs_per_stored = nonzeros(UMIs_per_query_gene_per_query_cell)
-    total_UMIs_per_query_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
+    is_projected_per_metacell = zeros(Bool, n_metacells)
+    is_projected_per_metacell[projected_metacell_index_per_query_cell[indices_of_candidate_query_cells]] .= true
+    indices_of_projected_metacells = findall(is_projected_per_metacell)
 
-    query_cell_indices_per_metacell = [Int[] for _ in 1:n_metacells]
-    for query_cell_index in findall(is_candidate_per_query_cell)
-        push!(
-            query_cell_indices_per_metacell[projected_metacell_index_per_query_cell[query_cell_index]],
-            query_cell_index,
-        )
+    UMIs_per_atlas_gene_per_metacell = get_matrix(atlas_daf, "gene", "metacell", "UMIs")
+    UMIs_per_atlas_gene_per_thread =
+        [Vector{eltype(UMIs_per_atlas_gene_per_metacell)}(undef, n_atlas_genes) for _ in 1:maxthreadid()]
+    module_UMIs_per_total_found_module_per_metacell = zeros(Float64, n_total_found_modules, n_metacells)
+
+    parallel_foreach_column(
+        UMIs_per_atlas_gene_per_metacell;
+        columns = indices_of_projected_metacells,
+        name = "module_UMIs_per_total_found_module_per_metacell",
+    ) do _, metacell_index, UMIs_per_atlas_gene_column
+        UMIs_per_atlas_gene = UMIs_per_atlas_gene_per_thread[threadid()]
+        UMIs_per_atlas_gene .= UMIs_per_atlas_gene_column
+        @inbounds for (total_found_module_index, atlas_gene_indices) in
+                      enumerate(total_found_modules.gene_indices_per_total_found_module)
+            metacell_module_UMIs = 0.0
+            for atlas_gene_index in atlas_gene_indices
+                metacell_module_UMIs += UMIs_per_atlas_gene[atlas_gene_index]
+            end
+            module_UMIs_per_total_found_module_per_metacell[total_found_module_index, metacell_index] =
+                metacell_module_UMIs
+        end
+        return nothing
     end
-    n_query_cells_per_metacell = length.(query_cell_indices_per_metacell)
 
-    metacell_module_UMIs_per_total_found_module_per_thread =
-        [Vector{Float64}(undef, n_total_found_modules) for _ in 1:maxthreadid()]
+    UMIs_per_query_gene_per_query_cell = get_matrix(query_daf, "gene", "cell", "UMIs")
+    @assert issparse(UMIs_per_query_gene_per_query_cell)
+    total_UMIs_per_query_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
     actual_UMIs_per_total_found_module_per_thread =
         [Vector{Float32}(undef, n_total_found_modules) for _ in 1:maxthreadid()]
 
     is_fold_deviant_per_query_cell = zeros(Bool, n_query_cells)
 
-    parallel_loop_wo_rng(
-        1:n_metacells;
+    parallel_foreach_column(
+        UMIs_per_query_gene_per_query_cell;
+        columns = indices_of_candidate_query_cells,
         name = "is_fold_deviant_per_query_cell",
-        weights = n_query_cells_per_metacell,
         progress = DebugProgress(
-            sum(n_query_cells_per_metacell);
+            length(indices_of_candidate_query_cells);
             group = :mcs_loops,
             desc = "is_fold_deviant_per_cell",
         ),
-    ) do metacell_index
-        query_cell_indices = query_cell_indices_per_metacell[metacell_index]
-        if isempty(query_cell_indices)
-            return nothing
-        end
-
-        metacell_module_UMIs_per_total_found_module = metacell_module_UMIs_per_total_found_module_per_thread[threadid()]
+        progress_chunk = 100,
+    ) do _, query_cell_index, UMIs_per_query_gene
         actual_UMIs_per_total_found_module = actual_UMIs_per_total_found_module_per_thread[threadid()]
-
-        @inbounds for (total_found_module_index, atlas_gene_indices) in
-                      enumerate(total_found_modules.gene_indices_per_total_found_module)
-            metacell_module_UMIs = 0.0
-            for atlas_gene_index in atlas_gene_indices
-                metacell_module_UMIs += UMIs_per_atlas_gene_per_metacell[atlas_gene_index, metacell_index]
+        actual_UMIs_per_total_found_module .= 0.0f0
+        query_gene_index_per_stored = SparseArrays.nonzeroinds(UMIs_per_query_gene)
+        UMIs_per_stored = nonzeros(UMIs_per_query_gene)
+        @inbounds for stored_index in eachindex(UMIs_per_stored)
+            UMIs = UMIs_per_stored[stored_index]
+            for total_found_module_index in
+                total_found_module_indices_per_query_gene[query_gene_index_per_stored[stored_index]]
+                actual_UMIs_per_total_found_module[total_found_module_index] += UMIs
             end
-            metacell_module_UMIs_per_total_found_module[total_found_module_index] = metacell_module_UMIs
         end
+
+        metacell_index = projected_metacell_index_per_query_cell[query_cell_index]
         metacell_total_UMIs = Float64(total_UMIs_per_metacell[metacell_index])
         metacell_block_index = block_index_per_metacell[metacell_index]
-
-        @inbounds for query_cell_index in query_cell_indices
-            actual_UMIs_per_total_found_module .= 0.0f0
-            for stored_index in nzrange(UMIs_per_query_gene_per_query_cell, query_cell_index)
-                UMIs = UMIs_per_stored[stored_index]
-                for total_found_module_index in
-                    total_found_module_indices_per_query_gene[row_index_per_stored[stored_index]]
-                    actual_UMIs_per_total_found_module[total_found_module_index] += UMIs
+        cell_total_UMIs = total_UMIs_per_query_cell[query_cell_index]
+        is_own = is_own_per_query_cell[query_cell_index]
+        if is_own
+            baseline_total_UMIs = metacell_total_UMIs - cell_total_UMIs
+        else
+            baseline_total_UMIs = metacell_total_UMIs
+        end
+        if baseline_total_UMIs > 0
+            scale = cell_total_UMIs / baseline_total_UMIs
+            @inbounds for total_found_module_index in 1:n_total_found_modules
+                actual_UMIs = actual_UMIs_per_total_found_module[total_found_module_index]
+                baseline_module_UMIs =
+                    module_UMIs_per_total_found_module_per_metacell[total_found_module_index, metacell_index]
+                if is_own
+                    baseline_module_UMIs -= actual_UMIs
                 end
-            end
-
-            cell_total_UMIs = total_UMIs_per_query_cell[query_cell_index]
-            is_own = is_own_per_query_cell[query_cell_index]
-            if is_own
-                baseline_total_UMIs = metacell_total_UMIs - cell_total_UMIs
-            else
-                baseline_total_UMIs = metacell_total_UMIs
-            end
-            if baseline_total_UMIs > 0
-                scale = cell_total_UMIs / baseline_total_UMIs
-                for total_found_module_index in 1:n_total_found_modules
-                    actual_UMIs = actual_UMIs_per_total_found_module[total_found_module_index]
-                    baseline_module_UMIs = metacell_module_UMIs_per_total_found_module[total_found_module_index]
-                    if is_own
-                        baseline_module_UMIs -= actual_UMIs
-                    end
-                    fold = outlier_fold(;
-                        actual_UMIs,
-                        expected_UMIs = baseline_module_UMIs * scale,
-                        is_native = total_found_modules.block_index_per_total_found_module[total_found_module_index] ==
-                                    metacell_block_index,
-                        min_outlier_fold,
-                        min_foreign_outlier_fold,
-                        outlier_UMIs_regularization,
-                        outlier_min_significant_UMIs,
-                    )
-                    if fold > 0
-                        is_fold_deviant_per_query_cell[query_cell_index] = true
-                        break
-                    end
+                fold = outlier_fold(;
+                    actual_UMIs,
+                    expected_UMIs = baseline_module_UMIs * scale,
+                    is_native = total_found_modules.block_index_per_total_found_module[total_found_module_index] ==
+                                metacell_block_index,
+                    min_outlier_fold,
+                    min_foreign_outlier_fold,
+                    outlier_UMIs_regularization,
+                    outlier_min_significant_UMIs,
+                )
+                if fold > 0
+                    is_fold_deviant_per_query_cell[query_cell_index] = true
+                    break
                 end
             end
         end
