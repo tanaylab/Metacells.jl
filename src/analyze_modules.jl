@@ -1182,7 +1182,7 @@ function setup_z_score_per_found_module_per_region_cell!(;  # UNTESTED
     @views std_linear_fraction_in_environment_cells_per_module =
         std_linear_fraction_in_environment_cells_per_module_per_block[:, block_index]
 
-    compute_z_score_per_found_module_per_region_cell!(;
+    compute_z_score_per_found_module_per_region_cell!(;  # NOJET
         z_score_per_found_module_per_region_cell,
         module_UMIs_per_found_module_per_region_cell,
         sparse_UMIs_per_cell_per_gene,

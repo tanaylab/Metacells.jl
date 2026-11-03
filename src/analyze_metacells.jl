@@ -362,6 +362,7 @@ $(CONTRACT)
     n_included_genes = length(index_per_included_gene)
 
     indices_of_grouped_cells = get_query(daf, "@ cell [ metacell ] : index").array
+    @assert issorted(indices_of_grouped_cells; lt = <=)
     n_grouped_cells = length(indices_of_grouped_cells)
 
     sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
@@ -399,7 +400,7 @@ $(CONTRACT)
             gene_punctuated_metacell_log_fraction_per_grouped_cell_per_thread[threadid()]
 
         # Gather this gene's cell UMIs (CSC column walk) into the cell buffer; all-zero => correlation 0.
-        any_grouped_cell_UMIs = gather_sparse_column!(
+        any_grouped_cell_UMIs = gather_sparse_column_at_sorted_rows!(
             gene_cell_log_fraction_per_grouped_cell,
             sparse_UMIs_per_cell_per_gene,
             gene_index,
@@ -525,6 +526,7 @@ $(CONTRACT)
     projected_metacell_per_cell = plain_array(get_vector(daf, "cell", "projected_metacell"))
     metacell_per_cell = plain_array(get_vector(daf, "cell", "metacell"))
     indices_of_grouped_cells = findall(projected_metacell_per_cell .!= "")
+    @assert issorted(indices_of_grouped_cells; lt = <=)
     n_grouped_cells = length(indices_of_grouped_cells)
 
     projected_metacell_index_per_grouped_cell =
@@ -569,7 +571,7 @@ $(CONTRACT)
             gene_projected_metacell_log_fraction_per_grouped_cell_per_thread[threadid()]
 
         # Gather this gene's cell UMIs (CSC column walk) into the cell buffer; all-zero => correlation 0.
-        any_grouped_cell_UMIs = gather_sparse_column!(
+        any_grouped_cell_UMIs = gather_sparse_column_at_sorted_rows!(
             gene_cell_log_fraction_per_grouped_cell,
             sparse_UMIs_per_cell_per_gene,
             gene_index,

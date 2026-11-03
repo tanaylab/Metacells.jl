@@ -2017,7 +2017,7 @@ function eject_outliers!(;  # UNTESTED
     n_blocks::Integer,
 )::OutlierCertificates
     # The cells don't change their block while their metacells are dissolved, so their z-scores are computed once.
-    block_position_per_cell, z_score_per_found_module_per_block_cell_per_block =
+    block_cell_indices_per_block, block_position_per_cell, z_score_per_found_module_per_block_cell_per_block =
         compute_z_score_per_found_module_per_block_cell_per_block(;
             block_index_per_cell,
             is_found_per_module_per_block,
@@ -2087,24 +2087,16 @@ function eject_outliers!(;  # UNTESTED
             block_index_per_sharp_metacell,
             is_dissolved_per_sharp_metacell,
             is_outlier_per_cell,
-            block_index_per_cell,
-            is_found_per_module_per_block,
-            module_index_per_gene_per_block,
-            mean_linear_fraction_in_environment_cells_per_module_per_block,
-            std_linear_fraction_in_environment_cells_per_module_per_block,
-            std_fraction_regularization_per_block,
-            sparse_UMIs_per_cell_per_gene,
-            total_UMIs_per_cell,
+            block_cell_indices_per_block,
+            z_score_per_found_module_per_block_cell_per_block,
             n_cells,
-            n_genes,
-            n_modules,
             n_blocks,
         )
     end
 end
 
-# The z-scores of the found modules of each block, of the cells of the block, and the position of each cell among its
-# block's cells (0 for cells with no block).
+# The cells of each block (in ascending order), the position of each cell among its block's cells (0 for cells with no
+# block), and the z-scores of the found modules of each block, of the cells of the block.
 function compute_z_score_per_found_module_per_block_cell_per_block(;  # UNTESTED
     block_index_per_cell::AbstractVector{<:Integer},
     is_found_per_module_per_block::AbstractMatrix{Bool},
@@ -2118,7 +2110,7 @@ function compute_z_score_per_found_module_per_block_cell_per_block(;  # UNTESTED
     n_genes::Integer,
     n_modules::Integer,
     n_blocks::Integer,
-)::Tuple{Vector{Int}, Vector{Matrix{Float32}}}
+)::Tuple{Vector{Vector{Int}}, Vector{Int}, Vector{Matrix{Float32}}}
     block_cell_indices_per_block = [Int[] for _ in 1:n_blocks]
     block_position_per_cell = zeros(Int, n_cells)
     for cell_index in 1:n_cells
@@ -2139,7 +2131,7 @@ function compute_z_score_per_found_module_per_block_cell_per_block(;  # UNTESTED
     ]
 
     # Channel pool of per-block-cell Float32 accumulators for `setup_z_score_per_found_module_per_region_cell!`'s nested
-    # parallel-over-found-modules loop, as in `relocate_dissolved_metacell_cells!`.
+    # parallel-over-found-modules loop.
     z_score_accumulator_pool = Channel{Vector{Float32}}(nthreads())
     for _ in 1:nthreads()
         put!(z_score_accumulator_pool, Vector{Float32}(undef, maximum(n_block_cells_per_block; init = 0)))
@@ -2177,7 +2169,7 @@ function compute_z_score_per_found_module_per_block_cell_per_block(;  # UNTESTED
         return nothing
     end
 
-    return block_position_per_cell, z_score_per_found_module_per_block_cell_per_block
+    return block_cell_indices_per_block, block_position_per_cell, z_score_per_found_module_per_block_cell_per_block
 end
 
 # The cells whose punctuated modules z score in their sharp metacell (see
@@ -2251,27 +2243,18 @@ function pick_dissolved_metacells(;  # UNTESTED
 end
 
 # Relocate all the cells of each dissolved metacell to the nearest surviving metacell of its block, in the
-# environment-normalized module z-score space K-means clustered the block's cells in (recomputed here via the shared
-# `setup_z_score_per_found_module_per_region_cell!`). A surviving metacell's center is the mean z-score of the cells it
-# keeps (its outliers are exactly the cells that do not belong in it, so they do not contribute), and it is updated as
-# it absorbs cells. Compacts `cells_of_sharp_metacells` and the parallel `block_index_per_sharp_metacell` to the
-# surviving metacells.
+# environment-normalized module z-score space K-means clustered the block's cells in. The cells of each block, and their
+# z-scores, are given. A surviving metacell's center is the mean z-score of the cells it keeps (its outliers are exactly
+# the cells that do not belong in it, so they do not contribute), and it is updated as it absorbs cells. Compacts
+# `cells_of_sharp_metacells` and the parallel `block_index_per_sharp_metacell` to the surviving metacells.
 function relocate_dissolved_metacell_cells!(;  # UNTESTED
     cells_of_sharp_metacells::Vector{Vector{Int}},
     block_index_per_sharp_metacell::Vector{Int},
     is_dissolved_per_sharp_metacell::BitVector,
     is_outlier_per_cell::Union{AbstractVector{Bool}, BitVector},
-    block_index_per_cell::AbstractVector{<:Integer},
-    is_found_per_module_per_block::AbstractMatrix{Bool},
-    module_index_per_gene_per_block::AbstractMatrix{<:Integer},
-    mean_linear_fraction_in_environment_cells_per_module_per_block::AbstractMatrix{<:AbstractFloat},
-    std_linear_fraction_in_environment_cells_per_module_per_block::AbstractMatrix{<:AbstractFloat},
-    std_fraction_regularization_per_block::AbstractVector{<:AbstractFloat},
-    sparse_UMIs_per_cell_per_gene::SparseMatrixCSC{<:Integer},
-    total_UMIs_per_cell::AbstractVector{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
+    z_score_per_found_module_per_block_cell_per_block::AbstractVector{<:AbstractMatrix{<:AbstractFloat}},
     n_cells::Integer,
-    n_genes::Integer,
-    n_modules::Integer,
     n_blocks::Integer,
 )::Nothing
     n_sharp_metacells = length(cells_of_sharp_metacells)
@@ -2290,19 +2273,13 @@ function relocate_dissolved_metacell_cells!(;  # UNTESTED
         for sharp_metacell_indices in sharp_metacell_indices_per_block
     ]
 
-    n_block_cells_per_block = [count(==(block_index), block_index_per_cell) for block_index in 1:n_blocks]
-    weight_per_block =
-        [has_dissolved_per_block[block_index] ? n_block_cells_per_block[block_index] : 0 for block_index in 1:n_blocks]
-    max_n_block_cells = maximum(weight_per_block)
-
-    z_score_accumulator_pool = Channel{Vector{Float32}}(nthreads())
-    for _ in 1:nthreads()
-        put!(z_score_accumulator_pool, Vector{Float32}(undef, max_n_block_cells))
-    end
+    weight_per_block = [
+        has_dissolved_per_block[block_index] ? length(block_cell_indices_per_block[block_index]) : 0 for
+        block_index in 1:n_blocks
+    ]
 
     # Parallel over the blocks that dissolved a metacell (each writes only its own cells, so the shared
-    # `sharp_metacell_index_per_cell` is not contended). The inner z-score fill is nested-parallel over the block's
-    # found modules.
+    # `sharp_metacell_index_per_cell` is not contended).
     parallel_loop_wo_rng(
         1:n_blocks;
         weights = weight_per_block,
@@ -2313,27 +2290,8 @@ function relocate_dissolved_metacell_cells!(;  # UNTESTED
             return nothing
         end
 
-        block_cell_indices = findall(==(block_index), block_index_per_cell)
-        n_block_modules = count(@view is_found_per_module_per_block[:, block_index])
-
-        is_found_per_module = falses(n_modules)
-        z_score_per_found_module_per_block_cell = Matrix{Float32}(undef, n_block_modules, length(block_cell_indices))
-        setup_z_score_per_found_module_per_region_cell!(;
-            z_score_per_found_module_per_region_cell = z_score_per_found_module_per_block_cell,
-            is_found_per_module,
-            block_index,
-            indices_of_region_cells = block_cell_indices,
-            is_found_per_module_per_block,
-            module_index_per_gene_per_block,
-            mean_linear_fraction_in_environment_cells_per_module_per_block,
-            std_linear_fraction_in_environment_cells_per_module_per_block,
-            std_fraction_regularization_per_block,
-            sparse_UMIs_per_cell_per_gene,
-            total_UMIs_per_cell,
-            z_score_accumulator_pool,
-            n_genes,
-            n_modules,
-        )
+        block_cell_indices = block_cell_indices_per_block[block_index]
+        z_score_per_found_module_per_block_cell = z_score_per_found_module_per_block_cell_per_block[block_index]
 
         # The block's metacells, as clusters of its cells - `relocate_dissolved_points!` works in the block's local
         # numbering, so map back to the global metacell indices when writing the results.
@@ -2475,12 +2433,18 @@ function build_grouped_for_prev_block(;  # UNTESTED
     is_active_per_point = Vector{Bool}(undef, n_points)
 
     # The marker UMIs of the cells are gathered into `variable_per_point_per_series`, which the loop below overwrites.
-    # The cells of each group are sorted, as `gather_sparse_column!` requires.
+    # The cells of each group are sorted, as `gather_sparse_column_at_sorted_rows!` requires.
+    first_point_index = 1
+    for n_group_points in n_points_per_group
+        last_point_index = first_point_index + n_group_points - 1
+        @assert issorted(@view(cell_indices_in_order[first_point_index:last_point_index]); lt = <=)
+        first_point_index = last_point_index + 1
+    end
     for (series_index, marker_gene_index) in enumerate(pertinent_neighborhood_marker_gene_indices)
         first_point_index = 1
         for n_group_points in n_points_per_group
             last_point_index = first_point_index + n_group_points - 1
-            @views gather_sparse_column!(
+            @views gather_sparse_column_at_sorted_rows!(
                 variable_per_point_per_series[first_point_index:last_point_index, series_index],
                 sparse_UMIs_per_cell_per_gene,
                 marker_gene_index,
