@@ -492,14 +492,8 @@ $(CONTRACT2)
 
     n_modules_per_block = plain_array(get_vector(prev_daf, "block", "n_modules"))
     max_n_block_modules = maximum(n_modules_per_block)
-    n_neighborhood_cells_per_block = [
-        sum(
-            (pre_migration_block_index_per_cell .> 0) .& getindex.(
-                Ref(is_in_neighborhood_per_other_block_per_prev_block[:, block_index]),
-                max.(pre_migration_block_index_per_cell, 1),
-            ),
-        ) for block_index in 1:n_blocks
-    ]
+    n_neighborhood_cells_per_block =
+        vec(transpose(is_in_neighborhood_per_other_block_per_prev_block) * n_cells_per_block)
     max_n_neighborhood_cells = maximum(n_neighborhood_cells_per_block)
 
     n_genes = size(module_index_per_gene_per_block, 1)
@@ -538,6 +532,7 @@ $(CONTRACT2)
         n_cells_per_block,
         n_neighborhood_cells_per_block,
         block_index_per_cell = pre_migration_block_index_per_cell,
+        block_cell_indices_per_block = pre_migration_cell_indices_per_block,
         sparse_UMIs_per_cell_per_gene,
         total_UMIs_per_cell,
         mean_metacell_cells_per_block,
@@ -725,6 +720,7 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
     n_cells_per_block::AbstractVector{<:Integer},
     n_neighborhood_cells_per_block::AbstractVector{<:Integer},
     block_index_per_cell::AbstractVector{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
     sparse_UMIs_per_cell_per_gene::SparseMatrixCSC{<:Integer},
     total_UMIs_per_cell::AbstractVector{<:Integer},
     mean_metacell_cells_per_block::AbstractVector{<:AbstractFloat},
@@ -754,7 +750,6 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
 
     z_score_per_max_module_per_max_neighborhood_cell_per_thread =
         [Matrix{Float32}(undef, max_n_block_modules, max_n_neighborhood_cells) for _ in 1:maxthreadid()]
-    is_in_neighborhood_per_cell_per_thread = [BitVector(undef, n_cells) for _ in 1:maxthreadid()]
     is_found_per_module_per_thread = [BitVector(undef, n_modules) for _ in 1:maxthreadid()]
 
     # Channel pool of per-neighborhood-cell Float32 accumulators for
@@ -789,11 +784,8 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
         ),
     ) do block_index, rng
         @views is_in_neighborhood_per_other_block = is_in_neighborhood_per_other_block_per_prev_block[:, block_index]
-        is_in_neighborhood_per_cell = is_in_neighborhood_per_cell_per_thread[threadid()]
-        is_in_neighborhood_per_cell .=
-            (block_index_per_cell .> 0) .&
-            getindex.(Ref(is_in_neighborhood_per_other_block), max.(block_index_per_cell, 1))
-        indices_of_neighborhood_cells = findall(is_in_neighborhood_per_cell)
+        indices_of_neighborhood_cells =
+            members_of_groups(block_cell_indices_per_block, is_in_neighborhood_per_other_block)
         n_neighborhood_cells = n_neighborhood_cells_per_block[block_index]
         @assert n_neighborhood_cells == length(indices_of_neighborhood_cells)
         @assert n_neighborhood_cells > 0

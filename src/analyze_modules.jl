@@ -192,12 +192,8 @@ $(CONTRACT)
     block_index_per_cell = [
         metacell_index == 0 ? 0 : block_index_per_metacell[metacell_index] for metacell_index in metacell_index_per_cell
     ]
-    n_cells_per_block = zeros(Int, n_blocks)
-    for block_index in block_index_per_cell
-        if block_index > 0
-            n_cells_per_block[block_index] += 1
-        end
-    end
+    cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
+    n_cells_per_block = length.(cell_indices_per_block)
     n_region_cells_per_block = vec(transpose(is_in_neighborhood_per_other_block_per_base_block) * n_cells_per_block)
     max_n_region_cells = maximum(n_region_cells_per_block)
     max_n_block_modules = maximum(n_modules_per_block)
@@ -225,10 +221,7 @@ $(CONTRACT)
         ),
     ) do block_index
         @views is_in_neighborhood_per_other_block = is_in_neighborhood_per_other_block_per_base_block[:, block_index]
-        indices_of_region_cells = findall(
-            (block_index_per_cell .> 0) .&
-            getindex.(Ref(is_in_neighborhood_per_other_block), max.(block_index_per_cell, 1)),
-        )
+        indices_of_region_cells = members_of_groups(cell_indices_per_block, is_in_neighborhood_per_other_block)
         n_region_cells = length(indices_of_region_cells)
         @assert n_region_cells == n_region_cells_per_block[block_index]
 
@@ -347,19 +340,13 @@ $(CONTRACT)
         plain_array(get_matrix(daf, "block", "block", "is_in_neighborhood"))
     block_index_per_cell = daf["@ cell : metacell ?? 0 : block : index"].array
 
-    n_cells, n_genes = size(sparse_UMIs_per_cell_per_gene)
+    n_genes = size(sparse_UMIs_per_cell_per_gene, 2)
     mean_linear_fraction_per_module_per_block = Matrix{Float32}(undef, n_modules, n_blocks)
     std_linear_fraction_per_module_per_block = Matrix{Float32}(undef, n_modules, n_blocks)
-    is_in_neighborhood_per_cell_per_thread = [BitVector(undef, n_cells) for _ in 1:maxthreadid()]
 
     # Per-block work iterates the cells in the block's neighborhood; weight blocks heaviest-first by that count.
-    n_cells_per_block_with_metacell = zeros(Int, n_blocks)
-    for cell_index in 1:n_cells
-        block_of_cell = block_index_per_cell[cell_index]
-        if block_of_cell > 0
-            n_cells_per_block_with_metacell[block_of_cell] += 1
-        end
-    end
+    cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
+    n_cells_per_block_with_metacell = length.(cell_indices_per_block)
     n_cells_in_neighborhood_per_block =
         vec(is_in_neighborhood_per_other_block_per_base_block' * n_cells_per_block_with_metacell)
     max_n_neighborhood_cells = maximum(n_cells_in_neighborhood_per_block)
@@ -381,12 +368,8 @@ $(CONTRACT)
         ),
         weights = n_cells_in_neighborhood_per_block,
     ) do block_index
-        is_in_neighborhood_per_cell = is_in_neighborhood_per_cell_per_thread[threadid()]
         @views is_in_neighborhood_per_other_block = is_in_neighborhood_per_other_block_per_base_block[:, block_index]
-        is_in_neighborhood_per_cell .=
-            (block_index_per_cell .> 0) .&
-            getindex.(Ref(is_in_neighborhood_per_other_block), max.(block_index_per_cell, 1))
-        indices_of_neighborhood_cells = findall(is_in_neighborhood_per_cell)
+        indices_of_neighborhood_cells = members_of_groups(cell_indices_per_block, is_in_neighborhood_per_other_block)
         n_neighborhood_cells = length(indices_of_neighborhood_cells)
         @assert n_neighborhood_cells > 0
 
@@ -522,20 +505,13 @@ $(CONTRACT)
     is_in_environment_per_metacell_per_block = plain_array(get_matrix(daf, "metacell", "block", "is_in_environment"))
     metacell_index_per_cell = daf["@ cell : metacell ?? 0 : index"].array
 
-    n_cells, n_genes = size(sparse_UMIs_per_cell_per_gene)
+    n_genes = size(sparse_UMIs_per_cell_per_gene, 2)
     mean_linear_fraction_per_module_per_block = Matrix{Float32}(undef, n_modules, n_blocks)
     std_linear_fraction_per_module_per_block = Matrix{Float32}(undef, n_modules, n_blocks)
-    is_in_environment_per_metacell_per_thread = [BitVector(undef, n_metacells) for _ in 1:maxthreadid()]
-    is_in_environment_per_cell_per_thread = [BitVector(undef, n_cells) for _ in 1:maxthreadid()]
 
     # Per-block work iterates the cells in the block's environment; weight blocks heaviest-first by that count.
-    n_cells_per_metacell = zeros(Int, n_metacells)
-    for cell_index in 1:n_cells
-        metacell_of_cell = metacell_index_per_cell[cell_index]
-        if metacell_of_cell > 0
-            n_cells_per_metacell[metacell_of_cell] += 1
-        end
-    end
+    cell_indices_per_metacell = collect_group_members(metacell_index_per_cell; n_groups = n_metacells)
+    n_cells_per_metacell = length.(cell_indices_per_metacell)
     n_cells_in_environment_per_block = vec(is_in_environment_per_metacell_per_block' * n_cells_per_metacell)
     max_n_environment_cells = maximum(n_cells_in_environment_per_block)
 
@@ -556,13 +532,8 @@ $(CONTRACT)
         ),
         weights = n_cells_in_environment_per_block,
     ) do block_index
-        is_in_environment_per_metacell = is_in_environment_per_metacell_per_thread[threadid()]
-        @views is_in_environment_per_metacell .= is_in_environment_per_metacell_per_block[:, block_index]
-        is_in_environment_per_cell = is_in_environment_per_cell_per_thread[threadid()]
-        is_in_environment_per_cell .=
-            (metacell_index_per_cell .> 0) .&
-            getindex.(Ref(is_in_environment_per_metacell), max.(metacell_index_per_cell, 1))
-        indices_of_environment_cells = findall(is_in_environment_per_cell)
+        @views is_in_environment_per_metacell = is_in_environment_per_metacell_per_block[:, block_index]
+        indices_of_environment_cells = members_of_groups(cell_indices_per_metacell, is_in_environment_per_metacell)
         n_environment_cells = length(indices_of_environment_cells)
         @assert n_environment_cells > 0
 

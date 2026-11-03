@@ -184,11 +184,12 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
         ) for _ in 1:maxthreadid()
     ]
 
+    cell_indices_per_metacell =
+        collect_group_members(metacell_index_per_cell; n_groups = size(is_in_environment_per_metacell_per_block, 1))
+
     # Reusable per-thread scratch for the rest of the per-block work, sized to the same per-block maxima. The z-scores
     # are used first for the block's lateral environment marker genes and then for its local genes; the two are never
     # needed at the same time.
-    n_cells = length(metacell_index_per_cell)
-    is_in_environment_per_cell_per_thread = [BitVector(undef, n_cells) for _ in 1:maxthreadid()]
     cluster_masks_per_thread = [ClusterMasks(; n_genes = max_n_kmeans_gene_points) for _ in 1:maxthreadid()]
     is_selected_per_gene_per_thread = [Vector{Bool}(undef, n_genes) for _ in 1:maxthreadid()]
     lateral_cluster_per_gene_per_thread = [Vector{UInt32}(undef, n_genes) for _ in 1:maxthreadid()]
@@ -225,7 +226,6 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
             kmeans_rounds,
             kmeans_buffers = kmeans_buffers_per_thread[threadid()],
             cluster_masks = cluster_masks_per_thread[threadid()],
-            is_in_environment_per_cell = is_in_environment_per_cell_per_thread[threadid()],
             is_selected_per_gene = is_selected_per_gene_per_thread[threadid()],
             lateral_cluster_per_gene = lateral_cluster_per_gene_per_thread[threadid()],
             z_score_per_max_environment_metacell_per_max_gene,
@@ -239,7 +239,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
             is_correlated_with_skeletons_in_environment_per_gene_per_block,
             is_environment_distinct_per_gene_per_block,
             log_fraction_per_metacell_per_gene,
-            metacell_index_per_cell,
+            cell_indices_per_metacell,
         )
         return nothing
     end
@@ -300,7 +300,6 @@ function compute_block_modules!(;  # UNTESTED
     kmeans_rounds::Integer,
     kmeans_buffers::Tuple{KMeansBuffers, KMeansBuffers},
     cluster_masks::ClusterMasks,
-    is_in_environment_per_cell::BitVector,
     is_selected_per_gene::AbstractVector{Bool},
     lateral_cluster_per_gene::AbstractVector{UInt32},
     z_score_per_max_environment_metacell_per_max_gene::AbstractMatrix{<:AbstractFloat},
@@ -314,7 +313,7 @@ function compute_block_modules!(;  # UNTESTED
     is_correlated_with_skeletons_in_environment_per_gene_per_block::Union{AbstractMatrix{Bool}, BitMatrix},
     is_environment_distinct_per_gene_per_block::Union{AbstractMatrix{Bool}, BitMatrix},
     log_fraction_per_metacell_per_gene::AbstractMatrix{<:AbstractFloat},
-    metacell_index_per_cell::AbstractVector{<:Integer},
+    cell_indices_per_metacell::AbstractVector{<:AbstractVector{<:Integer}},
 )::Dict{Int, Vector{Int}}
     fill!(lateral_cluster_per_gene, 0)
 
@@ -377,10 +376,7 @@ function compute_block_modules!(;  # UNTESTED
         return Matrix(kmeans_results.centers)
     end
 
-    is_in_environment_per_cell .=
-        (metacell_index_per_cell .> 0) .&
-        getindex.(Ref(is_in_environment_per_metacell), max.(metacell_index_per_cell, 1))
-    indices_of_environment_cells = findall(is_in_environment_per_cell)
+    indices_of_environment_cells = members_of_groups(cell_indices_per_metacell, is_in_environment_per_metacell)
     n_environment_cells = length(indices_of_environment_cells)
     @assert n_environment_cells > min_strong_cells
 
