@@ -443,7 +443,9 @@ $(CONTRACT2)
         zero(eltype(metacell_block_index_per_cell)),
         ifelse.(metacell_block_index_per_cell .> 0, metacell_block_index_per_cell, closest_block_index_per_cell),
     )
-    n_cells_per_block = [count(==(block_index), pre_migration_block_index_per_cell) for block_index in 1:n_blocks]
+    pre_migration_cell_indices_per_block =
+        collect_group_members(pre_migration_block_index_per_cell; n_groups = n_blocks)
+    n_cells_per_block = length.(pre_migration_cell_indices_per_block)
 
     # Floor on metacell size (in cells) needed for each block to clear `min_metacell_total_UMIs`, assuming each cell
     # contributes at the `target_cell_total_UMIs_quantile` of the block's per-cell UMI distribution.
@@ -454,7 +456,7 @@ $(CONTRACT2)
         weights = n_cells_per_block,
         progress = DebugProgress(sum(n_cells_per_block); group = :mcs_loops, desc = "target_min_cells_per_block"),
     ) do block_index
-        @views block_total_UMIs_per_cell = total_UMIs_per_cell[pre_migration_block_index_per_cell .== block_index]
+        @views block_total_UMIs_per_cell = total_UMIs_per_cell[pre_migration_cell_indices_per_block[block_index]]
         if isempty(block_total_UMIs_per_cell)
             target_min_cells_per_block[block_index] = min_cells_in_metacell
         else
@@ -557,7 +559,8 @@ $(CONTRACT2)
 
     # Post-migration blocks can have more cells than pre-migration; grow the pre-migration `kmeans_buffer_pool` if
     # needed (`kmeans_sizes_max_buffers_per_thread` is allocated once below, after the maxes are final).
-    post_migration_n_cells_per_block = [count(==(block_index), block_index_per_cell) for block_index in 1:n_blocks]
+    post_migration_cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
+    post_migration_n_cells_per_block = length.(post_migration_cell_indices_per_block)
     post_max_n_kmeans_points = maximum(post_migration_n_cells_per_block)
     post_max_n_kmeans_clusters =
         2 * maximum(
@@ -634,6 +637,7 @@ $(CONTRACT2)
         is_found_per_module_per_block,
         module_index_per_gene_per_block,
         block_index_per_cell,
+        block_cell_indices_per_block = post_migration_cell_indices_per_block,
         mean_metacell_cells_per_block,
         mean_linear_fraction_in_environment_cells_per_module_per_block,
         std_linear_fraction_in_environment_cells_per_module_per_block,
@@ -1020,6 +1024,7 @@ function compute_local_clusters(;  # UNTESTED
     is_found_per_module_per_block::AbstractMatrix{Bool},
     module_index_per_gene_per_block::AbstractMatrix{<:Integer},
     block_index_per_cell::AbstractVector{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
     mean_metacell_cells_per_block::AbstractVector{<:AbstractFloat},
     mean_linear_fraction_in_environment_cells_per_module_per_block::Maybe{AbstractMatrix{<:AbstractFloat}},
     std_linear_fraction_in_environment_cells_per_module_per_block::Maybe{AbstractMatrix{<:AbstractFloat}},
@@ -1045,14 +1050,13 @@ function compute_local_clusters(;  # UNTESTED
     solution_candidates_per_block .= nothing
     expected_n_clusters_per_block = zeros(Int, n_blocks)
 
-    n_cells_per_block = [count(==(block_index), block_index_per_cell) for block_index in 1:n_blocks]
+    n_cells_per_block = length.(block_cell_indices_per_block)
     max_n_block_cells = maximum(n_cells_per_block)
 
     n_modules_per_block = plain_array(get_vector(prev_daf, "block", "n_modules"))
     max_n_block_modules = maximum(n_modules_per_block)
 
     is_found_per_module_per_thread = [BitVector(undef, n_modules) for _ in 1:maxthreadid()]
-    is_in_block_per_cell_per_thread = [BitVector(undef, n_cells) for _ in 1:maxthreadid()]
     z_score_per_max_module_per_max_block_cell_per_thread =
         [Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:maxthreadid()]
     module_UMIs_per_max_module_per_max_block_cell_per_thread =
@@ -1083,11 +1087,8 @@ function compute_local_clusters(;  # UNTESTED
         name = "compute_local_clusters.clustering_options",
         progress = DebugProgress(sum(n_cells_per_block); group = :mcs_loops, desc = "clustering_options"),
     ) do block_index, rng
-        is_in_block_per_cell = is_in_block_per_cell_per_thread[threadid()]
-        is_in_block_per_cell .= block_index_per_cell .== block_index
-        block_cell_indices = findall(is_in_block_per_cell)
+        block_cell_indices = block_cell_indices_per_block[block_index]
         n_block_cells = n_cells_per_block[block_index]
-        @assert n_block_cells == length(block_cell_indices)
         if n_block_cells == 0
             return nothing
         end
@@ -1178,14 +1179,8 @@ function compute_local_clusters(;  # UNTESTED
         return nothing
     end
 
-    # `block_cell_indices_per_block` is constant across optimization passes (block membership is fixed by Phase 1;
-    # only cluster assignments within a block change). Same for `n_points_per_prev_block` (depends only on
-    # `prev_block_index_per_cell` and the neighborhood matrix).
-    block_cell_indices_per_block = [
-        local_clusters === nothing ? Int[] : Vector{Int}(local_clusters.block_cell_indices) for
-        local_clusters in local_clusters_per_block
-    ]
-
+    # `n_points_per_prev_block` is constant across optimization passes (it depends only on `prev_block_index_per_cell`
+    # and the neighborhood matrix).
     n_cells_per_cell_prev_block = zeros(Int, n_prev_blocks)
     for cell_index in 1:n_cells
         prev_block_of_cell = prev_block_index_per_cell[cell_index]

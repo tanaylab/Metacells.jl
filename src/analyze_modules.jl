@@ -735,12 +735,8 @@ $(CONTRACT)
     block_index_per_cell = [
         metacell_index == 0 ? 0 : block_index_per_metacell[metacell_index] for metacell_index in metacell_index_per_cell
     ]
-    n_cells_per_block = zeros(Int, n_blocks)
-    for block_index in block_index_per_cell
-        if block_index > 0
-            n_cells_per_block[block_index] += 1
-        end
-    end
+    cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
+    n_cells_per_block = length.(cell_indices_per_block)
     max_n_block_cells = maximum(n_cells_per_block)
     max_n_block_modules = maximum(n_modules_per_block)
 
@@ -769,7 +765,7 @@ $(CONTRACT)
             desc = "stats_of_euclidean_modules_cells_distance_per_metacell",
         ),
     ) do block_index
-        indices_of_block_cells = findall(block_index_per_cell .== block_index)
+        indices_of_block_cells = cell_indices_per_block[block_index]
         n_block_cells = length(indices_of_block_cells)
         if n_block_cells == 0
             return nothing
