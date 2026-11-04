@@ -956,7 +956,7 @@ function correlation_change_per_marker(  # UNTESTED
 )::Tuple{Vector{Float64}, Vector{Float64}, Vector{Float64}}
     correlation_per_gene_per_base_block = plain_array(get_matrix(daf, "gene", "base_block", property_name))
     base_correlation_per_gene_per_base_block = plain_array(get_matrix(base_daf, "gene", "base_block", property_name))
-    @assert axis_vector(daf, "base_block") == axis_vector(base_daf, "base_block")
+    @assert is_equal_array(axis_vector(daf, "base_block"), axis_vector(base_daf, "base_block"))
     n_base_blocks = size(base_correlation_per_gene_per_base_block, 2)
 
     n_markers = length(indices_of_markers)

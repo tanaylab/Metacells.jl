@@ -310,7 +310,7 @@ $(CONTRACT2)
     add_axis!(focus_daf, "metacell", name_per_metacell[is_focus_per_metacell]; overwrite)
     add_axis!(focus_daf, "cell", axis_vector(full_daf, "cell")[is_focus_per_cell]; overwrite)
     if has_axis(focus_daf, "gene")
-        @assert axis_vector(focus_daf, "gene") == axis_vector(full_daf, "gene")
+        @assert is_equal_array(axis_vector(focus_daf, "gene"), axis_vector(full_daf, "gene"))
     else
         add_axis!(focus_daf, "gene", axis_vector(full_daf, "gene"))
     end

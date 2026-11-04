@@ -1996,7 +1996,7 @@ end
 # maps each of the other repository's cells to its base block by name (the other cells being a subset of the base
 # cells).
 function base_block_index_per_other_cell(base_daf::DafReader, other_daf::DafReader)::Maybe{Vector{<:Integer}}  # UNTESTED
-    if axis_vector(base_daf, "cell") == axis_vector(other_daf, "cell")
+    if is_equal_array(axis_vector(base_daf, "cell"), axis_vector(other_daf, "cell"))
         return nothing
     end
     base_block_index_per_base_cell = get_query(base_daf, "@ cell : metacell ?? 0 : block : index").array
@@ -2251,10 +2251,10 @@ $(CONTRACT2)
 )::Nothing
     gene_fraction_regularization = Float32(gene_fraction_regularization)
 
-    @assert axis_vector(base_daf, "gene") == axis_vector(other_daf, "gene")
+    @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(other_daf, "gene"))
 
     if has_axis(other_daf, "base_block")
-        @assert axis_vector(other_daf, "base_block") == axis_vector(base_daf, "block")
+        @assert is_equal_array(axis_vector(other_daf, "base_block"), axis_vector(base_daf, "block"))
     else
         copy_axis!(source = base_daf, destination = other_daf, axis = "block", rename = "base_block"; overwrite)
     end
@@ -2363,8 +2363,8 @@ $(CONTRACT2)
     base_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    @assert axis_vector(base_daf, "gene") == axis_vector(other_daf, "gene")
-    @assert axis_vector(base_daf, "block") == axis_vector(other_daf, "base_block")
+    @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(other_daf, "gene"))
+    @assert is_equal_array(axis_vector(base_daf, "block"), axis_vector(other_daf, "base_block"))
 
     n_base_blocks = axis_length(base_daf, "block")
     n_genes = axis_length(base_daf, "gene")
@@ -2502,8 +2502,8 @@ $(CONTRACT2)
     overwrite::Bool = false,
 )::Nothing
     @assert min_changed_correlation > 0
-    @assert axis_vector(base_daf, "gene") == axis_vector(other_daf, "gene")
-    @assert axis_vector(base_daf, "block") == axis_vector(other_daf, "base_block")
+    @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(other_daf, "gene"))
+    @assert is_equal_array(axis_vector(base_daf, "block"), axis_vector(other_daf, "base_block"))
 
     n_genes = axis_length(base_daf, "gene")
     indices_of_regulator_genes = get_query(base_daf, "@ gene [ is_regulator ] : index").array
@@ -2831,10 +2831,10 @@ $(CONTRACT2)
 )::Nothing
     gene_fraction_regularization = Float32(gene_fraction_regularization)
 
-    @assert axis_vector(base_daf, "gene") == axis_vector(other_daf, "gene")
+    @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(other_daf, "gene"))
 
     if has_axis(other_daf, "base_block")
-        @assert axis_vector(other_daf, "base_block") == axis_vector(base_daf, "block")
+        @assert is_equal_array(axis_vector(other_daf, "base_block"), axis_vector(base_daf, "block"))
     else
         copy_axis!(source = base_daf, destination = other_daf, axis = "block", rename = "base_block"; overwrite)
     end
@@ -2970,10 +2970,10 @@ $(CONTRACT2)
 )::Nothing
     gene_fraction_regularization = Float32(gene_fraction_regularization)
 
-    @assert axis_vector(base_daf, "gene") == axis_vector(other_daf, "gene")
+    @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(other_daf, "gene"))
 
     if has_axis(other_daf, "base_block")
-        @assert axis_vector(other_daf, "base_block") == axis_vector(base_daf, "block")
+        @assert is_equal_array(axis_vector(other_daf, "base_block"), axis_vector(base_daf, "block"))
     else
         copy_axis!(source = base_daf, destination = other_daf, axis = "block", rename = "base_block"; overwrite)
     end
@@ -3071,8 +3071,8 @@ function log_projected_base_neighborhood_correlation_means(;  # UNTESTED
     bin::Maybe{Integer} = nothing,
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
 )::Nothing
-    @assert axis_vector(base_daf, "gene") == axis_vector(query_daf, "gene")
-    @assert axis_vector(base_daf, "gene") == axis_vector(atlas_daf, "gene")
+    @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(query_daf, "gene"))
+    @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(atlas_daf, "gene"))
 
     base_block_index_per_cell = base_block_index_per_other_cell(base_daf, query_daf)
 

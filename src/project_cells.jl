@@ -1060,7 +1060,7 @@ $(CONTRACT2)
     @assert min_neighborhood_query_cells > 1
 
     if has_axis(query_daf, "projected_block")
-        @assert axis_vector(atlas_daf, "block") == axis_vector(query_daf, "projected_block")
+        @assert is_equal_array(axis_vector(atlas_daf, "block"), axis_vector(query_daf, "projected_block"))
     else
         copy_axis!(source = atlas_daf, destination = query_daf, axis = "block", rename = "projected_block"; overwrite)
     end

@@ -3750,12 +3750,12 @@ $(CONTRACT2)
     prev_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    @assert axis_vector(other_daf, "cell") == axis_vector(prev_daf, "cell") (
+    @assert is_equal_array(axis_vector(other_daf, "cell"), axis_vector(prev_daf, "cell")) (
         "the cells differ between `other_daf` and `prev_daf`"
     )
 
     if has_axis(other_daf, "prev_block")
-        @assert axis_vector(other_daf, "prev_block") == axis_vector(prev_daf, "block")
+        @assert is_equal_array(axis_vector(other_daf, "prev_block"), axis_vector(prev_daf, "block"))
     else
         copy_axis!(source = prev_daf, destination = other_daf, axis = "block", rename = "prev_block"; overwrite)
     end
@@ -3830,10 +3830,10 @@ $(CONTRACT2)
     prev_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    @assert axis_vector(other_daf, "cell") == axis_vector(prev_daf, "cell") (
+    @assert is_equal_array(axis_vector(other_daf, "cell"), axis_vector(prev_daf, "cell")) (
         "the cells differ between `other_daf` and `prev_daf`"
     )
-    @assert axis_vector(other_daf, "type") == axis_vector(prev_daf, "type") (
+    @assert is_equal_array(axis_vector(other_daf, "type"), axis_vector(prev_daf, "type")) (
         "the types differ between `other_daf` and `prev_daf`"
     )
 
@@ -3898,10 +3898,10 @@ $(CONTRACT2)
     prev_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    @assert axis_vector(other_daf, "cell") == axis_vector(prev_daf, "cell") (
+    @assert is_equal_array(axis_vector(other_daf, "cell"), axis_vector(prev_daf, "cell")) (
         "the cells differ between `other_daf` and `prev_daf`"
     )
-    @assert axis_vector(other_daf, "type") == axis_vector(prev_daf, "type") (
+    @assert is_equal_array(axis_vector(other_daf, "type"), axis_vector(prev_daf, "type")) (
         "the types differ between `other_daf` and `prev_daf`"
     )
 
@@ -4235,9 +4235,13 @@ $(CONTRACT2)
 
     type_names = axis_vector(final_daf, "type")
     for round_daf in daf_per_round
-        @assert axis_vector(round_daf, "type") == type_names "the types differ between the round repositories"
+        @assert is_equal_array(axis_vector(round_daf, "type"), type_names) (
+            "the types differ between the round repositories"
+        )
     end
-    @assert axis_vector(output_daf, "type") == type_names "the types differ between the rounds and the output"
+    @assert is_equal_array(axis_vector(output_daf, "type"), type_names) (
+        "the types differ between the rounds and the output"
+    )
 
     # The order minimizes the total crossings over both the by-block and by-metacell type-flow matrices of each
     # transition, which (up to a constant factor) is the average of the two.
