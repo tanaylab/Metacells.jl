@@ -303,7 +303,7 @@ $(CONTRACT2)
     is_skeleton_per_gene[indices_of_skeletons[.!is_focus_per_skeleton]] .= false
 
     name_per_metacell = axis_vector(full_daf, "metacell")
-    metacell_index_per_cell = full_daf["@ cell : metacell ?? 0 : index"].array
+    metacell_index_per_cell = get_query(full_daf, "@ cell : metacell ?? 0 : index").array
     is_focus_per_cell =
         [metacell_index > 0 && is_focus_per_metacell[metacell_index] for metacell_index in metacell_index_per_cell]
 

@@ -329,7 +329,7 @@ function load_projection_atlas(;  # UNTESTED
     is_found_per_module_per_block = plain_array(get_matrix(atlas_daf, "module", "block", "is_found"))
     is_in_neighborhood_per_other_block_per_base_block =
         plain_array(get_matrix(atlas_daf, "block", "block", "is_in_neighborhood"))
-    block_index_per_metacell = Vector{Int}(atlas_daf["@ metacell : block : index"].array)
+    block_index_per_metacell = Vector{Int}(get_query(atlas_daf, "@ metacell : block : index").array)
     mean_linear_fraction_in_environment_cells_per_module_per_block =
         plain_array(get_matrix(atlas_daf, "module", "block", "mean_linear_fraction_in_environment_cells"))
     std_linear_fraction_in_environment_cells_per_module_per_block =
@@ -756,7 +756,7 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
         end
     end
 
-    block_index_per_metacell = atlas_daf["@ metacell : block : index"].array
+    block_index_per_metacell = get_query(atlas_daf, "@ metacell : block : index").array
     total_UMIs_per_metacell = plain_array(get_vector(atlas_daf, "metacell", "total_UMIs"))
     indices_of_candidate_query_cells = findall(is_candidate_per_query_cell)
 
@@ -911,8 +911,8 @@ $(CONTRACT2)
     n_genes_in_query = axis_length(query_daf, "gene")
 
     # Only the atlas marker genes are correlated (the consumed mean uses a subset); zero for non-marker genes.
-    query_included_genes = query_daf["@ gene [ ! is_excluded ]"]
-    atlas_included_genes = atlas_daf["@ gene [ is_marker ]"]
+    query_included_genes = get_query(query_daf, "@ gene [ ! is_excluded ]")
+    atlas_included_genes = get_query(atlas_daf, "@ gene [ is_marker ]")
     common_included_genes = intersect(query_included_genes, atlas_included_genes)
     n_common_included_genes = length(common_included_genes)
 
@@ -1071,8 +1071,8 @@ $(CONTRACT2)
 
     name_per_atlas_block = axis_vector(atlas_daf, "block")
     # Only the atlas marker genes are correlated (the consumed mean uses a subset); zero for non-marker genes.
-    query_included_genes = query_daf["@ gene [ ! is_excluded ]"]
-    atlas_included_genes = atlas_daf["@ gene [ is_marker ]"]
+    query_included_genes = get_query(query_daf, "@ gene [ ! is_excluded ]")
+    atlas_included_genes = get_query(atlas_daf, "@ gene [ is_marker ]")
     common_included_genes = intersect(query_included_genes, atlas_included_genes)
     n_common_included_genes = length(common_included_genes)
 

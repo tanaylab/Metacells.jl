@@ -359,7 +359,7 @@ $(CONTRACT)
     log_linear_fraction_per_skeleton_per_metacell = Matrix{Float64}(flipped(linear_fraction_per_metacell_per_skeleton))
     log_linear_fraction_per_skeleton_per_metacell .=
         log2.(log_linear_fraction_per_skeleton_per_metacell .+ gene_fraction_regularization)
-    block_index_per_metacell = daf["@ metacell : block : index"].array
+    block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
 
     n_skeletons, n_metacells = size(log_linear_fraction_per_skeleton_per_metacell)
     n_blocks = axis_length(daf, "block")
@@ -438,7 +438,7 @@ $(CONTRACT)
 )::Nothing
     rms_distance_per_metacell_per_block =
         plain_array(get_matrix(daf, "metacell", "block", "rms_euclidean_skeleton_fold_distance"))
-    block_index_per_metacell = daf["@ metacell : block : index"].array
+    block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
     n_blocks = axis_length(daf, "block")
 
     sum_squared_distance_per_block_per_block = zeros(Float64, n_blocks, n_blocks)
@@ -576,7 +576,8 @@ $(CONTRACT)
 )::Nothing
     n_blocks = axis_length(daf, "block")
 
-    closest_block_index_per_grouped_cell = daf["@ cell [ metacell ] : block.closest_by_pertinent_markers : index"].array
+    closest_block_index_per_grouped_cell =
+        get_query(daf, "@ cell [ metacell ] : block.closest_by_pertinent_markers : index").array
     original_block_index_per_grouped_cell = get_query(daf, "@ cell : metacell ?? : block : index").array
     n_grouped_cells = length(closest_block_index_per_grouped_cell)
 
@@ -623,7 +624,8 @@ $(CONTRACT)
     n_metacells = axis_length(daf, "metacell")
     n_blocks = axis_length(daf, "block")
 
-    closest_block_index_per_grouped_cell = daf["@ cell [ metacell ] : block.closest_by_pertinent_markers : index"].array
+    closest_block_index_per_grouped_cell =
+        get_query(daf, "@ cell [ metacell ] : block.closest_by_pertinent_markers : index").array
     metacell_index_per_grouped_cell = daf["@ cell [ metacell ] : metacell : index"].array
 
     confusion_per_metacell_per_block = zeros(UInt32, n_metacells, n_blocks)
@@ -1092,7 +1094,7 @@ We only consider genes which are markers in the overall population. We then call
     # Per-block work scales with the neighborhood metacell count; weight blocks heaviest-first by that count.
     is_in_neighborhood_per_other_block_per_base_block =
         plain_array(get_matrix(daf, "block", "block", "is_in_neighborhood"))
-    block_index_per_metacell = daf["@ metacell : block : index"].array
+    block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
     n_metacells_per_block = zeros(Int, n_blocks)
     for metacell_index in 1:n_metacells
         n_metacells_per_block[block_index_per_metacell[metacell_index]] += 1
@@ -1436,7 +1438,7 @@ $(CONTRACT)
     n_blocks = axis_length(daf, "block")
 
     is_lateral_per_gene = plain_array(get_vector(daf, "gene", "is_lateral"))
-    block_index_per_metacell = daf["@ metacell : block : index"].array
+    block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
     total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
     UMIs_per_gene_per_metacell = plain_array(get_matrix(daf, "gene", "metacell", "UMIs"))
     linear_fraction_per_gene_per_metacell = plain_array(get_matrix(daf, "gene", "metacell", "linear_fraction"))
@@ -1574,7 +1576,7 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene
 
     is_in_neighborhood_per_other_block_per_base_block =
         plain_array(get_matrix(daf, "block", "block", "is_in_neighborhood"))
-    block_index_per_metacell = daf["@ metacell : block : index"].array
+    block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
 
     is_correlated_with_skeleton_in_neighborhood_per_gene_per_block = zeros(Bool, n_genes, n_blocks)
 
@@ -1934,7 +1936,7 @@ $(CONTRACT)
     total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
 
     metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
-    block_index_per_cell = daf["@ cell : metacell ?? 0 : block : index"].array
+    block_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : block : index").array
 
     is_in_neighborhood_per_other_block_per_base_block =
         plain_array(get_matrix(daf, "block", "block", "is_in_neighborhood"))
@@ -1997,7 +1999,7 @@ function base_block_index_per_other_cell(base_daf::DafReader, other_daf::DafRead
     if axis_vector(base_daf, "cell") == axis_vector(other_daf, "cell")
         return nothing
     end
-    base_block_index_per_base_cell = base_daf["@ cell : metacell ?? 0 : block : index"].array
+    base_block_index_per_base_cell = get_query(base_daf, "@ cell : metacell ?? 0 : block : index").array
     return base_block_index_per_base_cell[axis_indices(base_daf, "cell", axis_vector(other_daf, "cell"))]
 end
 
@@ -2038,7 +2040,7 @@ function correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_
     # positionally. Otherwise the caller supplies each cell's base block (via a name join, when the cells are a subset
     # of the base repository - cross validation on held-out cells).
     base_block_index_per_cell = if base_block_index_per_cell === nothing
-        base_daf["@ cell : metacell ?? 0 : block : index"].array
+        get_query(base_daf, "@ cell : metacell ?? 0 : block : index").array
     else
         base_block_index_per_cell
     end
@@ -2672,8 +2674,8 @@ function base_neighborhood_cells_of_base_blocks(base_daf::DafReader, other_daf::
     n_blocks = axis_length(other_daf, "block")
     n_base_blocks = axis_length(base_daf, "block")
 
-    base_block_index_per_cell = base_daf["@ cell : metacell ?? 0 : block : index"].array
-    block_index_per_cell = other_daf["@ cell : metacell ?? 0 : block : index"].array
+    base_block_index_per_cell = get_query(base_daf, "@ cell : metacell ?? 0 : block : index").array
+    block_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : block : index").array
 
     n_cells_per_block_per_own_base_block = zeros(Int32, n_blocks, n_base_blocks)
     for (base_block_index, block_index) in zip(base_block_index_per_cell, block_index_per_cell)
@@ -3334,7 +3336,7 @@ $(CONTRACT)
         plain_array(get_matrix(daf, "block", "block", "is_in_neighborhood"))
     rms_distance_per_metacell_per_block =
         plain_array(get_matrix(daf, "metacell", "block", "rms_euclidean_skeleton_fold_distance"))
-    block_index_per_metacell = daf["@ metacell : block : index"].array
+    block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
 
     n_blocks = axis_length(daf, "block")
 

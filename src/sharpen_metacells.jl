@@ -431,7 +431,7 @@ $(CONTRACT2)
     is_found_per_module_per_block = plain_array(get_matrix(prev_daf, "module", "block", "is_found"))
     module_index_per_gene_per_block = get_query(prev_daf, "@ gene @ block :: module ?? 0 : index").array
 
-    metacell_block_index_per_cell = prev_daf["@ cell : metacell ?? 0 : block : index"].array
+    metacell_block_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : block : index").array
     is_base_outlier_per_cell = plain_array(get_vector(prev_daf, "cell", "is_base_outlier"))
     is_excluded_per_cell = plain_array(get_vector(prev_daf, "cell", "is_excluded"))
     closest_block_index_per_cell = prev_daf["@ cell : block.closest_by_pertinent_markers : index"].array
@@ -469,7 +469,7 @@ $(CONTRACT2)
     end
 
     n_metacells_per_block = plain_array(get_vector(prev_daf, "block", "n_metacells"))
-    block_index_per_metacell = prev_daf["@ metacell : block : index"].array
+    block_index_per_metacell = get_query(prev_daf, "@ metacell : block : index").array
     max_cells_dispersion_per_metacell = prev_daf["@ module @ metacell :: cells_dispersion >- Max"].array
     @assert_vector(max_cells_dispersion_per_metacell, n_prev_metacells)
 
@@ -593,7 +593,7 @@ $(CONTRACT2)
     ]
 
     # The tie-break evaluates against the previous round (prev_daf), so its blocks are the prev blocks.
-    prev_block_index_per_cell = prev_daf["@ cell : metacell ?? 0 : block : index"].array
+    prev_block_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : block : index").array
     is_in_prev_neighborhood_per_other_prev_block_per_prev_block = is_in_neighborhood_per_other_block_per_prev_block
     is_lateral_per_gene = plain_array(get_vector(prev_daf, "gene", "is_lateral"))
     is_neighborhood_marker_per_gene_per_prev_block =
@@ -3763,8 +3763,8 @@ $(CONTRACT2)
     n_blocks = axis_length(other_daf, "block")
     n_prev_blocks = axis_length(prev_daf, "block")
 
-    block_index_per_cell = other_daf["@ cell : metacell ?? 0 : block : index"].array
-    prev_block_index_per_cell = prev_daf["@ cell : metacell ?? 0 : block : index"].array
+    block_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : block : index").array
+    prev_block_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : block : index").array
 
     n_cells_per_prev_block_per_block = zeros(UInt32, n_prev_blocks, n_blocks)
     for (prev_block_index, block_index) in zip(prev_block_index_per_cell, block_index_per_cell)
@@ -3839,8 +3839,8 @@ $(CONTRACT2)
 
     n_types = axis_length(other_daf, "type")
 
-    block_type_index_per_cell = other_daf["@ cell : metacell ?? 0 : block : type ?? 0 : index"].array
-    prev_block_type_index_per_cell = prev_daf["@ cell : metacell ?? 0 : block : type ?? 0 : index"].array
+    block_type_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : block : type ?? 0 : index").array
+    prev_block_type_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : block : type ?? 0 : index").array
 
     n_cells_per_prev_block_type_per_block_type = zeros(UInt32, n_types, n_types)
     for (prev_block_type_index, block_type_index) in zip(prev_block_type_index_per_cell, block_type_index_per_cell)
@@ -3907,8 +3907,8 @@ $(CONTRACT2)
 
     n_types = axis_length(other_daf, "type")
 
-    metacell_type_index_per_cell = other_daf["@ cell : metacell ?? 0 : type ?? 0 : index"].array
-    prev_metacell_type_index_per_cell = prev_daf["@ cell : metacell ?? 0 : type ?? 0 : index"].array
+    metacell_type_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : type ?? 0 : index").array
+    prev_metacell_type_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : type ?? 0 : index").array
 
     n_cells_per_prev_metacell_type_per_metacell_type = zeros(UInt32, n_types, n_types)
     for (prev_metacell_type_index, metacell_type_index) in

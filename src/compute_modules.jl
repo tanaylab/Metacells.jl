@@ -148,7 +148,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
         plain_array(get_matrix(daf, "gene", "block", "is_correlated_with_skeleton_in_environment"))
     is_environment_distinct_per_gene_per_block =
         plain_array(get_matrix(daf, "gene", "block", "is_environment_distinct"))
-    metacell_index_per_cell = daf["@ cell : metacell ?? 0 : index"].array
+    metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
     log_fraction_per_metacell_per_gene = plain_array(get_matrix(daf, "metacell", "gene", "log_linear_fraction"))
 
     genes_indices_of_anchor_index_per_block = Vector{Dict{Int, Vector{Int}}}(undef, n_blocks)

@@ -174,8 +174,8 @@ $(CONTRACT)
     n_genes = axis_length(daf, "gene")
     name_per_block = axis_vector(daf, "block")
 
-    block_index_per_metacell = daf["@ metacell : block : index"].array
-    metacell_index_per_cell = daf["@ cell : metacell ?? 0 : index"].array
+    block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
+    metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
     module_index_per_gene_per_block = get_query(daf, "@ gene @ block :: module ?? 0 : index").array
     is_found_per_module_per_block = plain_array(get_matrix(daf, "module", "block", "is_found"))
     n_modules_per_block = plain_array(get_vector(daf, "block", "n_modules"))
@@ -338,7 +338,7 @@ $(CONTRACT)
 
     is_in_neighborhood_per_other_block_per_base_block =
         plain_array(get_matrix(daf, "block", "block", "is_in_neighborhood"))
-    block_index_per_cell = daf["@ cell : metacell ?? 0 : block : index"].array
+    block_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : block : index").array
 
     n_genes = size(sparse_UMIs_per_cell_per_gene, 2)
     mean_linear_fraction_per_module_per_block = Matrix{Float32}(undef, n_modules, n_blocks)
@@ -503,7 +503,7 @@ $(CONTRACT)
     module_index_per_gene_per_block = get_query(daf, "@ gene @ block :: module ?? 0 : index").array
 
     is_in_environment_per_metacell_per_block = plain_array(get_matrix(daf, "metacell", "block", "is_in_environment"))
-    metacell_index_per_cell = daf["@ cell : metacell ?? 0 : index"].array
+    metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
 
     n_genes = size(sparse_UMIs_per_cell_per_gene, 2)
     mean_linear_fraction_per_module_per_block = Matrix{Float32}(undef, n_modules, n_blocks)
@@ -690,8 +690,8 @@ $(CONTRACT)
     n_genes = axis_length(daf, "gene")
     name_per_block = axis_vector(daf, "block")
 
-    block_index_per_metacell = daf["@ metacell : block : index"].array
-    metacell_index_per_cell = daf["@ cell : metacell ?? 0 : index"].array
+    block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
+    metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
     module_index_per_gene_per_block = get_query(daf, "@ gene @ block :: module ?? 0 : index").array
     is_found_per_module_per_block = plain_array(get_matrix(daf, "module", "block", "is_found"))
     n_modules_per_block = plain_array(get_vector(daf, "block", "n_modules"))
@@ -996,8 +996,8 @@ $(CONTRACT)
     n_metacells = axis_length(daf, "metacell")
     n_modules = axis_length(daf, "module")
 
-    block_index_per_metacell = daf["@ metacell : block : index"].array
-    metacell_index_per_cell = daf["@ cell : metacell ?? 0 : index"].array
+    block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
+    metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
     module_index_per_gene_per_block = get_query(daf, "@ gene @ block :: module ?? 0 : index").array
     is_found_per_module_per_block = plain_array(get_matrix(daf, "module", "block", "is_found"))
 
