@@ -776,6 +776,7 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
         1:n_blocks;
         rng,
         weights = n_neighborhood_cells_per_block,
+        nesting = true,
         name = "compute_preferred_block_index_per_cell_per_block",
         progress = DebugProgress(
             sum(n_neighborhood_cells_per_block);
@@ -1076,6 +1077,7 @@ function compute_local_clusters(;  # UNTESTED
         1:n_blocks;
         rng,
         weights = n_cells_per_block,
+        nesting = true,
         name = "compute_local_clusters.clustering_options",
         progress = DebugProgress(sum(n_cells_per_block); group = :mcs_loops, desc = "clustering_options"),
     ) do block_index, rng
@@ -2127,6 +2129,7 @@ function compute_z_score_per_found_module_per_block_cell_per_block(;  # UNTESTED
     parallel_loop_wo_rng(
         1:n_blocks;
         weights = n_block_cells_per_block,
+        nesting = true,
         name = "z_score_per_found_module_per_block_cell_per_block",
         progress = DebugProgress(
             sum(n_block_cells_per_block);
@@ -4155,7 +4158,12 @@ function compute_global_flow_order_per_type(  # UNTESTED
     # than of a known total. It is shared by all the restarts, giving a single fine-grained view of the whole search.
     progress = DebugProgressUnknown(; group = :mcs_loops, desc = "global_flow_order_moves")
 
-    parallel_loop_with_rng(1:restarts; rng, name = "compute_global_flow_order_per_type") do restart_index, rng
+    parallel_loop_with_rng(
+        1:restarts;
+        rng,
+        nesting = true,
+        name = "compute_global_flow_order_per_type",
+    ) do restart_index, rng
         type_per_position = type_per_position_per_restart[restart_index]
         if restart_index == 1
             copyto!(type_per_position, seed_type_per_position)

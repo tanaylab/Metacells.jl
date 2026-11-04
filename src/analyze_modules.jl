@@ -214,6 +214,7 @@ $(CONTRACT)
     parallel_loop_wo_rng(
         1:n_blocks;
         weights = n_region_cells_per_block,
+        nesting = true,
         progress = DebugProgress(
             sum(n_region_cells_per_block);
             group = :mcs_loops,
@@ -367,6 +368,7 @@ $(CONTRACT)
             desc = "stats_of_linear_fraction_in_neighborhood_cells_per_module_per_block",
         ),
         weights = n_cells_in_neighborhood_per_block,
+        nesting = true,
     ) do block_index
         @views is_in_neighborhood_per_other_block = is_in_neighborhood_per_other_block_per_base_block[:, block_index]
         indices_of_neighborhood_cells = members_of_groups(cell_indices_per_block, is_in_neighborhood_per_other_block)
@@ -531,6 +533,7 @@ $(CONTRACT)
             desc = "stats_of_linear_fraction_in_environment_cells_per_module_per_block",
         ),
         weights = n_cells_in_environment_per_block,
+        nesting = true,
     ) do block_index
         @views is_in_environment_per_metacell = is_in_environment_per_metacell_per_block[:, block_index]
         indices_of_environment_cells = members_of_groups(cell_indices_per_metacell, is_in_environment_per_metacell)
@@ -730,6 +733,7 @@ $(CONTRACT)
     parallel_loop_wo_rng(
         1:n_blocks;
         weights = n_cells_per_block,
+        nesting = true,
         progress = DebugProgress(
             sum(n_cells_per_block);
             group = :mcs_loops,

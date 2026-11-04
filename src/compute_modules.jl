@@ -201,6 +201,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
         1:n_blocks;
         rng,
         weights = n_environment_metacells_per_block,
+        nesting = true,
         progress = DebugProgress(
             sum(n_environment_metacells_per_block);
             group = :mcs_loops,
