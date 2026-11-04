@@ -1315,11 +1315,11 @@ $(CONTRACT)
     @assert_vector(median_log_linear_fraction_per_gene, n_genes)
     median_fraction_per_gene = 2 .^ median_log_linear_fraction_per_gene .- gene_fraction_regularization
 
-    UMIs_reader_per_thread = new_column_reader_per_thread(get_matrix(daf, "gene", "metacell", "UMIs"))
+    UMIs_reader_per_thread = new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "UMIs"))
     linear_fraction_reader_per_thread =
-        new_column_reader_per_thread(get_matrix(daf, "gene", "metacell", "linear_fraction"))
+        new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "linear_fraction"))
     log_linear_fraction_reader_per_thread =
-        new_column_reader_per_thread(get_matrix(daf, "gene", "metacell", "log_linear_fraction"))
+        new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "log_linear_fraction"))
     UMIs_per_gene_per_thread = [Vector{Float32}(undef, n_genes) for _ in 1:maxthreadid()]
     linear_fraction_per_gene_per_thread = [Vector{Float64}(undef, n_genes) for _ in 1:maxthreadid()]
     total_fold_per_gene_per_thread = [Vector{Float64}(undef, n_genes) for _ in 1:maxthreadid()]

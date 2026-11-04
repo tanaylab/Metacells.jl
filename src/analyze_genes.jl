@@ -109,7 +109,7 @@ $(CONTRACT)
     n_metacells = axis_length(daf, "metacell")
     total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
     log_linear_fraction_reader_per_thread =
-        new_column_reader_per_thread(get_matrix(daf, "gene", "metacell", "log_linear_fraction"))
+        new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "log_linear_fraction"))
     UMIs_per_gene_per_thread = [Vector{Float32}(undef, n_genes) for _ in 1:maxthreadid()]
     max_range_fold_per_gene_per_thread = [fill(-Inf, n_genes) for _ in 1:maxthreadid()]
 
