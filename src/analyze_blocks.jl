@@ -55,7 +55,6 @@ using ..AnalyzeGenes
 using ..Defaults
 using ..Contracts
 
-import Base.Threads.maxthreadid
 import ..AnalyzeCells.cell_group_membership_from_block_neighborhoods
 import ..AnalyzeCells.sparse_cell_reference_correlation_per_gene_per_group!
 import ..AnalyzeGenes.fill_vector_of_is_correlated_with_skeleton_per_gene!
@@ -520,9 +519,9 @@ cell has few UMIs of each gene, so such a floor would ignore most of them. Inste
     squared_norm_per_block = vec(sum(abs2, shifted_log_linear_fraction_per_block_per_pertinent_marker; dims = 2))
     n_blocks = length(squared_norm_per_block)
 
-    score_per_block_per_thread = [Vector{Float64}(undef, n_blocks) for _ in 1:maxthreadid()]
+    score_per_block_per_worker = [Vector{Float64}(undef, n_blocks) for _ in 1:max_worker_id(n_cells)]
     @check_turbo_matrix(shifted_log_linear_fraction_per_block_per_pertinent_marker)
-    for score_per_block in score_per_block_per_thread
+    for score_per_block in score_per_block_per_worker
         @check_turbo_vector(score_per_block)
     end
 
@@ -533,7 +532,7 @@ cell has few UMIs of each gene, so such a floor would ignore most of them. Inste
         progress = DebugProgress(n_cells; group = :mcs_loops, desc = "closest_block_per_cell"),
         progress_chunk = 100,
     ) do cell_index
-        score_per_block = score_per_block_per_thread[threadid()]
+        score_per_block = score_per_block_per_worker[current_worker_id(cell_index, n_cells)]
         score_per_block .= squared_norm_per_block
         scale = 1.0 / (total_UMIs_per_cell[cell_index] * gene_fraction_regularization)
         @inbounds for stored_index in nzrange(sparse_UMIs_per_pertinent_marker_per_cell, cell_index)
@@ -718,15 +717,17 @@ $(CONTRACT)
     confusion_fraction_per_block_per_block .+= transpose(confusion_fraction_per_block_per_block)
 
     is_in_neighborhood_per_other_block_per_base_block = zeros(Bool, n_blocks, n_blocks)
-    priority_per_other_block_per_thread = [Vector{Tuple{Float32, Float32}}(undef, n_blocks) for _ in 1:maxthreadid()]
-    ordered_block_indices_per_thread = [Vector{Int}(undef, n_blocks) for _ in 1:maxthreadid()]
+    n_workers = max_worker_id(n_blocks)
+    priority_per_other_block_per_worker = [Vector{Tuple{Float32, Float32}}(undef, n_blocks) for _ in 1:n_workers]
+    ordered_block_indices_per_worker = [Vector{Int}(undef, n_blocks) for _ in 1:n_workers]
 
     parallel_loop_wo_rng(
         1:n_blocks;
         progress = DebugProgress(n_blocks; group = :mcs_loops, desc = "is_in_neighborhood_per_block_per_block"),
     ) do base_block_index
-        priority_per_other_block = priority_per_other_block_per_thread[threadid()]
-        ordered_block_indices = ordered_block_indices_per_thread[threadid()]
+        worker_id = current_worker_id(base_block_index, n_blocks)
+        priority_per_other_block = priority_per_other_block_per_worker[worker_id]
+        ordered_block_indices = ordered_block_indices_per_worker[worker_id]
         @views confusion_fraction_per_other_block = confusion_fraction_per_block_per_block[:, base_block_index]
         @views fold_distance_per_other_block =
             rms_euclidean_skeleton_fold_distance_per_block_per_block[:, base_block_index]
@@ -1315,15 +1316,17 @@ $(CONTRACT)
     @assert_vector(median_log_linear_fraction_per_gene, n_genes)
     median_fraction_per_gene = 2 .^ median_log_linear_fraction_per_gene .- gene_fraction_regularization
 
-    UMIs_reader_per_thread = new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "UMIs"))
-    linear_fraction_reader_per_thread =
-        new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "linear_fraction"))
-    log_linear_fraction_reader_per_thread =
-        new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "log_linear_fraction"))
-    UMIs_per_gene_per_thread = [Vector{Float32}(undef, n_genes) for _ in 1:maxthreadid()]
-    linear_fraction_per_gene_per_thread = [Vector{Float64}(undef, n_genes) for _ in 1:maxthreadid()]
-    total_fold_per_gene_per_thread = [Vector{Float64}(undef, n_genes) for _ in 1:maxthreadid()]
-    max_linear_fraction_per_gene_per_thread = [Vector{Float64}(undef, n_genes) for _ in 1:maxthreadid()]
+    n_workers = max_worker_id(n_blocks)
+    UMIs_reader_per_worker =
+        new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "UMIs"); n_positions = n_blocks)
+    linear_fraction_reader_per_worker =
+        new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "linear_fraction"); n_positions = n_blocks)
+    log_linear_fraction_reader_per_worker =
+        new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "log_linear_fraction"); n_positions = n_blocks)
+    UMIs_per_gene_per_worker = [Vector{Float32}(undef, n_genes) for _ in 1:n_workers]
+    linear_fraction_per_gene_per_worker = [Vector{Float64}(undef, n_genes) for _ in 1:n_workers]
+    total_fold_per_gene_per_worker = [Vector{Float64}(undef, n_genes) for _ in 1:n_workers]
+    max_linear_fraction_per_gene_per_worker = [Vector{Float64}(undef, n_genes) for _ in 1:n_workers]
 
     is_environment_distinct_per_gene_per_block = zeros(Bool, n_genes, n_blocks)
 
@@ -1337,13 +1340,14 @@ $(CONTRACT)
         ),
         weights = n_environment_metacells_per_block,
     ) do block_index
-        UMIs_reader = UMIs_reader_per_thread[threadid()]
-        linear_fraction_reader = linear_fraction_reader_per_thread[threadid()]
-        log_linear_fraction_reader = log_linear_fraction_reader_per_thread[threadid()]
-        UMIs_per_gene = UMIs_per_gene_per_thread[threadid()]
-        linear_fraction_per_gene = linear_fraction_per_gene_per_thread[threadid()]
-        total_fold_per_gene = total_fold_per_gene_per_thread[threadid()]
-        max_linear_fraction_per_gene = max_linear_fraction_per_gene_per_thread[threadid()]
+        worker_id = current_worker_id(block_index, n_blocks)
+        UMIs_reader = UMIs_reader_per_worker[worker_id]
+        linear_fraction_reader = linear_fraction_reader_per_worker[worker_id]
+        log_linear_fraction_reader = log_linear_fraction_reader_per_worker[worker_id]
+        UMIs_per_gene = UMIs_per_gene_per_worker[worker_id]
+        linear_fraction_per_gene = linear_fraction_per_gene_per_worker[worker_id]
+        total_fold_per_gene = total_fold_per_gene_per_worker[worker_id]
+        max_linear_fraction_per_gene = max_linear_fraction_per_gene_per_worker[worker_id]
 
         total_fold_per_gene .= 0
         max_linear_fraction_per_gene .= 0
@@ -1583,24 +1587,25 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene
     n_neighborhood_metacells_per_block = plain_array(get_vector(daf, "block", "n_neighborhood_metacells"))
     max_n_neighborhood_metacells = maximum(n_neighborhood_metacells_per_block)
 
-    is_in_neighborhood_per_metacell_per_thread = [BitVector(undef, n_metacells) for _ in 1:maxthreadid()]
-    tmp_per_marker_per_thread = Matrix{Float32}(undef, n_markers, maxthreadid())
-    correlation_per_skeleton_per_marker_per_thread =
-        [Matrix{Float32}(undef, n_skeletons, n_markers) for _ in 1:maxthreadid()]
-    scratch_per_max_metacell_per_skeleton_per_thread =
-        [Matrix{Float32}(undef, max_n_neighborhood_metacells, n_skeletons) for _ in 1:maxthreadid()]
-    scratch_per_max_metacell_per_marker_per_thread =
-        [Matrix{Float32}(undef, max_n_neighborhood_metacells, n_markers) for _ in 1:maxthreadid()]
-    scratch_per_skeleton_per_thread = [Vector{Float32}(undef, n_skeletons) for _ in 1:maxthreadid()]
-    scratch_per_marker_per_thread = [Vector{Float32}(undef, n_markers) for _ in 1:maxthreadid()]
-    scratch_markers_window_per_thread = [Vector{Float32}(undef, genes_correlation_window) for _ in 1:maxthreadid()]
+    is_in_neighborhood_per_metacell_per_worker = [BitVector(undef, n_metacells) for _ in 1:max_worker_id(n_blocks)]
+    tmp_per_marker_per_worker = Matrix{Float32}(undef, n_markers, max_worker_id(n_blocks))
+    correlation_per_skeleton_per_marker_per_worker =
+        [Matrix{Float32}(undef, n_skeletons, n_markers) for _ in 1:max_worker_id(n_blocks)]
+    scratch_per_max_metacell_per_skeleton_per_worker =
+        [Matrix{Float32}(undef, max_n_neighborhood_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
+    scratch_per_max_metacell_per_marker_per_worker =
+        [Matrix{Float32}(undef, max_n_neighborhood_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)]
+    scratch_per_skeleton_per_worker = [Vector{Float32}(undef, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
+    scratch_per_marker_per_worker = [Vector{Float32}(undef, n_markers) for _ in 1:max_worker_id(n_blocks)]
+    scratch_markers_window_per_worker =
+        [Vector{Float32}(undef, genes_correlation_window) for _ in 1:max_worker_id(n_blocks)]
 
-    log_fraction_per_max_neighborhood_metacell_per_skeleton_per_thread =
-        [Matrix{Float32}(undef, max_n_neighborhood_metacells, n_skeletons) for _ in 1:maxthreadid()]
-    log_fraction_per_max_neighborhood_metacell_per_marker_per_thread =
-        [Matrix{Float32}(undef, max_n_neighborhood_metacells, n_markers) for _ in 1:maxthreadid()]
-    indices_of_neighborhood_metacells_per_thread =
-        [Vector{Int}(undef, max_n_neighborhood_metacells) for _ in 1:maxthreadid()]
+    log_fraction_per_max_neighborhood_metacell_per_skeleton_per_worker =
+        [Matrix{Float32}(undef, max_n_neighborhood_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
+    log_fraction_per_max_neighborhood_metacell_per_marker_per_worker =
+        [Matrix{Float32}(undef, max_n_neighborhood_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)]
+    indices_of_neighborhood_metacells_per_worker =
+        [Vector{Int}(undef, max_n_neighborhood_metacells) for _ in 1:max_worker_id(n_blocks)]
 
     parallel_loop_wo_rng(
         1:n_blocks;
@@ -1611,24 +1616,25 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene
             desc = "is_correlated_with_skeleton_in_neighborhood_per_gene_per_block",
         ),
     ) do block_index
-        @views tmp_per_marker = tmp_per_marker_per_thread[:, threadid()]
-        correlation_per_skeleton_per_marker = correlation_per_skeleton_per_marker_per_thread[threadid()]
-        scratch_per_max_metacell_per_skeleton = scratch_per_max_metacell_per_skeleton_per_thread[threadid()]
-        scratch_per_max_metacell_per_marker = scratch_per_max_metacell_per_marker_per_thread[threadid()]
-        scratch_per_skeleton = scratch_per_skeleton_per_thread[threadid()]
-        scratch_per_marker = scratch_per_marker_per_thread[threadid()]
-        scratch_marker_window = scratch_markers_window_per_thread[threadid()]
+        worker_id = current_worker_id(block_index, n_blocks)
+        @views tmp_per_marker = tmp_per_marker_per_worker[:, worker_id]
+        correlation_per_skeleton_per_marker = correlation_per_skeleton_per_marker_per_worker[worker_id]
+        scratch_per_max_metacell_per_skeleton = scratch_per_max_metacell_per_skeleton_per_worker[worker_id]
+        scratch_per_max_metacell_per_marker = scratch_per_max_metacell_per_marker_per_worker[worker_id]
+        scratch_per_skeleton = scratch_per_skeleton_per_worker[worker_id]
+        scratch_per_marker = scratch_per_marker_per_worker[worker_id]
+        scratch_marker_window = scratch_markers_window_per_worker[worker_id]
 
         log_fraction_per_max_neighborhood_metacell_per_skeleton =
-            log_fraction_per_max_neighborhood_metacell_per_skeleton_per_thread[threadid()]
+            log_fraction_per_max_neighborhood_metacell_per_skeleton_per_worker[worker_id]
         log_fraction_per_max_neighborhood_metacell_per_marker =
-            log_fraction_per_max_neighborhood_metacell_per_marker_per_thread[threadid()]
+            log_fraction_per_max_neighborhood_metacell_per_marker_per_worker[worker_id]
 
         @views is_in_neighborhood_per_other_block = is_in_neighborhood_per_other_block_per_base_block[:, block_index]
-        is_in_neighborhood_per_metacell = is_in_neighborhood_per_metacell_per_thread[threadid()]
+        is_in_neighborhood_per_metacell = is_in_neighborhood_per_metacell_per_worker[worker_id]
         is_in_neighborhood_per_metacell .= getindex.(Ref(is_in_neighborhood_per_other_block), block_index_per_metacell)
 
-        indices_of_max_neighborhood_metacells = indices_of_neighborhood_metacells_per_thread[threadid()]
+        indices_of_max_neighborhood_metacells = indices_of_neighborhood_metacells_per_worker[worker_id]
         n_neighborhood_metacells = 0
         @foreach_true_index is_in_neighborhood_per_metacell metacell_index begin  # NOLINT
             n_neighborhood_metacells += 1
@@ -1767,24 +1773,25 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_environment_per_gene_
     n_environment_metacells_per_block = plain_array(get_vector(daf, "block", "n_environment_metacells"))
     max_n_environment_metacells = maximum(n_environment_metacells_per_block)
 
-    is_in_environment_per_metacell_per_thread = [BitVector(undef, n_metacells) for _ in 1:maxthreadid()]
-    tmp_per_marker_per_thread = Matrix{Float32}(undef, n_markers, maxthreadid())
-    correlation_per_skeleton_per_marker_per_thread =
-        [Matrix{Float32}(undef, n_skeletons, n_markers) for _ in 1:maxthreadid()]
-    scratch_per_max_metacell_per_skeleton_per_thread =
-        [Matrix{Float32}(undef, max_n_environment_metacells, n_skeletons) for _ in 1:maxthreadid()]
-    scratch_per_max_metacell_per_marker_per_thread =
-        [Matrix{Float32}(undef, max_n_environment_metacells, n_markers) for _ in 1:maxthreadid()]
-    scratch_per_skeleton_per_thread = [Vector{Float32}(undef, n_skeletons) for _ in 1:maxthreadid()]
-    scratch_per_marker_per_thread = [Vector{Float32}(undef, n_markers) for _ in 1:maxthreadid()]
-    scratch_markers_window_per_thread = [Vector{Float32}(undef, genes_correlation_window) for _ in 1:maxthreadid()]
+    is_in_environment_per_metacell_per_worker = [BitVector(undef, n_metacells) for _ in 1:max_worker_id(n_blocks)]
+    tmp_per_marker_per_worker = Matrix{Float32}(undef, n_markers, max_worker_id(n_blocks))
+    correlation_per_skeleton_per_marker_per_worker =
+        [Matrix{Float32}(undef, n_skeletons, n_markers) for _ in 1:max_worker_id(n_blocks)]
+    scratch_per_max_metacell_per_skeleton_per_worker =
+        [Matrix{Float32}(undef, max_n_environment_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
+    scratch_per_max_metacell_per_marker_per_worker =
+        [Matrix{Float32}(undef, max_n_environment_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)]
+    scratch_per_skeleton_per_worker = [Vector{Float32}(undef, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
+    scratch_per_marker_per_worker = [Vector{Float32}(undef, n_markers) for _ in 1:max_worker_id(n_blocks)]
+    scratch_markers_window_per_worker =
+        [Vector{Float32}(undef, genes_correlation_window) for _ in 1:max_worker_id(n_blocks)]
 
-    log_fraction_per_max_environment_metacell_per_skeleton_per_thread =
-        [Matrix{Float32}(undef, max_n_environment_metacells, n_skeletons) for _ in 1:maxthreadid()]
-    log_fraction_per_max_environment_metacell_per_marker_per_thread =
-        [Matrix{Float32}(undef, max_n_environment_metacells, n_markers) for _ in 1:maxthreadid()]
-    indices_of_environment_metacells_per_thread =
-        [Vector{Int}(undef, max_n_environment_metacells) for _ in 1:maxthreadid()]
+    log_fraction_per_max_environment_metacell_per_skeleton_per_worker =
+        [Matrix{Float32}(undef, max_n_environment_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
+    log_fraction_per_max_environment_metacell_per_marker_per_worker =
+        [Matrix{Float32}(undef, max_n_environment_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)]
+    indices_of_environment_metacells_per_worker =
+        [Vector{Int}(undef, max_n_environment_metacells) for _ in 1:max_worker_id(n_blocks)]
 
     parallel_loop_wo_rng(
         1:n_blocks;
@@ -1795,23 +1802,24 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_environment_per_gene_
             desc = "is_correlated_with_skeleton_in_environment_per_gene_per_block",
         ),
     ) do block_index
-        @views tmp_per_marker = tmp_per_marker_per_thread[:, threadid()]
-        correlation_per_skeleton_per_marker = correlation_per_skeleton_per_marker_per_thread[threadid()]
-        scratch_per_max_metacell_per_skeleton = scratch_per_max_metacell_per_skeleton_per_thread[threadid()]
-        scratch_per_max_metacell_per_marker = scratch_per_max_metacell_per_marker_per_thread[threadid()]
-        scratch_per_skeleton = scratch_per_skeleton_per_thread[threadid()]
-        scratch_per_marker = scratch_per_marker_per_thread[threadid()]
-        scratch_marker_window = scratch_markers_window_per_thread[threadid()]
+        worker_id = current_worker_id(block_index, n_blocks)
+        @views tmp_per_marker = tmp_per_marker_per_worker[:, worker_id]
+        correlation_per_skeleton_per_marker = correlation_per_skeleton_per_marker_per_worker[worker_id]
+        scratch_per_max_metacell_per_skeleton = scratch_per_max_metacell_per_skeleton_per_worker[worker_id]
+        scratch_per_max_metacell_per_marker = scratch_per_max_metacell_per_marker_per_worker[worker_id]
+        scratch_per_skeleton = scratch_per_skeleton_per_worker[worker_id]
+        scratch_per_marker = scratch_per_marker_per_worker[worker_id]
+        scratch_marker_window = scratch_markers_window_per_worker[worker_id]
 
         log_fraction_per_max_environment_metacell_per_skeleton =
-            log_fraction_per_max_environment_metacell_per_skeleton_per_thread[threadid()]
+            log_fraction_per_max_environment_metacell_per_skeleton_per_worker[worker_id]
         log_fraction_per_max_environment_metacell_per_marker =
-            log_fraction_per_max_environment_metacell_per_marker_per_thread[threadid()]
+            log_fraction_per_max_environment_metacell_per_marker_per_worker[worker_id]
 
-        is_in_environment_per_metacell = is_in_environment_per_metacell_per_thread[threadid()]
+        is_in_environment_per_metacell = is_in_environment_per_metacell_per_worker[worker_id]
         @views is_in_environment_per_metacell .= is_in_environment_per_metacell_per_block[:, block_index]
 
-        indices_of_max_environment_metacells = indices_of_environment_metacells_per_thread[threadid()]
+        indices_of_max_environment_metacells = indices_of_environment_metacells_per_worker[worker_id]
         n_environment_metacells = 0
         @foreach_true_index is_in_environment_per_metacell metacell_index begin  # NOLINT
             n_environment_metacells += 1

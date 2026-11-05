@@ -15,8 +15,6 @@ using SparseArrays
 using StatsBase
 using TanayLabUtilities
 
-import Base.Threads.maxthreadid
-
 using ..Contracts
 
 # Needed because of JET:
@@ -203,26 +201,28 @@ function sparse_cell_reference_correlation_per_gene_per_group!(  # UNTESTED
 
     background_cell_log_fraction = Float64(log2(gene_fraction_regularization))
 
-    active_count_per_group_per_thread = [zeros(Int, n_groups) for _ in 1:maxthreadid()]
-    sum_cell_per_group_per_thread = [zeros(Float64, n_groups) for _ in 1:maxthreadid()]
-    sum_cell_squared_per_group_per_thread = [zeros(Float64, n_groups) for _ in 1:maxthreadid()]
-    sum_cell_reference_per_group_per_thread = [zeros(Float64, n_groups) for _ in 1:maxthreadid()]
-    sum_reference_per_group_per_thread = [zeros(Float64, n_groups) for _ in 1:maxthreadid()]
-    touched_groups_per_thread = [Int[] for _ in 1:maxthreadid()]
-    reference_log_fraction_per_reference_per_thread = [zeros(Float64, n_references) for _ in 1:maxthreadid()]
+    active_count_per_group_per_worker = [zeros(Int, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_cell_per_group_per_worker = [zeros(Float64, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_cell_squared_per_group_per_worker = [zeros(Float64, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_cell_reference_per_group_per_worker = [zeros(Float64, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_reference_per_group_per_worker = [zeros(Float64, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
+    touched_groups_per_worker = [Int[] for _ in 1:max_worker_id(n_correlated_genes)]
+    reference_log_fraction_per_reference_per_worker =
+        [zeros(Float64, n_references) for _ in 1:max_worker_id(n_correlated_genes)]
 
     progress = DebugProgress(n_correlated_genes; group = :mcs_loops, desc = name)
     parallel_loop_wo_rng(1:n_correlated_genes; name, progress) do correlated_gene_index  # NOJET
+        worker_id = current_worker_id(correlated_gene_index, n_correlated_genes)
         cell_gene_index = cell_gene_index_per_correlated_gene[correlated_gene_index]
         reference_gene_index = reference_gene_index_per_correlated_gene[correlated_gene_index]
 
-        active_count_per_group = active_count_per_group_per_thread[threadid()]
-        sum_cell_per_group = sum_cell_per_group_per_thread[threadid()]
-        sum_cell_squared_per_group = sum_cell_squared_per_group_per_thread[threadid()]
-        sum_cell_reference_per_group = sum_cell_reference_per_group_per_thread[threadid()]
-        sum_reference_per_group = sum_reference_per_group_per_thread[threadid()]
-        touched_groups = touched_groups_per_thread[threadid()]
-        reference_log_fraction_per_reference = reference_log_fraction_per_reference_per_thread[threadid()]
+        active_count_per_group = active_count_per_group_per_worker[worker_id]
+        sum_cell_per_group = sum_cell_per_group_per_worker[worker_id]
+        sum_cell_squared_per_group = sum_cell_squared_per_group_per_worker[worker_id]
+        sum_cell_reference_per_group = sum_cell_reference_per_group_per_worker[worker_id]
+        sum_reference_per_group = sum_reference_per_group_per_worker[worker_id]
+        touched_groups = touched_groups_per_worker[worker_id]
+        reference_log_fraction_per_reference = reference_log_fraction_per_reference_per_worker[worker_id]
         empty!(touched_groups)
 
         # The reference (metacell) log fraction of this gene is constant per reference.
@@ -348,24 +348,29 @@ function own_block_punctuated_correlation_per_gene_per_block!(  # UNTESTED
     row_index_per_stored = rowvals(sparse_UMIs_per_cell_per_gene)
     UMIs_per_stored = nonzeros(sparse_UMIs_per_cell_per_gene)
 
-    gene_UMIs_per_cell_per_thread = [zeros(eltype(UMIs_per_stored), n_cells) for _ in 1:maxthreadid()]
-    sum_cell_per_own_block_per_thread = [zeros(Float64, n_own_blocks) for _ in 1:maxthreadid()]
-    sum_cell_squared_per_own_block_per_thread = [zeros(Float64, n_own_blocks) for _ in 1:maxthreadid()]
-    sum_metacell_per_own_block_per_thread = [zeros(Float64, n_own_blocks) for _ in 1:maxthreadid()]
-    sum_metacell_squared_per_own_block_per_thread = [zeros(Float64, n_own_blocks) for _ in 1:maxthreadid()]
-    sum_cell_metacell_per_own_block_per_thread = [zeros(Float64, n_own_blocks) for _ in 1:maxthreadid()]
-    n_cells_per_own_block_per_thread = [zeros(Int, n_own_blocks) for _ in 1:maxthreadid()]
+    gene_UMIs_per_cell_per_worker =
+        [zeros(eltype(UMIs_per_stored), n_cells) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_cell_per_own_block_per_worker = [zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_cell_squared_per_own_block_per_worker =
+        [zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_metacell_per_own_block_per_worker = [zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_metacell_squared_per_own_block_per_worker =
+        [zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_cell_metacell_per_own_block_per_worker =
+        [zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
+    n_cells_per_own_block_per_worker = [zeros(Int, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
 
     progress = DebugProgress(n_correlated_genes; group = :mcs_loops, desc = name)
     parallel_loop_wo_rng(1:n_correlated_genes; name, progress) do correlated_gene_index
+        worker_id = current_worker_id(correlated_gene_index, n_correlated_genes)
         gene_index = gene_index_per_correlated_gene[correlated_gene_index]
-        gene_UMIs_per_cell = gene_UMIs_per_cell_per_thread[threadid()]
-        sum_cell = sum_cell_per_own_block_per_thread[threadid()]
-        sum_cell_squared = sum_cell_squared_per_own_block_per_thread[threadid()]
-        sum_metacell = sum_metacell_per_own_block_per_thread[threadid()]
-        sum_metacell_squared = sum_metacell_squared_per_own_block_per_thread[threadid()]
-        sum_cell_metacell = sum_cell_metacell_per_own_block_per_thread[threadid()]
-        n_cells_per_own_block = n_cells_per_own_block_per_thread[threadid()]
+        gene_UMIs_per_cell = gene_UMIs_per_cell_per_worker[worker_id]
+        sum_cell = sum_cell_per_own_block_per_worker[worker_id]
+        sum_cell_squared = sum_cell_squared_per_own_block_per_worker[worker_id]
+        sum_metacell = sum_metacell_per_own_block_per_worker[worker_id]
+        sum_metacell_squared = sum_metacell_squared_per_own_block_per_worker[worker_id]
+        sum_cell_metacell = sum_cell_metacell_per_own_block_per_worker[worker_id]
+        n_cells_per_own_block = n_cells_per_own_block_per_worker[worker_id]
         fill!(sum_cell, 0.0)
         fill!(sum_cell_squared, 0.0)
         fill!(sum_metacell, 0.0)

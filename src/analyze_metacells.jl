@@ -35,7 +35,6 @@ using ..AnalyzeCells
 using ..Defaults
 using ..Contracts
 
-import Base.Threads.maxthreadid
 import Random.default_rng
 
 # Needed because of JET:
@@ -379,10 +378,10 @@ $(CONTRACT)
 
     correlation_between_cells_and_punctuated_metacells_per_gene = Vector{Float32}(undef, n_genes)
 
-    gene_cell_log_fraction_per_grouped_cell_per_thread =
-        [Vector{Float32}(undef, n_grouped_cells) for _ in 1:maxthreadid()]
-    gene_punctuated_metacell_log_fraction_per_grouped_cell_per_thread =
-        [Vector{Float32}(undef, n_grouped_cells) for _ in 1:maxthreadid()]
+    gene_cell_log_fraction_per_grouped_cell_per_worker =
+        [Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
+    gene_punctuated_metacell_log_fraction_per_grouped_cell_per_worker =
+        [Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
 
     parallel_loop_wo_rng(
         1:n_included_genes;
@@ -393,11 +392,12 @@ $(CONTRACT)
         ),
         progress_chunk = 100,
     ) do included_gene_position
+        worker_id = current_worker_id(included_gene_position, n_included_genes)
         gene_index = index_per_included_gene[included_gene_position]
 
-        gene_cell_log_fraction_per_grouped_cell = gene_cell_log_fraction_per_grouped_cell_per_thread[threadid()]
+        gene_cell_log_fraction_per_grouped_cell = gene_cell_log_fraction_per_grouped_cell_per_worker[worker_id]
         gene_punctuated_metacell_log_fraction_per_grouped_cell =
-            gene_punctuated_metacell_log_fraction_per_grouped_cell_per_thread[threadid()]
+            gene_punctuated_metacell_log_fraction_per_grouped_cell_per_worker[worker_id]
 
         # Gather this gene's cell UMIs (CSC column walk) into the cell buffer; all-zero => correlation 0.
         any_grouped_cell_UMIs = gather_sparse_column_at_sorted_rows!(
@@ -550,10 +550,10 @@ $(CONTRACT)
 
     correlation_between_cells_and_projected_punctuated_metacells_per_gene = Vector{Float32}(undef, n_genes)
 
-    gene_cell_log_fraction_per_grouped_cell_per_thread =
-        [Vector{Float32}(undef, n_grouped_cells) for _ in 1:maxthreadid()]
-    gene_projected_metacell_log_fraction_per_grouped_cell_per_thread =
-        [Vector{Float32}(undef, n_grouped_cells) for _ in 1:maxthreadid()]
+    gene_cell_log_fraction_per_grouped_cell_per_worker =
+        [Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
+    gene_projected_metacell_log_fraction_per_grouped_cell_per_worker =
+        [Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
 
     parallel_loop_wo_rng(
         1:n_included_genes;
@@ -564,11 +564,12 @@ $(CONTRACT)
         ),
         progress_chunk = 100,
     ) do included_gene_position
+        worker_id = current_worker_id(included_gene_position, n_included_genes)
         gene_index = index_per_included_gene[included_gene_position]
 
-        gene_cell_log_fraction_per_grouped_cell = gene_cell_log_fraction_per_grouped_cell_per_thread[threadid()]
+        gene_cell_log_fraction_per_grouped_cell = gene_cell_log_fraction_per_grouped_cell_per_worker[worker_id]
         gene_projected_metacell_log_fraction_per_grouped_cell =
-            gene_projected_metacell_log_fraction_per_grouped_cell_per_thread[threadid()]
+            gene_projected_metacell_log_fraction_per_grouped_cell_per_worker[worker_id]
 
         # Gather this gene's cell UMIs (CSC column walk) into the cell buffer; all-zero => correlation 0.
         any_grouped_cell_UMIs = gather_sparse_column_at_sorted_rows!(

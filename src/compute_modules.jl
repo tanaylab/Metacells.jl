@@ -19,7 +19,6 @@ using Serialization
 using ..AnalyzeCells
 using ..Contracts
 
-import Base.Threads.maxthreadid
 import Random.default_rng
 
 # Needed because of JET:
@@ -158,7 +157,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     # Per-block work dominates on the environment metacells (k-means + correlations); weight blocks heaviest-first.
     n_environment_metacells_per_block = vec(sum(is_in_environment_per_metacell_per_block; dims = 1))
 
-    # Reusable per-thread K-means buffers (a swap pair each), sized to the per-block maxima, so the per-block gene
+    # Reusable per-worker K-means buffers (a swap pair each), sized to the per-block maxima, so the per-block gene
     # clustering runs allocation-free instead of the allocating `Clustering.kmeans` fallback. The clustered points are
     # the block's lateral-environment-marker genes or local genes (over the environment metacell dimensions).
     max_n_environment_metacells = maximum(n_environment_metacells_per_block)
@@ -169,7 +168,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     max_n_kmeans_gene_points =
         max(maximum(n_lateral_environment_marker_genes_per_block), maximum(n_local_genes_per_block))
     kmeans_float_type = eltype(log_fraction_per_metacell_per_gene)
-    kmeans_buffers_per_thread = [
+    kmeans_buffers_per_worker = [
         (
             KMeansBuffers{kmeans_float_type}(;
                 n_dims = max_n_environment_metacells,
@@ -181,20 +180,21 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
                 max_k = max_clusters,
                 n_points = max_n_kmeans_gene_points,
             ),
-        ) for _ in 1:maxthreadid()
+        ) for _ in 1:max_worker_id(n_blocks)
     ]
 
     cell_indices_per_metacell =
         collect_group_members(metacell_index_per_cell; n_groups = size(is_in_environment_per_metacell_per_block, 1))
 
-    # Reusable per-thread scratch for the rest of the per-block work, sized to the same per-block maxima. The z-scores
+    # Reusable per-worker scratch for the rest of the per-block work, sized to the same per-block maxima. The z-scores
     # are used first for the block's lateral environment marker genes and then for its local genes; the two are never
     # needed at the same time.
-    cluster_masks_per_thread = [ClusterMasks(; n_genes = max_n_kmeans_gene_points) for _ in 1:maxthreadid()]
-    is_selected_per_gene_per_thread = [Vector{Bool}(undef, n_genes) for _ in 1:maxthreadid()]
-    lateral_cluster_per_gene_per_thread = [Vector{UInt32}(undef, n_genes) for _ in 1:maxthreadid()]
-    z_score_per_max_environment_metacell_per_max_gene_per_thread = [
-        Matrix{kmeans_float_type}(undef, max_n_environment_metacells, max_n_kmeans_gene_points) for _ in 1:maxthreadid()
+    cluster_masks_per_worker = [ClusterMasks(; n_genes = max_n_kmeans_gene_points) for _ in 1:max_worker_id(n_blocks)]
+    is_selected_per_gene_per_worker = [Vector{Bool}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
+    lateral_cluster_per_gene_per_worker = [Vector{UInt32}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
+    z_score_per_max_environment_metacell_per_max_gene_per_worker = [
+        Matrix{kmeans_float_type}(undef, max_n_environment_metacells, max_n_kmeans_gene_points) for
+        _ in 1:max_worker_id(n_blocks)
     ]
 
     parallel_loop_with_rng(
@@ -208,13 +208,14 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
             desc = "compute_blocks_modules",
         ),
     ) do block_index, rng
+        worker_id = current_worker_id(block_index, n_blocks)
         if module_status_per_gene_per_block === nothing
             module_status_per_gene = nothing
         else
             @views module_status_per_gene = module_status_per_gene_per_block[:, block_index]
         end
         z_score_per_max_environment_metacell_per_max_gene =
-            z_score_per_max_environment_metacell_per_max_gene_per_thread[threadid()]
+            z_score_per_max_environment_metacell_per_max_gene_per_worker[worker_id]
         genes_indices_of_anchor_index_per_block[block_index] = compute_block_modules!(;
             block_index,
             name_per_gene,
@@ -225,10 +226,10 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
             min_strong_UMIs,
             min_strong_cells,
             kmeans_rounds,
-            kmeans_buffers = kmeans_buffers_per_thread[threadid()],
-            cluster_masks = cluster_masks_per_thread[threadid()],
-            is_selected_per_gene = is_selected_per_gene_per_thread[threadid()],
-            lateral_cluster_per_gene = lateral_cluster_per_gene_per_thread[threadid()],
+            kmeans_buffers = kmeans_buffers_per_worker[worker_id],
+            cluster_masks = cluster_masks_per_worker[worker_id],
+            is_selected_per_gene = is_selected_per_gene_per_worker[worker_id],
+            lateral_cluster_per_gene = lateral_cluster_per_gene_per_worker[worker_id],
             z_score_per_max_environment_metacell_per_max_gene,
             rng,
             module_status_per_gene,

@@ -28,7 +28,6 @@ import ..AnalyzeModules.compute_std_fraction_regularization_per_block
 import ..AnalyzeModules.maximal_cells_dispersion_of_modules!
 import ..AnalyzeModules.setup_z_score_per_found_module_per_region_cell!
 
-import Base.Threads.maxthreadid
 import ProgressMeter.next!
 import ProgressMeter.ProgressUnknown  # NOLINT
 import Random.default_rng
@@ -513,8 +512,8 @@ $(CONTRACT2)
     # Channel pool of `KMeansBuffers` for `kmeans_in_rounds`'s nested parallel rounds, shared across
     # `compute_preferred_block_index_per_cell_per_block` and `compute_local_clusters` (which run sequentially below).
     # One buffer per thread is sufficient because nested parallel rounds are bounded by Julia's thread pool.
-    kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(maxthreadid())
-    for _ in 1:maxthreadid()
+    kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(N_TASK_THREADS)
+    for _ in 1:N_TASK_THREADS
         put!(
             kmeans_buffer_pool,
             KMeansBuffers{Float32}(;
@@ -553,7 +552,7 @@ $(CONTRACT2)
     )
 
     # Post-migration blocks can have more cells than pre-migration; grow the pre-migration `kmeans_buffer_pool` if
-    # needed (`kmeans_sizes_max_buffers_per_thread` is allocated once below, after the maxes are final).
+    # needed (`kmeans_sizes_max_buffers_per_worker` is allocated once below, after the maxes are final).
     post_migration_cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
     post_migration_n_cells_per_block = length.(post_migration_cell_indices_per_block)
     post_max_n_kmeans_points = maximum(post_migration_n_cells_per_block)
@@ -570,8 +569,8 @@ $(CONTRACT2)
         # The pool holds references to the old (smaller) buffers. Rebuild to match the new maxes. Only fires when at
         # least one of the maxes actually grew (gated by the surrounding `if`).
         close(kmeans_buffer_pool)
-        kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(maxthreadid())
-        for _ in 1:maxthreadid()
+        kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(N_TASK_THREADS)
+        for _ in 1:N_TASK_THREADS
             put!(
                 kmeans_buffer_pool,
                 KMeansBuffers{Float32}(;
@@ -583,13 +582,13 @@ $(CONTRACT2)
         end
     end
 
-    # Sized to the final maxes; consumed only by `compute_local_clusters` below.
-    kmeans_sizes_max_buffers_per_thread = [
+    # Sized to the final maxes; consumed only by the loop over the blocks of `compute_local_clusters` below.
+    kmeans_sizes_max_buffers_per_worker = [
         KmeansSizesBuffers{Float32}(;
             n_dims = max_n_block_modules,
             max_k = max_n_kmeans_clusters,
             n_points = max_n_kmeans_points,
-        ) for _ in 1:maxthreadid()
+        ) for _ in 1:max_worker_id(n_blocks)
     ]
 
     # The tie-break evaluates against the previous round (prev_daf), so its blocks are the prev blocks.
@@ -642,7 +641,7 @@ $(CONTRACT2)
         pertinent_neighborhood_marker_gene_indices_per_prev_block,
         gene_fraction_regularization,
         max_n_kmeans_clusters,
-        kmeans_sizes_max_buffers_per_thread,
+        kmeans_sizes_max_buffers_per_worker,
         kmeans_buffer_pool,
         rng,
     )
@@ -748,16 +747,17 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
 
     n_genes = size(module_index_per_gene_per_block, 1)
 
-    z_score_per_max_module_per_max_neighborhood_cell_per_thread =
-        [Matrix{Float32}(undef, max_n_block_modules, max_n_neighborhood_cells) for _ in 1:maxthreadid()]
-    is_found_per_module_per_thread = [BitVector(undef, n_modules) for _ in 1:maxthreadid()]
+    n_workers = max_worker_id(n_blocks)
+    z_score_per_max_module_per_max_neighborhood_cell_per_worker =
+        [Matrix{Float32}(undef, max_n_block_modules, max_n_neighborhood_cells) for _ in 1:n_workers]
+    is_found_per_module_per_worker = [BitVector(undef, n_modules) for _ in 1:n_workers]
 
     # Channel pool of per-neighborhood-cell Float32 accumulators for
     # `compute_z_score_per_found_module_per_region_cell!`'s nested parallel-over-found-modules loop. Each inner task
-    # takes one for the duration of its module's gene-outer fill, then puts it back. Sized to `nthreads()` because each
-    # take/put is a single non-yielding scope.
-    z_score_accumulator_pool = Channel{Vector{Float32}}(nthreads())
-    for _ in 1:nthreads()
+    # takes one for the duration of its module's gene-outer fill, then puts it back. Sized to `N_TASK_THREADS` because
+    # each take/put is a single non-yielding scope.
+    z_score_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
+    for _ in 1:N_TASK_THREADS
         put!(z_score_accumulator_pool, Vector{Float32}(undef, max_n_neighborhood_cells))
     end
 
@@ -766,11 +766,11 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
             Int(round(n_neighborhood_cells_per_block[block_index] / mean_metacell_cells_per_block[block_index]))
         return max(n_clusters, 1)
     end
-    preferred_block_index_per_cluster_per_thread =
-        [Vector{Int}(undef, max_n_neighborhood_clusters) for _ in 1:maxthreadid()]
-    n_cluster_cells_per_block_scratch_per_thread = [zeros(Int, n_blocks) for _ in 1:maxthreadid()]
-    preferred_block_index_per_max_neighborhood_cell_per_thread =
-        [Vector{Int}(undef, max_n_neighborhood_cells) for _ in 1:maxthreadid()]
+    preferred_block_index_per_cluster_per_worker =
+        [Vector{Int}(undef, max_n_neighborhood_clusters) for _ in 1:n_workers]
+    n_cluster_cells_per_block_scratch_per_worker = [zeros(Int, n_blocks) for _ in 1:n_workers]
+    preferred_block_index_per_max_neighborhood_cell_per_worker =
+        [Vector{Int}(undef, max_n_neighborhood_cells) for _ in 1:n_workers]
 
     parallel_loop_with_rng(
         1:n_blocks;
@@ -791,11 +791,12 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
         @assert n_neighborhood_cells == length(indices_of_neighborhood_cells)
         @assert n_neighborhood_cells > 0
 
-        is_found_per_module = is_found_per_module_per_thread[threadid()]
+        worker_id = current_worker_id(block_index, n_blocks)
+        is_found_per_module = is_found_per_module_per_worker[worker_id]
         n_block_modules = n_modules_per_block[block_index]
 
         z_score_per_max_module_per_max_neighborhood_cell =
-            z_score_per_max_module_per_max_neighborhood_cell_per_thread[threadid()]
+            z_score_per_max_module_per_max_neighborhood_cell_per_worker[worker_id]
         @views z_score_per_found_module_per_neighborhood_cell =
             z_score_per_max_module_per_max_neighborhood_cell[1:n_block_modules, 1:n_neighborhood_cells]
 
@@ -830,11 +831,11 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
         cluster_index_per_neighborhood_cell = assignments(kmeans_result)
         n_cells_per_cluster = counts(kmeans_result)
 
-        preferred_block_index_per_cluster = preferred_block_index_per_cluster_per_thread[threadid()]
-        n_cluster_cells_per_block = n_cluster_cells_per_block_scratch_per_thread[threadid()]
+        preferred_block_index_per_cluster = preferred_block_index_per_cluster_per_worker[worker_id]
+        n_cluster_cells_per_block = n_cluster_cells_per_block_scratch_per_worker[worker_id]
 
         preferred_block_index_per_max_neighborhood_cell =
-            preferred_block_index_per_max_neighborhood_cell_per_thread[threadid()]
+            preferred_block_index_per_max_neighborhood_cell_per_worker[worker_id]
 
         preferred_block_index_per_neighborhood_cell = pick_preferred_block_index_per_neighborhood_cell(;
             block_index,
@@ -1027,7 +1028,7 @@ function compute_local_clusters(;  # UNTESTED
     pertinent_neighborhood_marker_gene_indices_per_prev_block::AbstractVector{<:AbstractVector{<:Integer}},
     gene_fraction_regularization::AbstractFloat,
     max_n_kmeans_clusters::Integer,
-    kmeans_sizes_max_buffers_per_thread::AbstractVector{<:KmeansSizesBuffers},
+    kmeans_sizes_max_buffers_per_worker::AbstractVector{<:KmeansSizesBuffers},
     kmeans_buffer_pool::Channel{KMeansBuffers{Float32}},
     rng::AbstractRNG,
 )::AbstractVector{Maybe{LocalClusters}}
@@ -1049,26 +1050,28 @@ function compute_local_clusters(;  # UNTESTED
     n_modules_per_block = plain_array(get_vector(prev_daf, "block", "n_modules"))
     max_n_block_modules = maximum(n_modules_per_block)
 
-    is_found_per_module_per_thread = [BitVector(undef, n_modules) for _ in 1:maxthreadid()]
-    z_score_per_max_module_per_max_block_cell_per_thread =
-        [Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:maxthreadid()]
-    module_UMIs_per_max_module_per_max_block_cell_per_thread =
-        [Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:maxthreadid()]
+    n_workers = max_worker_id(n_blocks)
+    @assert length(kmeans_sizes_max_buffers_per_worker) >= n_workers
+    is_found_per_module_per_worker = [BitVector(undef, n_modules) for _ in 1:n_workers]
+    z_score_per_max_module_per_max_block_cell_per_worker =
+        [Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
+    module_UMIs_per_max_module_per_max_block_cell_per_worker =
+        [Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
 
     # Channel pool of per-cell Float32 accumulators for `compute_z_score_per_found_module_per_region_cell!`'s nested
     # parallel-over-found-modules loop. Each inner task takes one for the duration of its module's gene-outer fill,
-    # then puts it back. Sized to `nthreads()` because each take/put is a single non-yielding scope.
-    z_score_accumulator_pool = Channel{Vector{Float32}}(nthreads())
-    for _ in 1:nthreads()
+    # then puts it back. Sized to `N_TASK_THREADS` because each take/put is a single non-yielding scope.
+    z_score_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
+    for _ in 1:N_TASK_THREADS
         put!(z_score_accumulator_pool, Vector{Float32}(undef, max_n_block_cells))
     end
 
     # `DispersionScratches` channel pool for the nested parallel dispersion loops (compute_all_dispersions! /
     # compute_changed_dispersions!) and the serial split-then-disperse path in `split_one_cluster!`. Sized to
-    # `nthreads()` because every take/put is a single non-yielding scope, so each running task holds at most one
+    # `N_TASK_THREADS` because every take/put is a single non-yielding scope, so each running task holds at most one
     # scratch.
-    dispersion_scratches_pool = Channel{DispersionScratches}(nthreads())
-    for _ in 1:nthreads()
+    dispersion_scratches_pool = Channel{DispersionScratches}(N_TASK_THREADS)
+    for _ in 1:N_TASK_THREADS
         put!(dispersion_scratches_pool, DispersionScratches(; n_points = max_n_block_cells, n_modules))
     end
 
@@ -1087,16 +1090,17 @@ function compute_local_clusters(;  # UNTESTED
             return nothing
         end
 
-        is_found_per_module = is_found_per_module_per_thread[threadid()]
+        worker_id = current_worker_id(block_index, n_blocks)
+        is_found_per_module = is_found_per_module_per_worker[worker_id]
         n_block_modules = n_modules_per_block[block_index]
 
-        z_score_per_max_module_per_max_block_cell = z_score_per_max_module_per_max_block_cell_per_thread[threadid()]
+        z_score_per_max_module_per_max_block_cell = z_score_per_max_module_per_max_block_cell_per_worker[worker_id]
         @views z_score_per_found_module_per_block_cell =
             z_score_per_max_module_per_max_block_cell[1:n_block_modules, 1:n_block_cells]
         # The module UMIs of the block cells, kept by the z-score setup, so the dispersion of each candidate cluster
         # reads them instead of summing the module genes again.
         module_UMIs_per_max_module_per_max_block_cell =
-            module_UMIs_per_max_module_per_max_block_cell_per_thread[threadid()]
+            module_UMIs_per_max_module_per_max_block_cell_per_worker[worker_id]
         @views module_UMIs_per_found_module_per_block_cell =
             module_UMIs_per_max_module_per_max_block_cell[1:n_block_modules, 1:n_block_cells]
 
@@ -1122,7 +1126,7 @@ function compute_local_clusters(;  # UNTESTED
 
         n_block_clusters = max(Int(round(n_block_cells / mean_metacell_cells_per_block[block_index])), 1)
         expected_n_clusters_per_block[block_index] = n_block_clusters
-        sizes_buffers = kmeans_sizes_max_buffers_per_thread[threadid()]
+        sizes_buffers = kmeans_sizes_max_buffers_per_worker[worker_id]
         @views weight_per_block_cell = total_UMIs_per_cell[block_cell_indices]
 
         dispersion_context = DispersionContext(;
@@ -1247,7 +1251,8 @@ function compute_local_clusters(;  # UNTESTED
     end
     n_work_items = length(walkable_position_per_work_item)
 
-    delta_context_per_thread = [
+    # Shared by the loop over the work items and the loop over the walkable blocks.
+    delta_context_per_worker = [
         DeltaCorrelationContext(;
             grouped_per_prev_block,
             baseline_mean_correlation_per_prev_block,
@@ -1262,7 +1267,7 @@ function compute_local_clusters(;  # UNTESTED
             gene_index_per_pertinent_marker = Int[],
             pertinent_marker_position_per_series_per_prev_block = Dict{Int, Vector{Int}}(),
             block_cell_position_per_point_per_prev_block = Dict{Int, Vector{Int}}(),
-            # Per-thread scratch.
+            # Per-worker scratch.
             total_UMIs_per_max_cluster = Vector{Float64}(undef, max_n_kmeans_clusters),
             UMIs_per_pertinent_marker_per_max_cluster = Matrix{Float64}(
                 undef,
@@ -1276,7 +1281,7 @@ function compute_local_clusters(;  # UNTESTED
             ),
             is_active_per_block_cell = Vector{Bool}(undef, max_n_walkable_block_cells),
             punctuated_total_per_block_cell = Vector{Float64}(undef, max_n_walkable_block_cells),
-        ) for _ in 1:maxthreadid()
+        ) for _ in 1:max_worker_id(max(n_work_items, n_walkable_blocks))
     ]
     delta_per_work_item = Vector{Float64}(undef, n_work_items)
 
@@ -1400,7 +1405,7 @@ function compute_local_clusters(;  # UNTESTED
                 block_index = walkable_block_indices[walkable_position]
                 solution_candidates = solution_candidates_per_block[block_index]
                 candidate = solution_candidates.candidates[candidate_index]
-                delta_context = delta_context_per_thread[threadid()]
+                delta_context = delta_context_per_worker[current_worker_id(work_index, n_work_items)]
                 delta_context.walkable_block_index = block_index
                 delta_context.block_cell_indices = block_cell_indices_per_block[block_index]
                 delta_context.affected_prev_block_indices =
@@ -1463,8 +1468,8 @@ function compute_local_clusters(;  # UNTESTED
             local_clusters_per_block[block_index] =
                 build_local_clusters_from_candidate(chosen, block_cell_indices_per_block[block_index])
 
-            # Populate this thread's variable + mask scratch under the chosen candidate. It is consumed right below.
-            delta_context = delta_context_per_thread[threadid()]
+            # Populate this worker's variable + mask scratch under the chosen candidate. It is consumed right below.
+            delta_context = delta_context_per_worker[current_worker_id(walkable_position, n_walkable_blocks)]
             delta_context.walkable_block_index = block_index
             delta_context.block_cell_indices = block_cell_indices_per_block[block_index]
             delta_context.affected_prev_block_indices =
@@ -1620,7 +1625,7 @@ struct OutlierCertificates
     actual_UMIs_per_cell::Vector{Float32}
 end
 
-# A single (absolute) outlier fold factor found for a cell against one found module instance. Collected per thread
+# A single (absolute) outlier fold factor found for a cell against one found module instance. Collected per worker
 # during the parallel sweep over module instances, then reduced to the per-cell maximal fold in
 # `compute_outlier_certificates`.
 struct OutlierCandidate
@@ -1651,7 +1656,7 @@ end
 # total UMIs) finds the ones to test, using the smaller of the two fold thresholds. Per thread we reuse a dense
 # `actual_per_cell` accumulator and a `is_touched_per_cell` mask, tracking the touched cells (and metacells) in
 # preallocated index vectors so both the per-instance reduction and the reset are O(touched), not O(n_cells). Each
-# instance emits only its fold-exceeding candidates (rare) to a per-thread buffer, reduced serially to the per-cell
+# instance emits only its fold-exceeding candidates (rare) to a per-worker buffer, reduced serially to the per-cell
 # maximum at the end.
 function compute_outlier_certificates(;  # UNTESTED
     cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
@@ -1717,12 +1722,13 @@ function compute_outlier_certificates(;  # UNTESTED
     row_index_per_stored = rowvals(sparse_UMIs_per_cell_per_gene)
     UMIs_per_stored = nonzeros(sparse_UMIs_per_cell_per_gene)
 
-    actual_per_cell_per_thread = [zeros(Float32, n_cells) for _ in 1:maxthreadid()]
-    is_touched_per_cell_per_thread = [falses(n_cells) for _ in 1:maxthreadid()]
-    touched_cells_per_thread = [Vector{Int32}(undef, n_cells) for _ in 1:maxthreadid()]
-    module_total_UMIs_per_metacell_per_thread = [zeros(Float64, n_sharp_metacells) for _ in 1:maxthreadid()]
-    touched_metacells_per_thread = [Vector{Int32}(undef, n_sharp_metacells) for _ in 1:maxthreadid()]
-    candidates_per_thread = [OutlierCandidate[] for _ in 1:maxthreadid()]
+    n_workers = max_worker_id(n_total_found_modules)
+    actual_per_cell_per_worker = [zeros(Float32, n_cells) for _ in 1:n_workers]
+    is_touched_per_cell_per_worker = [falses(n_cells) for _ in 1:n_workers]
+    touched_cells_per_worker = [Vector{Int32}(undef, n_cells) for _ in 1:n_workers]
+    module_total_UMIs_per_metacell_per_worker = [zeros(Float64, n_sharp_metacells) for _ in 1:n_workers]
+    touched_metacells_per_worker = [Vector{Int32}(undef, n_sharp_metacells) for _ in 1:n_workers]
+    candidates_per_worker = [OutlierCandidate[] for _ in 1:n_workers]
 
     regularization = Float64(outlier_UMIs_regularization)
 
@@ -1738,12 +1744,13 @@ function compute_outlier_certificates(;  # UNTESTED
         weights = weight_per_total_found_module,
         progress = DebugProgress(sum(weight_per_total_found_module); group = :mcs_loops, desc = "outlier_certificates"),
     ) do total_found_module_index
-        actual_per_cell = actual_per_cell_per_thread[threadid()]
-        is_touched_per_cell = is_touched_per_cell_per_thread[threadid()]
-        touched_cells = touched_cells_per_thread[threadid()]
-        module_total_UMIs_per_metacell = module_total_UMIs_per_metacell_per_thread[threadid()]
-        touched_metacells = touched_metacells_per_thread[threadid()]
-        candidates = candidates_per_thread[threadid()]
+        worker_id = current_worker_id(total_found_module_index, n_total_found_modules)
+        actual_per_cell = actual_per_cell_per_worker[worker_id]
+        is_touched_per_cell = is_touched_per_cell_per_worker[worker_id]
+        touched_cells = touched_cells_per_worker[worker_id]
+        module_total_UMIs_per_metacell = module_total_UMIs_per_metacell_per_worker[worker_id]
+        touched_metacells = touched_metacells_per_worker[worker_id]
+        candidates = candidates_per_worker[worker_id]
 
         gene_indices_in_module = prev_total_modules.gene_indices_per_total_found_module[total_found_module_index]
         module_block_index = prev_total_modules.block_index_per_total_found_module[total_found_module_index]
@@ -1869,12 +1876,12 @@ function compute_outlier_certificates(;  # UNTESTED
         return nothing
     end
 
-    # Reduce the per-thread candidates to the per-cell maximal fold. Only fold-exceeding candidates exist, so every cell
+    # Reduce the per-worker candidates to the per-cell maximal fold. Only fold-exceeding candidates exist, so every cell
     # that appears is an outlier, recording the certificate of the module instance that flagged it most strongly. Equal
     # folds go to the lowest module instance, so the certificate does not depend on which thread found which candidate.
     max_fold_per_cell = fill(-Inf32, n_cells)
     total_found_module_index_per_cell = zeros(Int, n_cells)
-    for candidates in candidates_per_thread
+    for candidates in candidates_per_worker
         for candidate in candidates
             cell_index = candidate.cell_index
             if candidate.fold > max_fold_per_cell[cell_index] || (
@@ -2121,8 +2128,8 @@ function compute_z_score_per_found_module_per_block_cell_per_block(;  # UNTESTED
 
     # Channel pool of per-block-cell Float32 accumulators for `setup_z_score_per_found_module_per_region_cell!`'s nested
     # parallel-over-found-modules loop.
-    z_score_accumulator_pool = Channel{Vector{Float32}}(nthreads())
-    for _ in 1:nthreads()
+    z_score_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
+    for _ in 1:N_TASK_THREADS
         put!(z_score_accumulator_pool, Vector{Float32}(undef, maximum(n_block_cells_per_block; init = 0)))
     end
 
@@ -2574,10 +2581,11 @@ function precompute_walkable_indirection(  # UNTESTED
     block_cell_position_per_point_per_prev_block_per_walkable_block =
         Vector{Dict{Int, Vector{Int}}}(undef, n_walkable_blocks)
 
-    is_prev_block_of_block_per_thread = [BitVector(undef, n_prev_blocks) for _ in 1:maxthreadid()]
-    is_affected_prev_block_per_thread = [BitVector(undef, n_prev_blocks) for _ in 1:maxthreadid()]
-    is_pertinent_marker_for_walkable_block_per_thread = [BitVector(undef, n_genes) for _ in 1:maxthreadid()]
-    pertinent_marker_position_per_gene_per_thread = [zeros(Int, n_genes) for _ in 1:maxthreadid()]
+    n_workers = max_worker_id(n_walkable_blocks)
+    is_prev_block_of_block_per_worker = [BitVector(undef, n_prev_blocks) for _ in 1:n_workers]
+    is_affected_prev_block_per_worker = [BitVector(undef, n_prev_blocks) for _ in 1:n_workers]
+    is_pertinent_marker_for_walkable_block_per_worker = [BitVector(undef, n_genes) for _ in 1:n_workers]
+    pertinent_marker_position_per_gene_per_worker = [zeros(Int, n_genes) for _ in 1:n_workers]
 
     n_block_cells_per_walkable_block =
         [length(block_cell_indices_per_block[block_index]) for block_index in walkable_block_indices]
@@ -2597,8 +2605,9 @@ function precompute_walkable_indirection(  # UNTESTED
         n_block_cells = length(block_cell_indices_of_walkable_block)
 
         # Affected prev blocks for this walkable block.
-        is_prev_block_of_block = is_prev_block_of_block_per_thread[threadid()]
-        is_affected_prev_block = is_affected_prev_block_per_thread[threadid()]
+        worker_id = current_worker_id(walkable_position, n_walkable_blocks)
+        is_prev_block_of_block = is_prev_block_of_block_per_worker[worker_id]
+        is_affected_prev_block = is_affected_prev_block_per_worker[worker_id]
         fill!(is_prev_block_of_block, false)
         for cell_index in block_cell_indices_of_walkable_block
             prev_block_index = prev_block_index_per_cell[cell_index]
@@ -2615,8 +2624,8 @@ function precompute_walkable_indirection(  # UNTESTED
         affected_prev_block_indices_per_walkable_block[walkable_position] = affected_prev_block_indices
 
         # Gene subspace for this walkable block: union of the series genes across its affected prev blocks.
-        is_pertinent_marker_for_walkable_block = is_pertinent_marker_for_walkable_block_per_thread[threadid()]
-        pertinent_marker_position_per_gene = pertinent_marker_position_per_gene_per_thread[threadid()]
+        is_pertinent_marker_for_walkable_block = is_pertinent_marker_for_walkable_block_per_worker[worker_id]
+        pertinent_marker_position_per_gene = pertinent_marker_position_per_gene_per_worker[worker_id]
         fill!(is_pertinent_marker_for_walkable_block, false)
         for prev_block_index in affected_prev_block_indices
             for pertinent_marker_gene_index in
@@ -2746,7 +2755,7 @@ end
 # Recompute the maximal cells_dispersion for every active cluster in the solution. Parallel over clusters with a
 # `:greedy` nested loop (the caller - Phase 1 - is itself running under the top-level `parallel_loop_with_rng`); each
 # inner task `take!`s a `DispersionScratches` from the pool, runs the per-cluster compute (no yield), and `put!`s it
-# back. The pool size of `nthreads()` is sufficient because every running task holds at most one scratch.
+# back. The pool size of `N_TASK_THREADS` is sufficient because every running task holds at most one scratch.
 function compute_all_dispersions!(  # UNTESTED
     solution::KmeansSolution,
     dispersion_scratches_pool::Channel{DispersionScratches},
@@ -2815,7 +2824,7 @@ end
 
 # Fill `variable_per_block_cell_per_pertinent_marker` and `is_active_per_block_cell` with `candidate`'s punctuated
 # cluster-mean log-fractions over the walkable block's cells × pertinent markers; cells in single-cell or
-# zero-punctuated-total clusters are masked off and their variable values zeroed. Uses `delta_context`'s per-thread
+# zero-punctuated-total clusters are masked off and their variable values zeroed. Uses `delta_context`'s per-worker
 # cluster-aggregate scratches and reads the walkable block's UMIs out of the pre-filled per-walkable sparse
 # `UMI_per_pertinent_marker_per_block_cell` cache (a column per block cell) - no scattered indexing into the global UMI
 # matrix on each call. Allocation-free; the supplied output buffers are the thread's `delta_context`
@@ -2904,7 +2913,7 @@ end
 # Score one candidate K-solution for a walkable block: returns the delta of grouped mean correlation against the
 # current baseline, summed across the block's `affected_prev_block_indices`. Per affected prev block, the mean
 # correlation of the grouped correlations when the block's group is replaced (under `candidate`'s assignments) minus
-# the cached baseline mean correlation for that prev block. Uses `delta_context`'s per-thread variable + mask scratches
+# the cached baseline mean correlation for that prev block. Uses `delta_context`'s per-worker variable + mask scratches
 # for the gather, sized to the walkable blocks' global maxima.
 function compute_delta_correlation(  # UNTESTED
     candidate::SolutionCandidate,
@@ -2925,7 +2934,7 @@ function compute_delta_correlation(  # UNTESTED
     return query_delta_correlation_from_scratches(delta_context)
 end
 
-# Query half of `compute_delta_correlation`: reads `delta_context`'s per-thread variable + mask scratches (assumed
+# Query half of `compute_delta_correlation`: reads `delta_context`'s per-worker variable + mask scratches (assumed
 # already populated for some candidate via `populate_candidate_scratches!`) plus the per-walkable indirections, sums
 # the per-affected-prev-block delta against the cached baseline mean correlations. Allocation-free.
 function query_delta_correlation_from_scratches(delta_context::DeltaCorrelationContext)::Float64  # UNTESTED
@@ -3301,7 +3310,7 @@ function walk_directions!(  # UNTESTED
 end
 
 # Allocate and return a `SolutionCandidate` whose arrays are sized exactly to `solution`'s active `k` (no aliasing of
-# the per-thread max-k buffers), so that the candidate survives subsequent `rerun_kmeans!` overwrites of the working
+# the per-worker max-k buffers), so that the candidate survives subsequent `rerun_kmeans!` overwrites of the working
 # buffers. The solution's too-small clusters are dissolved into the surviving ones, so a candidate never contains a
 # too-small cluster. A perfect solution has none to dissolve; only the imperfect compromise solution does.
 function build_candidate_from_solution(  # UNTESTED

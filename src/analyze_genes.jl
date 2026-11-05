@@ -27,7 +27,6 @@ using ..Contracts
 using ..Defaults
 using ..Gmara
 
-import Base.Threads.maxthreadid
 import Random.default_rng
 
 # Needed because of JET:
@@ -108,20 +107,24 @@ $(CONTRACT)
     n_genes = axis_length(daf, "gene")
     n_metacells = axis_length(daf, "metacell")
     total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
-    log_linear_fraction_reader_per_thread =
-        new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "log_linear_fraction"))
-    UMIs_per_gene_per_thread = [Vector{Float32}(undef, n_genes) for _ in 1:maxthreadid()]
-    max_range_fold_per_gene_per_thread = [fill(-Inf, n_genes) for _ in 1:maxthreadid()]
+    n_workers = max(1, max_worker_id(n_metacells))
+    log_linear_fraction_reader_per_worker = new_column_reader_per_worker(
+        get_matrix(daf, "gene", "metacell", "log_linear_fraction");
+        n_positions = n_metacells,
+    )
+    UMIs_per_gene_per_worker = [Vector{Float32}(undef, n_genes) for _ in 1:n_workers]
+    max_range_fold_per_gene_per_worker = [fill(-Inf, n_genes) for _ in 1:n_workers]
 
     parallel_foreach_column(
         get_matrix(daf, "gene", "metacell", "UMIs");
         name = "is_marker_per_gene",
         progress = DebugProgress(n_metacells; group = :mcs_loops, desc = "is_marker_per_gene"),
-    ) do _, metacell_index, UMIs_per_gene_column
-        UMIs_per_gene = UMIs_per_gene_per_thread[threadid()]
+    ) do position, metacell_index, UMIs_per_gene_column
+        worker_id = current_worker_id(position, n_metacells)
+        UMIs_per_gene = UMIs_per_gene_per_worker[worker_id]
         UMIs_per_gene .= UMIs_per_gene_column
-        log_linear_fraction_per_gene = read_column(log_linear_fraction_reader_per_thread[threadid()], metacell_index)
-        max_range_fold_per_gene = max_range_fold_per_gene_per_thread[threadid()]
+        log_linear_fraction_per_gene = read_column(log_linear_fraction_reader_per_worker[worker_id], metacell_index)
+        max_range_fold_per_gene = max_range_fold_per_gene_per_worker[worker_id]
         total_UMIs = total_UMIs_per_metacell[metacell_index]
         @inbounds for gene_index in 1:n_genes
             # An insignificant fold counts as zero.
@@ -134,7 +137,7 @@ $(CONTRACT)
         end
         return nothing
     end
-    range_fold_per_gene = reduce((left, right) -> max.(left, right), max_range_fold_per_gene_per_thread)
+    range_fold_per_gene = reduce((left, right) -> max.(left, right), max_range_fold_per_gene_per_worker)
 
     is_marker_per_gene =
         (maximal_fraction_per_gene .>= min_marker_gene_max_fraction) .&

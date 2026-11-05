@@ -23,7 +23,6 @@ using ..Contracts
 using ..Defaults
 using ..SharpenMetacells
 
-import Base.Threads.maxthreadid
 import Metacells.AnalyzeCells.cell_group_membership_from_block_neighborhoods
 import Metacells.AnalyzeCells.sparse_cell_reference_correlation_per_gene_per_group!
 import Metacells.AnalyzeModules.compute_std_fraction_regularization_per_block
@@ -180,23 +179,21 @@ $(CONTRACT2)
 
     n_blocks = length(projection_atlas.squared_norm_per_block)
     max_n_found_modules = maximum(projection_atlas.n_found_modules_per_block)
-    score_per_block_per_thread = [Vector{Float64}(undef, n_blocks) for _ in 1:maxthreadid()]
-    module_UMIs_per_found_module_per_thread = [Vector{Float32}(undef, max_n_found_modules) for _ in 1:maxthreadid()]
-    z_score_per_found_module_per_thread = [Vector{Float32}(undef, max_n_found_modules) for _ in 1:maxthreadid()]
-    visited_block_indices_per_thread = [Int[] for _ in 1:maxthreadid()]
+    n_included_query_cells = length(indices_of_included_query_cells)
+    n_workers = max_worker_id(n_included_query_cells)
+    score_per_block_per_worker = [Vector{Float64}(undef, n_blocks) for _ in 1:n_workers]
+    module_UMIs_per_found_module_per_worker = [Vector{Float32}(undef, max_n_found_modules) for _ in 1:n_workers]
+    z_score_per_found_module_per_worker = [Vector{Float32}(undef, max_n_found_modules) for _ in 1:n_workers]
+    visited_block_indices_per_worker = [Int[] for _ in 1:n_workers]
 
     parallel_foreach_column(
         UMIs_per_query_gene_per_query_cell;
         columns = indices_of_included_query_cells,
         name = "cells_projection",
-        progress = DebugProgress(
-            length(indices_of_included_query_cells);
-            group = :mcs_loops,
-            desc = "cells_projection",
-        ),
+        progress = DebugProgress(n_included_query_cells; group = :mcs_loops, desc = "cells_projection"),
         progress_chunk = 100,
-    ) do _, query_cell_index, UMIs_per_query_gene
-        thread = threadid()
+    ) do position, query_cell_index, UMIs_per_query_gene
+        worker_id = current_worker_id(position, n_included_query_cells)
         query_gene_index_per_stored = SparseArrays.nonzeroinds(UMIs_per_query_gene)
         UMIs_per_stored = nonzeros(UMIs_per_query_gene)
         total_UMIs = total_UMIs_per_query_cell[query_cell_index]
@@ -207,7 +204,7 @@ $(CONTRACT2)
             UMIs_per_stored,
             total_UMIs,
             gene_fraction_regularization,
-            score_per_block = score_per_block_per_thread[thread],
+            score_per_block = score_per_block_per_worker[worker_id],
         )
         metacell_index, distance = projected_metacell_of_query_cell(
             projection_atlas;
@@ -215,9 +212,9 @@ $(CONTRACT2)
             query_gene_index_per_stored,
             UMIs_per_stored,
             total_UMIs,
-            module_UMIs_per_found_module = module_UMIs_per_found_module_per_thread[thread],
-            z_score_per_found_module = z_score_per_found_module_per_thread[thread],
-            visited_block_indices = visited_block_indices_per_thread[thread],
+            module_UMIs_per_found_module = module_UMIs_per_found_module_per_worker[worker_id],
+            z_score_per_found_module = z_score_per_found_module_per_worker[worker_id],
+            visited_block_indices = visited_block_indices_per_worker[worker_id],
         )
 
         projected_metacell_index_per_query_cell[query_cell_index] = metacell_index
@@ -765,16 +762,19 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
     indices_of_projected_metacells = findall(is_projected_per_metacell)
 
     UMIs_per_atlas_gene_per_metacell = get_matrix(atlas_daf, "gene", "metacell", "UMIs")
-    UMIs_per_atlas_gene_per_thread =
-        [Vector{eltype(UMIs_per_atlas_gene_per_metacell)}(undef, n_atlas_genes) for _ in 1:maxthreadid()]
+    n_projected_metacells = length(indices_of_projected_metacells)
+    UMIs_per_atlas_gene_per_worker = [
+        Vector{eltype(UMIs_per_atlas_gene_per_metacell)}(undef, n_atlas_genes) for
+        _ in 1:max_worker_id(n_projected_metacells)
+    ]
     module_UMIs_per_total_found_module_per_metacell = zeros(Float64, n_total_found_modules, n_metacells)
 
     parallel_foreach_column(
         UMIs_per_atlas_gene_per_metacell;
         columns = indices_of_projected_metacells,
         name = "module_UMIs_per_total_found_module_per_metacell",
-    ) do _, metacell_index, UMIs_per_atlas_gene_column
-        UMIs_per_atlas_gene = UMIs_per_atlas_gene_per_thread[threadid()]
+    ) do position, metacell_index, UMIs_per_atlas_gene_column
+        UMIs_per_atlas_gene = UMIs_per_atlas_gene_per_worker[current_worker_id(position, n_projected_metacells)]
         UMIs_per_atlas_gene .= UMIs_per_atlas_gene_column
         @inbounds for (total_found_module_index, atlas_gene_indices) in
                       enumerate(total_found_modules.gene_indices_per_total_found_module)
@@ -791,8 +791,9 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
     UMIs_per_query_gene_per_query_cell = get_matrix(query_daf, "gene", "cell", "UMIs")
     @assert issparse(UMIs_per_query_gene_per_query_cell)
     total_UMIs_per_query_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
-    actual_UMIs_per_total_found_module_per_thread =
-        [Vector{Float32}(undef, n_total_found_modules) for _ in 1:maxthreadid()]
+    n_candidate_query_cells = length(indices_of_candidate_query_cells)
+    actual_UMIs_per_total_found_module_per_worker =
+        [Vector{Float32}(undef, n_total_found_modules) for _ in 1:max_worker_id(n_candidate_query_cells)]
 
     is_fold_deviant_per_query_cell = zeros(Bool, n_query_cells)
 
@@ -800,14 +801,11 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
         UMIs_per_query_gene_per_query_cell;
         columns = indices_of_candidate_query_cells,
         name = "is_fold_deviant_per_query_cell",
-        progress = DebugProgress(
-            length(indices_of_candidate_query_cells);
-            group = :mcs_loops,
-            desc = "is_fold_deviant_per_cell",
-        ),
+        progress = DebugProgress(n_candidate_query_cells; group = :mcs_loops, desc = "is_fold_deviant_per_cell"),
         progress_chunk = 100,
-    ) do _, query_cell_index, UMIs_per_query_gene
-        actual_UMIs_per_total_found_module = actual_UMIs_per_total_found_module_per_thread[threadid()]
+    ) do position, query_cell_index, UMIs_per_query_gene
+        actual_UMIs_per_total_found_module =
+            actual_UMIs_per_total_found_module_per_worker[current_worker_id(position, n_candidate_query_cells)]
         actual_UMIs_per_total_found_module .= 0.0f0
         query_gene_index_per_stored = SparseArrays.nonzeroinds(UMIs_per_query_gene)
         UMIs_per_stored = nonzeros(UMIs_per_query_gene)
@@ -1194,20 +1192,18 @@ $(CONTRACT2)
 
     if mean_neighborhood_pertinent_markers_correlation_per_atlas_block === nothing &&
        in_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block === nothing
-        is_neighborhood_pertinent_marker_per_common_included_gene_per_thread = nothing
-        is_in_bin_neighborhood_pertinent_marker_per_common_included_gene_per_thread = nothing
-        is_out_bin_neighborhood_pertinent_marker_per_common_included_gene_per_thread = nothing
+        is_neighborhood_pertinent_marker_per_common_included_gene = nothing
+        is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
+        is_out_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
     else
-        is_neighborhood_pertinent_marker_per_common_included_gene_per_thread =
-            [BitVector(undef, n_common_included_genes) for _ in 1:maxthreadid()]
+        is_neighborhood_pertinent_marker_per_common_included_gene = BitVector(undef, n_common_included_genes)
         if in_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block === nothing
-            is_in_bin_neighborhood_pertinent_marker_per_common_included_gene_per_thread = nothing
-            is_out_bin_neighborhood_pertinent_marker_per_common_included_gene_per_thread = nothing
+            is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
+            is_out_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
         else
-            is_in_bin_neighborhood_pertinent_marker_per_common_included_gene_per_thread =
-                [BitVector(undef, n_common_included_genes) for _ in 1:maxthreadid()]
-            is_out_bin_neighborhood_pertinent_marker_per_common_included_gene_per_thread =
-                [BitVector(undef, n_common_included_genes) for _ in 1:maxthreadid()]
+            is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = BitVector(undef, n_common_included_genes)
+            is_out_bin_neighborhood_pertinent_marker_per_common_included_gene =
+                BitVector(undef, n_common_included_genes)
         end
     end
 
@@ -1222,14 +1218,7 @@ $(CONTRACT2)
             end
 
         else
-            if mean_neighborhood_pertinent_markers_correlation_per_atlas_block === nothing &&
-               in_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block === nothing
-                is_neighborhood_pertinent_marker_per_common_included_gene = nothing
-                is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
-                is_out_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
-            else
-                is_neighborhood_pertinent_marker_per_common_included_gene =
-                    is_neighborhood_pertinent_marker_per_common_included_gene_per_thread[threadid()]
+            if is_neighborhood_pertinent_marker_per_common_included_gene !== nothing
                 is_neighborhood_pertinent_marker_per_common_included_gene .=
                     is_neighborhood_marker_per_atlas_gene_per_atlas_block[
                         indices_of_common_included_atlas_genes,
@@ -1259,15 +1248,7 @@ $(CONTRACT2)
                     continue
                 end
 
-                if in_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block === nothing
-                    is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
-                    is_out_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
-                else
-                    is_in_bin_neighborhood_pertinent_marker_per_common_included_gene =
-                        is_in_bin_neighborhood_pertinent_marker_per_common_included_gene_per_thread[threadid()]
-                    is_out_bin_neighborhood_pertinent_marker_per_common_included_gene =
-                        is_out_bin_neighborhood_pertinent_marker_per_common_included_gene_per_thread[threadid()]
-
+                if is_in_bin_neighborhood_pertinent_marker_per_common_included_gene !== nothing
                     @. is_in_bin_neighborhood_pertinent_marker_per_common_included_gene =
                         is_neighborhood_pertinent_marker_per_common_included_gene & is_in_bin_per_common_included_gene
                     @. is_out_bin_neighborhood_pertinent_marker_per_common_included_gene =

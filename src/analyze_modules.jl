@@ -25,7 +25,6 @@ using ..AnalyzeMetacells
 using ..Contracts
 using ..Defaults
 
-import Base.Threads.maxthreadid
 import Random.default_rng
 
 # Needed because of JET:
@@ -198,16 +197,16 @@ $(CONTRACT)
     max_n_region_cells = maximum(n_region_cells_per_block)
     max_n_block_modules = maximum(n_modules_per_block)
 
-    z_score_per_max_module_per_max_region_cell_per_thread =
-        [Matrix{Float32}(undef, max_n_block_modules, max_n_region_cells) for _ in 1:maxthreadid()]
-    mean_cells_z_score_per_max_module_per_thread =
-        [Vector{Float32}(undef, max_n_block_modules) for _ in 1:maxthreadid()]
-    is_found_per_module_per_thread = [BitVector(undef, n_modules) for _ in 1:maxthreadid()]
+    n_workers = max_worker_id(n_blocks)
+    z_score_per_max_module_per_max_region_cell_per_worker =
+        [Matrix{Float32}(undef, max_n_block_modules, max_n_region_cells) for _ in 1:n_workers]
+    mean_cells_z_score_per_max_module_per_worker = [Vector{Float32}(undef, max_n_block_modules) for _ in 1:n_workers]
+    is_found_per_module_per_worker = [BitVector(undef, n_modules) for _ in 1:n_workers]
 
     # Channel pool of per-region-cell Float32 accumulators for `compute_z_score_per_found_module_per_region_cell!`'s
     # nested parallel-over-found-modules loop, as in sharpening.
-    z_score_accumulator_pool = Channel{Vector{Float32}}(nthreads())
-    for _ in 1:nthreads()
+    z_score_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
+    for _ in 1:N_TASK_THREADS
         put!(z_score_accumulator_pool, Vector{Float32}(undef, max_n_region_cells))
     end
 
@@ -221,6 +220,7 @@ $(CONTRACT)
             desc = "mean_cells_z_score_per_block_per_module_per_metacell",
         ),
     ) do block_index
+        worker_id = current_worker_id(block_index, n_blocks)
         @views is_in_neighborhood_per_other_block = is_in_neighborhood_per_other_block_per_base_block[:, block_index]
         indices_of_region_cells = members_of_groups(cell_indices_per_block, is_in_neighborhood_per_other_block)
         n_region_cells = length(indices_of_region_cells)
@@ -230,9 +230,9 @@ $(CONTRACT)
         indices_of_region_cells = indices_of_region_cells[sortperm(metacell_index_per_cell[indices_of_region_cells])]
 
         n_block_modules = n_modules_per_block[block_index]
-        is_found_per_module = is_found_per_module_per_thread[threadid()]
+        is_found_per_module = is_found_per_module_per_worker[worker_id]
         @views z_score_per_found_module_per_region_cell =
-            z_score_per_max_module_per_max_region_cell_per_thread[threadid()][1:n_block_modules, 1:n_region_cells]
+            z_score_per_max_module_per_max_region_cell_per_worker[worker_id][1:n_block_modules, 1:n_region_cells]
 
         setup_z_score_per_found_module_per_region_cell!(;
             z_score_per_found_module_per_region_cell,
@@ -255,7 +255,7 @@ $(CONTRACT)
 
         mean_cells_z_score_per_module_per_metacell = zeros(Float32, n_modules, n_metacells)
         @views mean_cells_z_score_per_found_module =
-            mean_cells_z_score_per_max_module_per_thread[threadid()][1:n_block_modules]
+            mean_cells_z_score_per_max_module_per_worker[worker_id][1:n_block_modules]
         metacell_index_per_region_cell = metacell_index_per_cell[indices_of_region_cells]
         first_position = 1
         while first_position <= n_region_cells
@@ -353,10 +353,10 @@ $(CONTRACT)
     max_n_neighborhood_cells = maximum(n_cells_in_neighborhood_per_block)
 
     # Channel pool of per-neighborhood-cell Float32 accumulators for the nested parallel-over-modules loop. Each inner
-    # task takes one for its module, then puts it back. Sized to `nthreads()` because each take/put is a single
+    # task takes one for its module, then puts it back. Sized to `N_TASK_THREADS` because each take/put is a single
     # non-yielding scope.
-    module_UMIs_accumulator_pool = Channel{Vector{Float32}}(nthreads())
-    for _ in 1:nthreads()
+    module_UMIs_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
+    for _ in 1:N_TASK_THREADS
         put!(module_UMIs_accumulator_pool, Vector{Float32}(undef, max_n_neighborhood_cells))
     end
 
@@ -518,10 +518,10 @@ $(CONTRACT)
     max_n_environment_cells = maximum(n_cells_in_environment_per_block)
 
     # Channel pool of per-environment-cell Float32 accumulators for the nested parallel-over-modules loop. Each inner
-    # task takes one for its module, then puts it back. Sized to `nthreads()` because each take/put is a single
+    # task takes one for its module, then puts it back. Sized to `N_TASK_THREADS` because each take/put is a single
     # non-yielding scope.
-    module_UMIs_accumulator_pool = Channel{Vector{Float32}}(nthreads())
-    for _ in 1:nthreads()
+    module_UMIs_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
+    for _ in 1:N_TASK_THREADS
         put!(module_UMIs_accumulator_pool, Vector{Float32}(undef, max_n_environment_cells))
     end
 
@@ -718,15 +718,16 @@ $(CONTRACT)
     std_distance_per_metacell = zeros(Float32, n_metacells)
     z_score_per_cell = fill(Inf32, n_cells)
 
-    z_score_per_max_module_per_max_block_cell_per_thread =
-        [Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:maxthreadid()]
-    distance_per_max_block_cell_per_thread = [Vector{Float32}(undef, max_n_block_cells) for _ in 1:maxthreadid()]
-    is_found_per_module_per_thread = [BitVector(undef, n_modules) for _ in 1:maxthreadid()]
+    n_workers = max_worker_id(n_blocks)
+    z_score_per_max_module_per_max_block_cell_per_worker =
+        [Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
+    distance_per_max_block_cell_per_worker = [Vector{Float32}(undef, max_n_block_cells) for _ in 1:n_workers]
+    is_found_per_module_per_worker = [BitVector(undef, n_modules) for _ in 1:n_workers]
 
     # Channel pool of per-block-cell Float32 accumulators for `compute_z_score_per_found_module_per_region_cell!`'s
     # nested parallel-over-found-modules loop, as in sharpening.
-    z_score_accumulator_pool = Channel{Vector{Float32}}(nthreads())
-    for _ in 1:nthreads()
+    z_score_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
+    for _ in 1:N_TASK_THREADS
         put!(z_score_accumulator_pool, Vector{Float32}(undef, max_n_block_cells))
     end
 
@@ -740,6 +741,7 @@ $(CONTRACT)
             desc = "stats_of_euclidean_modules_cells_distance_per_metacell",
         ),
     ) do block_index
+        worker_id = current_worker_id(block_index, n_blocks)
         indices_of_block_cells = cell_indices_per_block[block_index]
         n_block_cells = length(indices_of_block_cells)
         if n_block_cells == 0
@@ -750,9 +752,9 @@ $(CONTRACT)
         indices_of_block_cells = indices_of_block_cells[sortperm(metacell_index_per_cell[indices_of_block_cells])]
 
         n_block_modules = n_modules_per_block[block_index]
-        is_found_per_module = is_found_per_module_per_thread[threadid()]
+        is_found_per_module = is_found_per_module_per_worker[worker_id]
         @views z_score_per_found_module_per_block_cell =
-            z_score_per_max_module_per_max_block_cell_per_thread[threadid()][1:n_block_modules, 1:n_block_cells]
+            z_score_per_max_module_per_max_block_cell_per_worker[worker_id][1:n_block_modules, 1:n_block_cells]
 
         setup_z_score_per_found_module_per_region_cell!(;
             z_score_per_found_module_per_region_cell = z_score_per_found_module_per_block_cell,
@@ -777,7 +779,7 @@ $(CONTRACT)
         mean_cells_z_score_per_module_per_metacell =
             plain_array(get_matrix(daf, "module", "metacell", "$(block_name)_mean_cells_z_score"))
 
-        distance_per_block_cell = distance_per_max_block_cell_per_thread[threadid()]
+        distance_per_block_cell = distance_per_max_block_cell_per_worker[worker_id]
         metacell_index_per_block_cell = metacell_index_per_cell[indices_of_block_cells]
         first_position = 1
         while first_position <= n_block_cells
@@ -1013,12 +1015,12 @@ $(CONTRACT)
     max_cells_dispersion_per_per_metacell = zeros(Float32, n_metacells)
     cells_dispersion_per_module_per_metacell = zeros(Float32, n_modules, n_metacells)
 
-    indices_of_metacell_max_cells_per_thread = [Vector{Int}(undef, max_n_metacell_cells) for _ in 1:maxthreadid()]
-    total_UMIs_per_max_metacell_cell_per_thread =
-        [Vector{Float32}(undef, max_n_metacell_cells) for _ in 1:maxthreadid()]
-    normalized_factor_per_max_metacell_cell_per_thread =
-        [Vector{Float32}(undef, max_n_metacell_cells) for _ in 1:maxthreadid()]
-    mean_normalized_per_module_per_thread = [Vector{Float64}(undef, n_modules) for _ in 1:maxthreadid()]
+    n_workers = max_worker_id(n_metacells)
+    indices_of_metacell_max_cells_per_worker = [Vector{Int}(undef, max_n_metacell_cells) for _ in 1:n_workers]
+    total_UMIs_per_max_metacell_cell_per_worker = [Vector{Float32}(undef, max_n_metacell_cells) for _ in 1:n_workers]
+    normalized_factor_per_max_metacell_cell_per_worker =
+        [Vector{Float32}(undef, max_n_metacell_cells) for _ in 1:n_workers]
+    mean_normalized_per_module_per_worker = [Vector{Float64}(undef, n_modules) for _ in 1:n_workers]
 
     # Per-block inverted index from `module_index_per_gene`: for every (block, module) the gene indices that belong to
     # the module. Computed once and reused across all the block's metacells in the parallel loop below; replaces the
@@ -1045,9 +1047,10 @@ $(CONTRACT)
         ),
         weights = n_cells_per_metacell,
     ) do metacell_index
-        indices_of_metacell_max_cells = indices_of_metacell_max_cells_per_thread[threadid()]
-        total_UMIs_per_max_metacell_cell = total_UMIs_per_max_metacell_cell_per_thread[threadid()]
-        normalized_factor_per_max_metacell_cell = normalized_factor_per_max_metacell_cell_per_thread[threadid()]
+        worker_id = current_worker_id(metacell_index, n_metacells)
+        indices_of_metacell_max_cells = indices_of_metacell_max_cells_per_worker[worker_id]
+        total_UMIs_per_max_metacell_cell = total_UMIs_per_max_metacell_cell_per_worker[worker_id]
+        normalized_factor_per_max_metacell_cell = normalized_factor_per_max_metacell_cell_per_worker[worker_id]
 
         n_metacell_cells = 0
         for cell_index in 1:n_cells
@@ -1070,7 +1073,7 @@ $(CONTRACT)
 
         max_cells_dispersion_per_per_metacell[metacell_index] = maximal_cells_dispersion_of_modules!(;
             cells_dispersion_per_module,
-            mean_normalized_per_module = mean_normalized_per_module_per_thread[threadid()],
+            mean_normalized_per_module = mean_normalized_per_module_per_worker[worker_id],
             indices_of_cells = indices_of_metacell_cells,
             sparse_UMIs_per_cell_per_gene,
             total_UMIs_per_cell,
