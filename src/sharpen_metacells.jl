@@ -511,9 +511,11 @@ $(CONTRACT2)
         )
     # Channel pool of `KMeansBuffers` for `kmeans_in_rounds`'s nested parallel rounds, shared across
     # `compute_preferred_block_index_per_cell_per_block` and `compute_local_clusters` (which run sequentially below).
-    # One buffer per thread is sufficient because nested parallel rounds are bounded by Julia's thread pool.
-    kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(N_TASK_THREADS)
-    for _ in 1:N_TASK_THREADS
+    # Each round holds a buffer in a single non-yielding scope, so it is sized to the workers of all the rounds of all
+    # the blocks.
+    n_kmeans_buffers = max_worker_id(n_blocks * kmeans_rounds)
+    kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(n_kmeans_buffers)
+    for _ in 1:n_kmeans_buffers
         put!(
             kmeans_buffer_pool,
             KMeansBuffers{Float32}(;
@@ -569,8 +571,8 @@ $(CONTRACT2)
         # The pool holds references to the old (smaller) buffers. Rebuild to match the new maxes. Only fires when at
         # least one of the maxes actually grew (gated by the surrounding `if`).
         close(kmeans_buffer_pool)
-        kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(N_TASK_THREADS)
-        for _ in 1:N_TASK_THREADS
+        kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(n_kmeans_buffers)
+        for _ in 1:n_kmeans_buffers
             put!(
                 kmeans_buffer_pool,
                 KMeansBuffers{Float32}(;
@@ -754,10 +756,11 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
 
     # Channel pool of per-neighborhood-cell Float32 accumulators for
     # `compute_z_score_per_found_module_per_region_cell!`'s nested parallel-over-found-modules loop. Each inner task
-    # takes one for the duration of its module's gene-outer fill, then puts it back. Sized to `N_TASK_THREADS` because
-    # each take/put is a single non-yielding scope.
-    z_score_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
-    for _ in 1:N_TASK_THREADS
+    # takes one for the duration of its module's gene-outer fill, then puts it back. Each take/put is a single
+    # non-yielding scope, so it is sized to the workers of all the positions of the nested loops.
+    n_accumulators = max_worker_id(count(is_found_per_module_per_block))
+    z_score_accumulator_pool = Channel{Vector{Float32}}(n_accumulators)
+    for _ in 1:n_accumulators
         put!(z_score_accumulator_pool, Vector{Float32}(undef, max_n_neighborhood_cells))
     end
 
@@ -1059,19 +1062,22 @@ function compute_local_clusters(;  # UNTESTED
         [Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
 
     # Channel pool of per-cell Float32 accumulators for `compute_z_score_per_found_module_per_region_cell!`'s nested
-    # parallel-over-found-modules loop. Each inner task takes one for the duration of its module's gene-outer fill,
-    # then puts it back. Sized to `N_TASK_THREADS` because each take/put is a single non-yielding scope.
-    z_score_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
-    for _ in 1:N_TASK_THREADS
+    # parallel-over-found-modules loop. Each inner task takes one for the duration of its module's gene-outer fill, then
+    # puts it back. Each take/put is a single non-yielding scope, so it is sized to the workers of all the positions of
+    # the nested loops.
+    n_accumulators = max_worker_id(count(is_found_per_module_per_block))
+    z_score_accumulator_pool = Channel{Vector{Float32}}(n_accumulators)
+    for _ in 1:n_accumulators
         put!(z_score_accumulator_pool, Vector{Float32}(undef, max_n_block_cells))
     end
 
     # `DispersionScratches` channel pool for the nested parallel dispersion loops (compute_all_dispersions! /
-    # compute_changed_dispersions!) and the serial split-then-disperse path in `split_one_cluster!`. Sized to
-    # `N_TASK_THREADS` because every take/put is a single non-yielding scope, so each running task holds at most one
-    # scratch.
-    dispersion_scratches_pool = Channel{DispersionScratches}(N_TASK_THREADS)
-    for _ in 1:N_TASK_THREADS
+    # compute_changed_dispersions!) and the serial split-then-disperse path in `split_one_cluster!`. Every take/put is a
+    # single non-yielding scope, so each running task holds at most one scratch, and it is sized to the workers of all
+    # the clusters of all the blocks.
+    n_dispersion_scratches = max_worker_id(n_blocks * max_n_kmeans_clusters)
+    dispersion_scratches_pool = Channel{DispersionScratches}(n_dispersion_scratches)
+    for _ in 1:n_dispersion_scratches
         put!(dispersion_scratches_pool, DispersionScratches(; n_points = max_n_block_cells, n_modules))
     end
 
@@ -2127,9 +2133,11 @@ function compute_z_score_per_found_module_per_block_cell_per_block(;  # UNTESTED
     ]
 
     # Channel pool of per-block-cell Float32 accumulators for `setup_z_score_per_found_module_per_region_cell!`'s nested
-    # parallel-over-found-modules loop.
-    z_score_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
-    for _ in 1:N_TASK_THREADS
+    # parallel-over-found-modules loop. Each take/put is a single non-yielding scope, so it is sized to the workers of
+    # all the found modules of all the blocks.
+    n_accumulators = max_worker_id(count(is_found_per_module_per_block))
+    z_score_accumulator_pool = Channel{Vector{Float32}}(n_accumulators)
+    for _ in 1:n_accumulators
         put!(z_score_accumulator_pool, Vector{Float32}(undef, maximum(n_block_cells_per_block; init = 0)))
     end
 
@@ -2755,7 +2763,7 @@ end
 # Recompute the maximal cells_dispersion for every active cluster in the solution. Parallel over clusters with a
 # `:greedy` nested loop (the caller - Phase 1 - is itself running under the top-level `parallel_loop_with_rng`); each
 # inner task `take!`s a `DispersionScratches` from the pool, runs the per-cluster compute (no yield), and `put!`s it
-# back. The pool size of `N_TASK_THREADS` is sufficient because every running task holds at most one scratch.
+# back. Every running task holds at most one scratch, so the pool has one for each worker of all the clusters.
 function compute_all_dispersions!(  # UNTESTED
     solution::KmeansSolution,
     dispersion_scratches_pool::Channel{DispersionScratches},

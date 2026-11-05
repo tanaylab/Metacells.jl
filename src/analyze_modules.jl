@@ -205,8 +205,9 @@ $(CONTRACT)
 
     # Channel pool of per-region-cell Float32 accumulators for `compute_z_score_per_found_module_per_region_cell!`'s
     # nested parallel-over-found-modules loop, as in sharpening.
-    z_score_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
-    for _ in 1:N_TASK_THREADS
+    n_accumulators = max_worker_id(count(is_found_per_module_per_block))
+    z_score_accumulator_pool = Channel{Vector{Float32}}(n_accumulators)
+    for _ in 1:n_accumulators
         put!(z_score_accumulator_pool, Vector{Float32}(undef, max_n_region_cells))
     end
 
@@ -353,10 +354,11 @@ $(CONTRACT)
     max_n_neighborhood_cells = maximum(n_cells_in_neighborhood_per_block)
 
     # Channel pool of per-neighborhood-cell Float32 accumulators for the nested parallel-over-modules loop. Each inner
-    # task takes one for its module, then puts it back. Sized to `N_TASK_THREADS` because each take/put is a single
-    # non-yielding scope.
-    module_UMIs_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
-    for _ in 1:N_TASK_THREADS
+    # task takes one for its module, then puts it back. Each take/put is a single non-yielding scope, so it is sized to
+    # the workers of all the positions of the nested loops.
+    n_accumulators = max_worker_id(n_blocks * n_modules)
+    module_UMIs_accumulator_pool = Channel{Vector{Float32}}(n_accumulators)
+    for _ in 1:n_accumulators
         put!(module_UMIs_accumulator_pool, Vector{Float32}(undef, max_n_neighborhood_cells))
     end
 
@@ -518,10 +520,11 @@ $(CONTRACT)
     max_n_environment_cells = maximum(n_cells_in_environment_per_block)
 
     # Channel pool of per-environment-cell Float32 accumulators for the nested parallel-over-modules loop. Each inner
-    # task takes one for its module, then puts it back. Sized to `N_TASK_THREADS` because each take/put is a single
-    # non-yielding scope.
-    module_UMIs_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
-    for _ in 1:N_TASK_THREADS
+    # task takes one for its module, then puts it back. Each take/put is a single non-yielding scope, so it is sized to
+    # the workers of all the positions of the nested loops.
+    n_accumulators = max_worker_id(n_blocks * n_modules)
+    module_UMIs_accumulator_pool = Channel{Vector{Float32}}(n_accumulators)
+    for _ in 1:n_accumulators
         put!(module_UMIs_accumulator_pool, Vector{Float32}(undef, max_n_environment_cells))
     end
 
@@ -726,8 +729,9 @@ $(CONTRACT)
 
     # Channel pool of per-block-cell Float32 accumulators for `compute_z_score_per_found_module_per_region_cell!`'s
     # nested parallel-over-found-modules loop, as in sharpening.
-    z_score_accumulator_pool = Channel{Vector{Float32}}(N_TASK_THREADS)
-    for _ in 1:N_TASK_THREADS
+    n_accumulators = max_worker_id(count(is_found_per_module_per_block))
+    z_score_accumulator_pool = Channel{Vector{Float32}}(n_accumulators)
+    for _ in 1:n_accumulators
         put!(z_score_accumulator_pool, Vector{Float32}(undef, max_n_block_cells))
     end
 
