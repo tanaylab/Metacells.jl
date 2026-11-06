@@ -47,7 +47,7 @@ $(CONTRACT)
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
-    total_UMIs_per_cell = daf["@ cell @ gene [ ! is_excluded ] :: UMIs >| Sum"].array
+    total_UMIs_per_cell = daf["@ cell @ gene [ ! is_excluded ] :: UMIs >| Sum type UInt32"].array
     set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell; overwrite)
     @debug "Mean (included) UMIs per cell: $(mean(total_UMIs_per_cell))" _group = :mcs_results  # NOLINT
     return nothing

@@ -632,7 +632,7 @@ This vector is populated by [`sharpen_metacells!`](@ref Metacells.SharpenMetacel
 """
 function vector_of_outlier_actual_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
     return ("cell", "outlier_actual_UMIs") =>
-        (expectation, StorageFloat, "The actual UMIs of the outlier module's genes in each outlier cell.")
+        (expectation, StorageUnsigned, "The actual UMIs of the outlier module's genes in each outlier cell.")
 end
 
 ## Metacells

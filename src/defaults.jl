@@ -12,14 +12,14 @@ When computing log (base 2) of the fraction of the gene expression out of the to
 cells in a metacell), we use this regularization factor by default to avoid zero values. This is lower than
 [`GENE_FRACTION_REGULARIZATION_FOR_CELLS`](@ref).
 """
-GENE_FRACTION_REGULARIZATION_FOR_METACELLS::Float64 = 1e-5
+GENE_FRACTION_REGULARIZATION_FOR_METACELLS::Float32 = 1.0f-5
 
 """
 When computing log (base 2) of the fraction of the gene expression out of the total of a single cell, we use this
 regularization factor by default to avoid zero values. This is higher than
 [`GENE_FRACTION_REGULARIZATION_FOR_METACELLS`](@ref).
 """
-GENE_FRACTION_REGULARIZATION_FOR_CELLS::Float64 = 1e-4
+GENE_FRACTION_REGULARIZATION_FOR_CELLS::Float32 = 1.0f-4
 
 """
 When comparing gene expression levels (e.g., when computing fold factors), we do not consider the result to be

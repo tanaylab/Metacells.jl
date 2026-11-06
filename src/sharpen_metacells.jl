@@ -100,7 +100,7 @@ struct DispersionScratches
     cluster_cell_indices::Vector{Int}
     cluster_point_positions::Vector{Int}
     cells_dispersion_per_module::Vector{Float32}
-    mean_normalized_per_module::Vector{Float64}
+    mean_normalized_per_module::Vector{Float32}
     total_UMIs_per_cluster_cell::Vector{Float32}
     normalized_factor_per_cluster_cell::Vector{Float32}
 end
@@ -110,7 +110,7 @@ function DispersionScratches(; n_points::Integer, n_modules::Integer)  # UNTESTE
         Vector{Int}(undef, n_points),
         Vector{Int}(undef, n_points),
         Vector{Float32}(undef, n_modules),
-        Vector{Float64}(undef, n_modules),
+        Vector{Float32}(undef, n_modules),
         Vector{Float32}(undef, n_points),
         Vector{Float32}(undef, n_points),
     )
@@ -191,11 +191,11 @@ end
     pertinent_marker_position_per_series_per_prev_block::Dict{Int, Vector{Int}}
     block_cell_position_per_point_per_prev_block::Dict{Int, Vector{Int}}
     # Per-thread scratch (sized to the walkable blocks' maxima).
-    total_UMIs_per_max_cluster::Vector{Float64}
-    UMIs_per_pertinent_marker_per_max_cluster::Matrix{Float64}
+    total_UMIs_per_max_cluster::Vector{UInt64}
+    UMIs_per_pertinent_marker_per_max_cluster::Matrix{UInt32}
     variable_per_block_cell_per_pertinent_marker::Matrix{Float32}
     is_active_per_block_cell::Vector{Bool}
-    punctuated_total_per_block_cell::Vector{Float64}
+    punctuated_total_per_block_cell::Vector{Float32}
 end
 
 struct SolutionCandidate
@@ -487,7 +487,7 @@ $(CONTRACT2)
     @debug "Adding metacells: $(n_added_metacells) to prev: $(n_prev_metacells) due to cells dispersion" _group =
         :mcs_results
 
-    mean_metacell_cells_per_block = n_cells_per_block ./ max.(n_target_metacells_per_block, 1)
+    mean_metacell_cells_per_block = Float32.(n_cells_per_block ./ max.(n_target_metacells_per_block, 1))
 
     n_modules_per_block = plain_array(get_vector(prev_daf, "block", "n_modules"))
     max_n_block_modules = maximum(n_modules_per_block)
@@ -1274,8 +1274,8 @@ function compute_local_clusters(;  # UNTESTED
             pertinent_marker_position_per_series_per_prev_block = Dict{Int, Vector{Int}}(),
             block_cell_position_per_point_per_prev_block = Dict{Int, Vector{Int}}(),
             # Per-worker scratch.
-            total_UMIs_per_max_cluster = Vector{Float64}(undef, max_n_kmeans_clusters),
-            UMIs_per_pertinent_marker_per_max_cluster = Matrix{Float64}(
+            total_UMIs_per_max_cluster = Vector{UInt64}(undef, max_n_kmeans_clusters),
+            UMIs_per_pertinent_marker_per_max_cluster = Matrix{UInt32}(
                 undef,
                 max_n_pertinent_markers,
                 max_n_kmeans_clusters,
@@ -1286,10 +1286,10 @@ function compute_local_clusters(;  # UNTESTED
                 max_n_pertinent_markers,
             ),
             is_active_per_block_cell = Vector{Bool}(undef, max_n_walkable_block_cells),
-            punctuated_total_per_block_cell = Vector{Float64}(undef, max_n_walkable_block_cells),
+            punctuated_total_per_block_cell = Vector{Float32}(undef, max_n_walkable_block_cells),
         ) for _ in 1:max_worker_id(max(n_work_items, n_walkable_blocks))
     ]
-    delta_per_work_item = Vector{Float64}(undef, n_work_items)
+    delta_per_work_item = Vector{Float32}(undef, n_work_items)
 
     # Per walkable block, the candidate index currently treated as the baseline. Initialized to `1` (the minimal-K
     # candidate, which is also what `local_clusters_per_block` was built from after Phase 1). Each optimization pass
@@ -1628,7 +1628,7 @@ struct OutlierCertificates
     by_prev_block_name_per_cell::Vector{String}
     by_prev_module_name_per_cell::Vector{String}
     expected_UMIs_per_cell::Vector{Float32}
-    actual_UMIs_per_cell::Vector{Float32}
+    actual_UMIs_per_cell::Vector{UInt32}
 end
 
 # A single (absolute) outlier fold factor found for a cell against one found module instance. Collected per worker
@@ -1639,7 +1639,7 @@ struct OutlierCandidate
     total_found_module_index::Int
     fold::Float32
     expected_UMIs::Float32
-    actual_UMIs::Float32
+    actual_UMIs::UInt32
 end
 
 # Detect the outlier cells: cells whose expression of some prev found module wildly differs from what their metacell
@@ -1688,13 +1688,13 @@ function compute_outlier_certificates(;  # UNTESTED
     by_prev_block_name_per_cell = fill("", n_cells)
     by_prev_module_name_per_cell = fill("", n_cells)
     expected_UMIs_per_cell = zeros(Float32, n_cells)
-    actual_UMIs_per_cell = zeros(Float32, n_cells)
+    actual_UMIs_per_cell = zeros(UInt32, n_cells)
 
     # Per-cell metacell membership (0 = ungrouped) and per-metacell total UMIs, both read-only inside the parallel loop.
     # The single cell of a single-cell metacell has no punctuated baseline to compare against, so it is left ungrouped -
     # it can never be an outlier.
     metacell_index_per_cell = zeros(Int32, n_cells)
-    metacell_total_UMIs_per_metacell = zeros(Float64, n_sharp_metacells)
+    metacell_total_UMIs_per_metacell = zeros(UInt64, n_sharp_metacells)
     # Each grouped metacell's cells and their total UMIs, in ascending order of the total UMIs. The expected UMIs of a
     # cell with no UMIs of a module grow with its total UMIs, so a binary search finds the ones that may be outliers.
     sorted_cell_indices_per_metacell = Vector{Int}[Int[] for _ in 1:n_sharp_metacells]
@@ -1729,10 +1729,10 @@ function compute_outlier_certificates(;  # UNTESTED
     UMIs_per_stored = nonzeros(sparse_UMIs_per_cell_per_gene)
 
     n_workers = max_worker_id(n_total_found_modules)
-    actual_per_cell_per_worker = Vector{Float32}[zeros(Float32, n_cells) for _ in 1:n_workers]
+    actual_per_cell_per_worker = Vector{UInt32}[zeros(UInt32, n_cells) for _ in 1:n_workers]
     is_touched_per_cell_per_worker = BitVector[falses(n_cells) for _ in 1:n_workers]
     touched_cells_per_worker = Vector{Int32}[Vector{Int32}(undef, n_cells) for _ in 1:n_workers]
-    module_total_UMIs_per_metacell_per_worker = Vector{Float64}[zeros(Float64, n_sharp_metacells) for _ in 1:n_workers]
+    module_total_UMIs_per_metacell_per_worker = Vector{UInt32}[zeros(UInt32, n_sharp_metacells) for _ in 1:n_workers]
     touched_metacells_per_worker = Vector{Int32}[Vector{Int32}(undef, n_sharp_metacells) for _ in 1:n_workers]
     candidates_per_worker = Vector{OutlierCandidate}[OutlierCandidate[] for _ in 1:n_workers]
 
@@ -1783,7 +1783,7 @@ function compute_outlier_certificates(;  # UNTESTED
         @inbounds for touched_index in 1:n_touched_cells
             cell_index = touched_cells[touched_index]
             metacell_index = metacell_index_per_cell[cell_index]
-            if module_total_UMIs_per_metacell[metacell_index] == 0.0
+            if module_total_UMIs_per_metacell[metacell_index] == 0
                 n_touched_metacells += 1
                 touched_metacells[n_touched_metacells] = metacell_index
             end
@@ -1818,7 +1818,7 @@ function compute_outlier_certificates(;  # UNTESTED
                         total_found_module_index,
                         Float32(fold),
                         Float32(expected_UMIs),
-                        Float32(actual_UMIs),
+                        actual_UMIs,
                     ),
                 )
             end
@@ -1862,7 +1862,7 @@ function compute_outlier_certificates(;  # UNTESTED
                                 total_found_module_index,
                                 Float32(fold),
                                 Float32(expected_UMIs),
-                                0.0f0,
+                                UInt32(0),
                             ),
                         )
                     end
@@ -1873,11 +1873,11 @@ function compute_outlier_certificates(;  # UNTESTED
         # Reset only the touched scratch entries for the next instance on this thread.
         @inbounds for touched_index in 1:n_touched_cells
             cell_index = touched_cells[touched_index]
-            actual_per_cell[cell_index] = 0.0f0
+            actual_per_cell[cell_index] = 0
             is_touched_per_cell[cell_index] = false
         end
         @inbounds for touched_index in 1:n_touched_metacells
-            module_total_UMIs_per_metacell[touched_metacells[touched_index]] = 0.0
+            module_total_UMIs_per_metacell[touched_metacells[touched_index]] = 0
         end
         return nothing
     end
@@ -2199,7 +2199,7 @@ function compute_is_modules_z_score_outlier_per_cell(;  # UNTESTED
         cell_indices = cells_of_sharp_metacells[sharp_metacell_index]
         z_score_per_found_module_per_block_cell =
             z_score_per_found_module_per_block_cell_per_block[block_index_per_sharp_metacell[sharp_metacell_index]]
-        modules_z_score_per_metacell_cell = Vector{Float64}(undef, length(cell_indices))
+        modules_z_score_per_metacell_cell = Vector{Float32}(undef, length(cell_indices))
         compute_punctuated_distance_z_score_per_point!(
             modules_z_score_per_metacell_cell,
             z_score_per_found_module_per_block_cell[:, block_position_per_cell[cell_indices]],
@@ -2851,8 +2851,8 @@ function populate_candidate_scratches!(  # UNTESTED
     total_UMIs_per_max_cluster = delta_context.total_UMIs_per_max_cluster
     UMIs_per_pertinent_marker_per_max_cluster = delta_context.UMIs_per_pertinent_marker_per_max_cluster
     punctuated_total_per_block_cell = delta_context.punctuated_total_per_block_cell
-    @views fill!(total_UMIs_per_max_cluster[1:k], 0.0)
-    @views fill!(UMIs_per_pertinent_marker_per_max_cluster[1:n_pertinent_markers, 1:k], 0.0)
+    @views fill!(total_UMIs_per_max_cluster[1:k], 0)
+    @views fill!(UMIs_per_pertinent_marker_per_max_cluster[1:n_pertinent_markers, 1:k], 0)
 
     @check_turbo_matrix(UMIs_per_pertinent_marker_per_max_cluster)
     @check_turbo_matrix(variable_per_block_cell_per_pertinent_marker)
@@ -2866,12 +2866,12 @@ function populate_candidate_scratches!(  # UNTESTED
     @inbounds for block_cell_position in 1:n_block_cells
         cluster_index = candidate.assignments[block_cell_position]
         cell_index = delta_context.block_cell_indices[block_cell_position]
-        total_UMIs_per_max_cluster[cluster_index] += Float64(delta_context.total_UMIs_per_cell[cell_index])
+        total_UMIs_per_max_cluster[cluster_index] += delta_context.total_UMIs_per_cell[cell_index]
         for stored_index in nzrange(UMI_per_pertinent_marker_per_block_cell, block_cell_position)
             UMIs_per_pertinent_marker_per_max_cluster[
                 pertinent_marker_position_per_stored[stored_index],
                 cluster_index,
-            ] += Float64(UMIs_per_stored[stored_index])
+            ] += UMIs_per_stored[stored_index]
         end
     end
 
@@ -2880,12 +2880,12 @@ function populate_candidate_scratches!(  # UNTESTED
     @inbounds for block_cell_position in 1:n_block_cells
         cluster_index = candidate.assignments[block_cell_position]
         cell_index = delta_context.block_cell_indices[block_cell_position]
-        cell_total = Float64(delta_context.total_UMIs_per_cell[cell_index])
+        cell_total = delta_context.total_UMIs_per_cell[cell_index]
         cluster_total_UMIs = total_UMIs_per_max_cluster[cluster_index]
         punctuated_total = cluster_total_UMIs - cell_total
         is_active = candidate.counts[cluster_index] >= 2 && punctuated_total > 0
         is_active_per_block_cell[block_cell_position] = is_active
-        punctuated_total_per_block_cell[block_cell_position] = is_active ? punctuated_total : 1.0
+        punctuated_total_per_block_cell[block_cell_position] = is_active ? Float32(punctuated_total) : 1.0f0
     end
 
     # Punctuated cluster-mean log-fraction per (block cell, pertinent marker). First assume the cell has no UMIs of each
@@ -2900,7 +2900,7 @@ function populate_candidate_scratches!(  # UNTESTED
         @turbo for pertinent_marker_position in 1:n_pertinent_markers
             cluster_pertinent_marker_UMIs =
                 UMIs_per_pertinent_marker_per_max_cluster[pertinent_marker_position, cluster_index]
-            result = log2(Float32(cluster_pertinent_marker_UMIs / punctuated_total) + regularization)
+            result = log2(cluster_pertinent_marker_UMIs / punctuated_total + regularization)
             variable_per_block_cell_per_pertinent_marker[block_cell_position, pertinent_marker_position] =
                 ifelse(is_active, result, 0.0f0)
         end
@@ -2909,9 +2909,9 @@ function populate_candidate_scratches!(  # UNTESTED
                 pertinent_marker_position = pertinent_marker_position_per_stored[stored_index]
                 punctuated_pertinent_marker =
                     UMIs_per_pertinent_marker_per_max_cluster[pertinent_marker_position, cluster_index] -
-                    Float64(UMIs_per_stored[stored_index])
+                    UMIs_per_stored[stored_index]
                 variable_per_block_cell_per_pertinent_marker[block_cell_position, pertinent_marker_position] =
-                    log2(Float32(punctuated_pertinent_marker / punctuated_total) + regularization)
+                    log2(punctuated_pertinent_marker / punctuated_total + regularization)
             end
         end
     end
@@ -3394,7 +3394,7 @@ end
 
 # Relocate every point of the dissolved clusters into the nearest surviving cluster, in the space
 # `value_per_dim_per_point` (the same space K-means clustered the points in). A cluster's center is the mean value of
-# its center points, kept as a Float64 sum and a count, so absorbing a point immediately updates the center the next
+# its center points, kept as a sum and a count, so absorbing a point immediately updates the center the next
 # point is compared against. The points are visited in order, so the result does not depend on the number of threads.
 # Updates `cluster_index_per_point` in place; the caller recomputes whatever per-cluster aggregates it needs.
 function relocate_dissolved_points!(;  # UNTESTED
@@ -3406,7 +3406,7 @@ function relocate_dissolved_points!(;  # UNTESTED
     n_dims, n_points = size(value_per_dim_per_point)
     n_clusters = length(is_dissolved_per_cluster)
 
-    sum_per_dim_per_cluster = zeros(Float64, n_dims, n_clusters)
+    sum_per_dim_per_cluster = zeros(Float32, n_dims, n_clusters)
     n_center_points_per_cluster = zeros(Int, n_clusters)
     for point_index in 1:n_points
         cluster_index = cluster_index_per_point[point_index]
@@ -3959,9 +3959,9 @@ function total_type_flow_crossings(  # UNTESTED
     position_per_type::AbstractVector{<:Integer},
     prev_type_per_edge_per_transition::AbstractVector{Vector{Int}},
     type_per_edge_per_transition::AbstractVector{Vector{Int}},
-    n_cells_per_edge_per_transition::AbstractVector{Vector{Float64}},
-)::Float64
-    total_crossings = 0.0
+    n_cells_per_edge_per_transition::AbstractVector{Vector{UInt64}},
+)::UInt64
+    total_crossings = UInt64(0)
     @inbounds for transition_index in eachindex(prev_type_per_edge_per_transition)
         prev_type_per_edge = prev_type_per_edge_per_transition[transition_index]
         type_per_edge = type_per_edge_per_transition[transition_index]
@@ -4028,9 +4028,9 @@ function hill_climb_type_flow_order!(  # UNTESTED
     position_per_type::AbstractVector{Int},
     prev_type_per_edge_per_transition::AbstractVector{Vector{Int}},
     type_per_edge_per_transition::AbstractVector{Vector{Int}},
-    n_cells_per_edge_per_transition::AbstractVector{Vector{Float64}},
+    n_cells_per_edge_per_transition::AbstractVector{Vector{UInt64}},
     progress::Maybe{ProgressUnknown},
-)::Float64
+)::UInt64
     n_types = length(type_per_position)
     fill_position_per_type!(position_per_type, type_per_position)
     current_crossings = total_type_flow_crossings(
@@ -4069,7 +4069,7 @@ function hill_climb_type_flow_order!(  # UNTESTED
     @assert move_index == n_moves
 
     # Each move gets scratch of its own, which is much faster than repeatedly overwriting a single shared buffer.
-    crossings_per_move = Vector{Float64}(undef, n_moves)
+    crossings_per_move = Vector{UInt64}(undef, n_moves)
     candidate_per_position_per_move = Matrix{Int}(undef, n_types, n_moves)
     position_per_type_per_move = Matrix{Int}(undef, n_types, n_moves)
 
@@ -4129,7 +4129,7 @@ end
 # crossings is NP-hard, we use random-restart hill climbing using the exact crossing count, seeding one restart with the
 # types ordered by their total number of cells.
 function compute_global_flow_order_per_type(  # UNTESTED
-    n_cells_per_prev_type_per_type_per_transition::AbstractVector{<:AbstractMatrix{<:Real}};
+    n_cells_per_prev_type_per_type_per_transition::AbstractVector{<:AbstractMatrix{<:Integer}};
     restarts::Integer,
     rng::AbstractRNG,
 )::Vector{Int}
@@ -4140,17 +4140,17 @@ function compute_global_flow_order_per_type(  # UNTESTED
 
     prev_type_per_edge_per_transition = Vector{Vector{Int}}(undef, n_transitions)
     type_per_edge_per_transition = Vector{Vector{Int}}(undef, n_transitions)
-    n_cells_per_edge_per_transition = Vector{Vector{Float64}}(undef, n_transitions)
-    total_cells_per_type = zeros(Float64, n_types)
+    n_cells_per_edge_per_transition = Vector{Vector{UInt64}}(undef, n_transitions)
+    total_cells_per_type = zeros(UInt64, n_types)
     for transition_index in 1:n_transitions
         n_cells_per_prev_block_type_per_block_type = n_cells_per_prev_type_per_type_per_transition[transition_index]
         @assert size(n_cells_per_prev_block_type_per_block_type) == (n_types, n_types)
         prev_type_per_edge = Int[]
         type_per_edge = Int[]
-        n_cells_per_edge = Float64[]
+        n_cells_per_edge = UInt64[]
         for type in 1:n_types
             for prev_type in 1:n_types
-                n_cells = Float64(n_cells_per_prev_block_type_per_block_type[prev_type, type])
+                n_cells = UInt64(n_cells_per_prev_block_type_per_block_type[prev_type, type])
                 if n_cells != 0
                     push!(prev_type_per_edge, prev_type)
                     push!(type_per_edge, type)
@@ -4167,7 +4167,7 @@ function compute_global_flow_order_per_type(  # UNTESTED
 
     seed_type_per_position = sortperm(total_cells_per_type; rev = true)
 
-    crossings_per_restart = Vector{Float64}(undef, restarts)
+    crossings_per_restart = Vector{UInt64}(undef, restarts)
     type_per_position_per_restart = Vector{Int}[Vector{Int}(undef, n_types) for _ in 1:restarts]
     position_per_type_per_restart = Vector{Int}[Vector{Int}(undef, n_types) for _ in 1:restarts]
 
@@ -4273,7 +4273,7 @@ $(CONTRACT2)
     #
     # Both matrices of a transition count all the same cells, so they contribute crossings at the same scale and
     # neither needs to be weighted against the other.
-    n_cells_per_prev_type_per_type_per_transition = AbstractMatrix{<:Real}[]
+    n_cells_per_prev_type_per_type_per_transition = AbstractMatrix{<:Integer}[]
 
     function push_type_flow!(daf::DafReader, name::AbstractString)::Nothing  # UNTESTED
         @assert has_matrix(daf, "type", "type", name) "missing the $(name) matrix"

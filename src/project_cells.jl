@@ -156,6 +156,7 @@ $(CONTRACT2)
     ),
     overwrite::Bool = false,
 )::Nothing
+    gene_fraction_regularization = Float32(gene_fraction_regularization)
     query_gene_index_per_atlas_pertinent_marker, query_gene_index_per_atlas_gene =
         map_query_atlas_genes(; query_daf, atlas_daf)
     projection_atlas = load_projection_atlas(;
@@ -181,7 +182,7 @@ $(CONTRACT2)
     max_n_found_modules = maximum(projection_atlas.n_found_modules_per_block)
     n_included_query_cells = length(indices_of_included_query_cells)
     n_workers = max_worker_id(n_included_query_cells)
-    score_per_block_per_worker = Vector{Float64}[Vector{Float64}(undef, n_blocks) for _ in 1:n_workers]
+    score_per_block_per_worker = Vector{Float32}[Vector{Float32}(undef, n_blocks) for _ in 1:n_workers]
     module_UMIs_per_found_module_per_worker =
         Vector{Float32}[Vector{Float32}(undef, max_n_found_modules) for _ in 1:n_workers]
     z_score_per_found_module_per_worker =
@@ -276,8 +277,8 @@ struct ProjectionAtlas
     # The position of each query gene among the atlas's pertinent markers (0 if it isn't one).
     pertinent_marker_position_per_query_gene::Vector{Int32}
     # The `log2(1 + fraction / regularization)` of each pertinent marker in each block.
-    shifted_log_linear_fraction_per_block_per_pertinent_marker::Matrix{Float64}
-    squared_norm_per_block::Vector{Float64}
+    shifted_log_linear_fraction_per_block_per_pertinent_marker::Matrix{Float32}
+    squared_norm_per_block::Vector{Float32}
     # The position of each query gene among the atlas genes in some module (0 if it is in none).
     module_gene_position_per_query_gene::Vector{Int32}
     # The position of each module gene's module among the found modules of each block (0 if it isn't found there).
@@ -316,11 +317,8 @@ function load_projection_atlas(;  # UNTESTED
     # its non-zero UMIs, and the `|cell|²` term of the squared distance is skipped as it is the same for all blocks.
     linear_fraction_per_block_per_pertinent_marker =
         atlas_daf["@ block @ gene [ is_marker & ! is_lateral ] :: linear_fraction"].array
-    shifted_log_linear_fraction_per_block_per_pertinent_marker = log2.(
-        1 .+
-        Float64.(Matrix(plain_array(densify(linear_fraction_per_block_per_pertinent_marker)))) ./
-        gene_fraction_regularization,
-    )
+    shifted_log_linear_fraction_per_block_per_pertinent_marker =
+        log2.(1 .+ plain_array(densify(linear_fraction_per_block_per_pertinent_marker)) ./ gene_fraction_regularization)
     @check_turbo_matrix(shifted_log_linear_fraction_per_block_per_pertinent_marker)
     squared_norm_per_block = vec(sum(abs2, shifted_log_linear_fraction_per_block_per_pertinent_marker; dims = 2))
 
@@ -409,7 +407,7 @@ function provisional_block_index_of_query_cell(  # UNTESTED
     UMIs_per_stored::AbstractVector{<:Integer},
     total_UMIs::Integer,
     gene_fraction_regularization::AbstractFloat,
-    score_per_block::Vector{Float64},
+    score_per_block::Vector{Float32},
 )::Int
     shifted_log_linear_fraction_per_block_per_pertinent_marker =
         projection_atlas.shifted_log_linear_fraction_per_block_per_pertinent_marker
@@ -417,7 +415,7 @@ function provisional_block_index_of_query_cell(  # UNTESTED
     n_blocks = length(score_per_block)
 
     score_per_block .= projection_atlas.squared_norm_per_block
-    scale = 1.0 / (total_UMIs * gene_fraction_regularization)
+    scale = 1.0f0 / (total_UMIs * gene_fraction_regularization)
     @inbounds for stored_index in eachindex(query_gene_index_per_stored)
         pertinent_marker_position = pertinent_marker_position_per_query_gene[query_gene_index_per_stored[stored_index]]
         if pertinent_marker_position > 0
@@ -769,7 +767,7 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
         Vector{eltype(UMIs_per_atlas_gene_per_metacell)}(undef, n_atlas_genes) for
         _ in 1:max_worker_id(n_projected_metacells)
     ]
-    module_UMIs_per_total_found_module_per_metacell = zeros(Float64, n_total_found_modules, n_metacells)
+    module_UMIs_per_total_found_module_per_metacell = zeros(UInt32, n_total_found_modules, n_metacells)
 
     parallel_foreach_column(
         UMIs_per_atlas_gene_per_metacell;
@@ -780,7 +778,7 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
         UMIs_per_atlas_gene .= UMIs_per_atlas_gene_column
         @inbounds for (total_found_module_index, atlas_gene_indices) in
                       enumerate(total_found_modules.gene_indices_per_total_found_module)
-            metacell_module_UMIs = 0.0
+            metacell_module_UMIs = UInt32(0)
             for atlas_gene_index in atlas_gene_indices
                 metacell_module_UMIs += UMIs_per_atlas_gene[atlas_gene_index]
             end
@@ -795,7 +793,7 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
     total_UMIs_per_query_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
     n_candidate_query_cells = length(indices_of_candidate_query_cells)
     actual_UMIs_per_total_found_module_per_worker =
-        Vector{Float32}[Vector{Float32}(undef, n_total_found_modules) for _ in 1:max_worker_id(n_candidate_query_cells)]
+        Vector{UInt32}[Vector{UInt32}(undef, n_total_found_modules) for _ in 1:max_worker_id(n_candidate_query_cells)]
 
     is_fold_deviant_per_query_cell = zeros(Bool, n_query_cells)
 
@@ -808,7 +806,7 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
     ) do position, query_cell_index, UMIs_per_query_gene
         actual_UMIs_per_total_found_module =
             actual_UMIs_per_total_found_module_per_worker[current_worker_id(position, n_candidate_query_cells)]
-        actual_UMIs_per_total_found_module .= 0.0f0
+        actual_UMIs_per_total_found_module .= 0
         query_gene_index_per_stored = SparseArrays.nonzeroinds(UMIs_per_query_gene)
         UMIs_per_stored = nonzeros(UMIs_per_query_gene)
         @inbounds for stored_index in eachindex(UMIs_per_stored)
@@ -834,7 +832,7 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
             @inbounds for total_found_module_index in 1:n_total_found_modules
                 actual_UMIs = actual_UMIs_per_total_found_module[total_found_module_index]
                 baseline_module_UMIs =
-                    module_UMIs_per_total_found_module_per_metacell[total_found_module_index, metacell_index]
+                    Float64(module_UMIs_per_total_found_module_per_metacell[total_found_module_index, metacell_index])
                 if is_own
                     baseline_module_UMIs -= actual_UMIs
                 end

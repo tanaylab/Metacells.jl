@@ -173,7 +173,7 @@ $(CONTRACT)
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
-    n_cells_per_block = daf["@ metacell : n_cells / block =@ >> Sum || 0"].array
+    n_cells_per_block = daf["@ metacell : n_cells / block =@ >> Sum type UInt32 || 0"].array
     set_vector!(daf, "block", "n_cells", n_cells_per_block; overwrite)
     @debug "Mean cells in block: $(mean(n_cells_per_block))" _group = :mcs_results  # NOLINT
     return nothing
@@ -200,7 +200,7 @@ $(CONTRACT)
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
-    UMIs_per_gene_per_block = daf["@ gene @ metacell :: UMIs |/ block =@ >| Sum || 0"].array
+    UMIs_per_gene_per_block = daf["@ gene @ metacell :: UMIs |/ block =@ >| Sum type UInt32 || 0"].array
     set_matrix!(daf, "gene", "block", "UMIs", bestify(UMIs_per_gene_per_block); overwrite)
     return nothing
 end
@@ -293,6 +293,7 @@ $(CONTRACT)
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_METACELLS,
     overwrite::Bool = false,
 )::Nothing
+    gene_fraction_regularization = Float32(gene_fraction_regularization)
     fraction_per_gene_per_block = plain_array(densify(get_matrix(daf, "gene", "block", "linear_fraction")))
     empty_dense_matrix!(
         daf,
@@ -354,8 +355,9 @@ $(CONTRACT)
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
 )::Nothing
+    gene_fraction_regularization = Float32(gene_fraction_regularization)
     linear_fraction_per_metacell_per_skeleton = plain_array(daf["@ metacell @ gene [ is_skeleton ] :: linear_fraction"])
-    log_linear_fraction_per_skeleton_per_metacell = Matrix{Float64}(flipped(linear_fraction_per_metacell_per_skeleton))
+    log_linear_fraction_per_skeleton_per_metacell = Matrix{Float32}(flipped(linear_fraction_per_metacell_per_skeleton))
     log_linear_fraction_per_skeleton_per_metacell .=
         log2.(log_linear_fraction_per_skeleton_per_metacell .+ gene_fraction_regularization)
     block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
@@ -440,15 +442,19 @@ $(CONTRACT)
     block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
     n_blocks = axis_length(daf, "block")
 
-    sum_squared_distance_per_block_per_block = zeros(Float64, n_blocks, n_blocks)
-    n_metacells_per_block = zeros(Int, n_blocks)
-    for (metacell_index, block_index) in enumerate(block_index_per_metacell)
-        @views sum_squared_distance_per_block_per_block[block_index, :] .+=
-            rms_distance_per_metacell_per_block[metacell_index, :] .^ 2
-        n_metacells_per_block[block_index] += 1
+    metacell_indices_per_block = collect_group_members(block_index_per_metacell; n_groups = n_blocks)
+    rms_distance_per_block_per_block = Matrix{Float32}(undef, n_blocks, n_blocks)
+    for (block_index, metacell_indices) in enumerate(metacell_indices_per_block)
+        for other_block_index in 1:n_blocks
+            sum_squared_distance = 0.0
+            for metacell_index in metacell_indices
+                sum_squared_distance +=
+                    Float64(rms_distance_per_metacell_per_block[metacell_index, other_block_index])^2
+            end
+            rms_distance_per_block_per_block[block_index, other_block_index] =
+                sqrt(sum_squared_distance / length(metacell_indices))
+        end
     end
-    rms_distance_per_block_per_block =
-        Float32.(sqrt.(sum_squared_distance_per_block_per_block ./ n_metacells_per_block))
 
     set_matrix!(
         daf,
@@ -491,6 +497,7 @@ cell has few UMIs of each gene, so such a floor would ignore most of them. Inste
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
 )::Nothing
+    gene_fraction_regularization = Float32(gene_fraction_regularization)
     n_cells = axis_length(daf, "cell")
 
     total_UMIs_per_cell = plain_array(densify(get_vector(daf, "cell", "total_UMIs")))
@@ -511,15 +518,12 @@ cell has few UMIs of each gene, so such a floor would ignore most of them. Inste
 
     linear_fraction_per_block_per_pertinent_marker =
         daf["@ block @ gene [ is_marker & ! is_lateral ] :: linear_fraction"].array
-    shifted_log_linear_fraction_per_block_per_pertinent_marker = log2.(
-        1 .+
-        Float64.(Matrix(plain_array(densify(linear_fraction_per_block_per_pertinent_marker)))) ./
-        gene_fraction_regularization,
-    )
+    shifted_log_linear_fraction_per_block_per_pertinent_marker =
+        log2.(1 .+ plain_array(densify(linear_fraction_per_block_per_pertinent_marker)) ./ gene_fraction_regularization)
     squared_norm_per_block = vec(sum(abs2, shifted_log_linear_fraction_per_block_per_pertinent_marker; dims = 2))
     n_blocks = length(squared_norm_per_block)
 
-    score_per_block_per_worker = Vector{Float64}[Vector{Float64}(undef, n_blocks) for _ in 1:max_worker_id(n_cells)]
+    score_per_block_per_worker = Vector{Float32}[Vector{Float32}(undef, n_blocks) for _ in 1:max_worker_id(n_cells)]
     @check_turbo_matrix(shifted_log_linear_fraction_per_block_per_pertinent_marker)
     for score_per_block in score_per_block_per_worker
         @check_turbo_vector(score_per_block)
@@ -534,7 +538,7 @@ cell has few UMIs of each gene, so such a floor would ignore most of them. Inste
     ) do cell_index
         score_per_block = score_per_block_per_worker[current_worker_id(cell_index, n_cells)]
         score_per_block .= squared_norm_per_block
-        scale = 1.0 / (total_UMIs_per_cell[cell_index] * gene_fraction_regularization)
+        scale = 1.0f0 / (total_UMIs_per_cell[cell_index] * gene_fraction_regularization)
         @inbounds for stored_index in nzrange(sparse_UMIs_per_pertinent_marker_per_cell, cell_index)
             twice_shifted_log_linear_fraction = 2 * log2(1 + UMIs_per_stored[stored_index] * scale)
             pertinent_marker_position = pertinent_marker_position_per_stored[stored_index]
@@ -809,7 +813,7 @@ $(CONTRACT)
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
-    n_neighborhood_blocks_per_block = daf["@ block @ block :: is_in_neighborhood >- Sum"].array
+    n_neighborhood_blocks_per_block = daf["@ block @ block :: is_in_neighborhood >- Sum type UInt32"].array
     set_vector!(daf, "block", "n_neighborhood_blocks", n_neighborhood_blocks_per_block; overwrite)
     @debug "Mean blocks in neighborhood: $(mean(n_neighborhood_blocks_per_block))" _group = :mcs_results  # NOLINT
     return nothing
@@ -956,7 +960,7 @@ $(CONTRACT)
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
-    n_environment_metacells_per_block = daf["@ metacell @ block :: is_in_environment >- Sum"].array
+    n_environment_metacells_per_block = daf["@ metacell @ block :: is_in_environment >- Sum type UInt32"].array
     set_vector!(daf, "block", "n_environment_metacells", n_environment_metacells_per_block; overwrite)
     @debug "Mean metacells in environment: $(mean(n_environment_metacells_per_block))" _group = :mcs_results  # NOLINT
     return nothing
@@ -1303,6 +1307,7 @@ $(CONTRACT)
 )::Nothing
     @assert min_significant_gene_UMIs >= 0
     @assert gene_fraction_regularization > 0
+    gene_fraction_regularization = Float32(gene_fraction_regularization)
 
     n_genes = axis_length(daf, "gene")
     n_blocks = axis_length(daf, "block")
@@ -1325,9 +1330,9 @@ $(CONTRACT)
     log_linear_fraction_reader_per_worker =
         new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "log_linear_fraction"); n_positions = n_blocks)
     UMIs_per_gene_per_worker = Vector{Float32}[Vector{Float32}(undef, n_genes) for _ in 1:n_workers]
-    linear_fraction_per_gene_per_worker = Vector{Float64}[Vector{Float64}(undef, n_genes) for _ in 1:n_workers]
+    linear_fraction_per_gene_per_worker = Vector{Float32}[Vector{Float32}(undef, n_genes) for _ in 1:n_workers]
     total_fold_per_gene_per_worker = Vector{Float64}[Vector{Float64}(undef, n_genes) for _ in 1:n_workers]
-    max_linear_fraction_per_gene_per_worker = Vector{Float64}[Vector{Float64}(undef, n_genes) for _ in 1:n_workers]
+    max_linear_fraction_per_gene_per_worker = Vector{Float32}[Vector{Float32}(undef, n_genes) for _ in 1:n_workers]
 
     is_environment_distinct_per_gene_per_block = zeros(Bool, n_genes, n_blocks)
 
@@ -1437,6 +1442,7 @@ $(CONTRACT)
     @assert min_rare_gene_fold_factor >= 0
     @assert min_significant_gene_UMIs >= 0
     @assert gene_fraction_regularization > 0
+    gene_fraction_regularization = Float32(gene_fraction_regularization)
 
     n_genes = axis_length(daf, "gene")
     n_metacells = axis_length(daf, "metacell")
@@ -2164,8 +2170,8 @@ function log_base_neighborhood_correlation_means(;  # UNTESTED
     is_base_neighborhood_marker_per_gene_per_base_block =
         plain_array(get_matrix(base_daf, "gene", "block", "is_neighborhood_marker"))
 
-    function mean_over_relevant(mask_per_gene::Union{AbstractVector{Bool}, BitVector})::Vector{Float64}  # UNTESTED
-        mean_per_base_block = fill(NaN, n_base_blocks)
+    function mean_over_relevant(mask_per_gene::Union{AbstractVector{Bool}, BitVector})::Vector{Float32}  # UNTESTED
+        mean_per_base_block = fill(NaN32, n_base_blocks)
         is_relevant_per_gene = BitVector(undef, n_genes)
         for base_block_index in 1:n_base_blocks
             if n_participating_cells_per_base_block[base_block_index] < 2

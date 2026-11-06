@@ -651,7 +651,8 @@ function import_vectors_data(
         end
 
         if endswith(vector_name, "_module")
-            vector = plain_array(get_vector(source, axis, vector_name)) .+ 1
+            zero_based_module_indices = plain_array(get_vector(source, axis, vector_name))
+            vector = zero_based_module_indices .+ oneunit.(zero_based_module_indices)
             set_vector!(source, axis, vector_name, vector; overwrite = true)
         end
 

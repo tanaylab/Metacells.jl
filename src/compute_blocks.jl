@@ -99,9 +99,10 @@ $(CONTRACT)
     @assert max_fold_gene_fraction_regularization >= 0
     @assert max_fold_min_significant_gene_UMIs >= 0
     @assert 0 < max_fold_confidence < 1
+    max_fold_gene_fraction_regularization = Float32(max_fold_gene_fraction_regularization)
 
     linear_fraction_per_metacell_per_skeleton = plain_array(daf["@ metacell @ gene [ is_skeleton ] :: linear_fraction"])
-    log_linear_fraction_per_skeleton_per_metacell = Matrix{Float64}(flipped(linear_fraction_per_metacell_per_skeleton))
+    log_linear_fraction_per_skeleton_per_metacell = Matrix{Float32}(flipped(linear_fraction_per_metacell_per_skeleton))
     log_linear_fraction_per_skeleton_per_metacell .=
         log2.(log_linear_fraction_per_skeleton_per_metacell .+ GENE_FRACTION_REGULARIZATION_FOR_CELLS)
 
@@ -234,7 +235,7 @@ function compute_confidence_intervals(;  # UNTESTED
     fold_confidence::AbstractFloat,
     min_confidence_UMIs::Real,
 )::ConfidenceIntervals
-    confidence_stds = quantile(Normal(), fold_confidence)
+    confidence_stds = Float32(quantile(Normal(), fold_confidence))
 
     confidence_linear_fractions_per_skeleton_per_metacells =
         Matrix{Float32}(undef, size(linear_fraction_per_skeleton_per_metacell))
@@ -283,7 +284,7 @@ function compute_confidence_intervals(;  # UNTESTED
                 max(
                     linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index] -
                     confidence_linear_fractions_per_skeleton_per_metacells[skeleton_index, metacell_index],
-                    0.0,
+                    0.0f0,
                 ) + gene_fraction_regularization,
             )
         end
@@ -344,7 +345,7 @@ end
 
     confident_gap = lowest_high_log_linear_fraction_of_gene - highest_low_log_linear_fraction_of_gene
 
-    return (is_significant * max(confident_gap, 0.0))
+    return (is_significant * max(confident_gap, 0.0f0))
 end
 
 end

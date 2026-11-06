@@ -111,7 +111,7 @@ $(CONTRACT)
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
-    UMIs_per_metacell_per_gene = daf["@ cell @ gene :: UMIs -/ metacell =@ >- Sum"].array
+    UMIs_per_metacell_per_gene = daf["@ cell @ gene :: UMIs -/ metacell =@ >- Sum type UInt32"].array
     set_matrix!(daf, "metacell", "gene", "UMIs", bestify(UMIs_per_metacell_per_gene); overwrite)
     return nothing
 end
@@ -205,6 +205,7 @@ $(CONTRACT)
     overwrite::Bool = false,
 )::Nothing
     @assert gene_fraction_regularization >= 0
+    gene_fraction_regularization = Float32(gene_fraction_regularization)
     fraction_per_metacell_per_gene = plain_array(densify(get_matrix(daf, "metacell", "gene", "linear_fraction")))
     empty_dense_matrix!(
         daf,
@@ -299,8 +300,9 @@ $(CONTRACT)
 )::Nothing
     n_metacells = axis_length(daf, "metacell")
     @assert 0 < n_neighbors < n_metacells
+    gene_fraction_regularization = Float32(gene_fraction_regularization)
     linear_fraction_per_metacell_per_skeleton = plain_array(daf["@ metacell @ gene [ is_skeleton ] :: linear_fraction"])
-    log_linear_fraction_per_skeleton_per_metacell = Matrix{Float64}(flipped(linear_fraction_per_metacell_per_skeleton))
+    log_linear_fraction_per_skeleton_per_metacell = Matrix{Float32}(flipped(linear_fraction_per_metacell_per_skeleton))
     log_linear_fraction_per_skeleton_per_metacell .=
         log2.(log_linear_fraction_per_skeleton_per_metacell .+ gene_fraction_regularization)
     neighbor_index_per_edge, distance_per_edge =

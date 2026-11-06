@@ -73,7 +73,7 @@ $(CONTRACT)
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
-    n_modules_per_block = daf["@ module @ block :: is_found >- Sum"].array
+    n_modules_per_block = daf["@ module @ block :: is_found >- Sum type UInt32"].array
     set_vector!(daf, "block", "n_modules", n_modules_per_block; overwrite)
     @debug "Mean found modules per block: $(mean(n_modules_per_block))" _group = :mcs_results  # NOLINT
     return nothing
@@ -1028,7 +1028,7 @@ $(CONTRACT)
         Vector{Float32}[Vector{Float32}(undef, max_n_metacell_cells) for _ in 1:n_workers]
     normalized_factor_per_max_metacell_cell_per_worker =
         Vector{Float32}[Vector{Float32}(undef, max_n_metacell_cells) for _ in 1:n_workers]
-    mean_normalized_per_module_per_worker = Vector{Float64}[Vector{Float64}(undef, n_modules) for _ in 1:n_workers]
+    mean_normalized_per_module_per_worker = Vector{Float32}[Vector{Float32}(undef, n_modules) for _ in 1:n_workers]
 
     # Per-block inverted index from `module_index_per_gene`: for every (block, module) the gene indices that belong to
     # the module. Computed once and reused across all the block's metacells in the parallel loop below; replaces the
@@ -1116,10 +1116,9 @@ function compute_std_fraction_regularization_per_block(  # UNTESTED
     daf::DafReader;
     std_UMIs_regularization::AbstractFloat,
 )::Vector{Float32}
-    mean_total_UMIs_in_neighborhood_cells_per_block =
-        plain_array(get_vector(daf, "block", "total_neighborhood_UMIs")) ./
-        plain_array(get_vector(daf, "block", "n_neighborhood_cells"))
-    return Float32.(std_UMIs_regularization ./ mean_total_UMIs_in_neighborhood_cells_per_block)
+    total_neighborhood_UMIs_per_block = plain_array(get_vector(daf, "block", "total_neighborhood_UMIs"))
+    n_neighborhood_cells_per_block = plain_array(get_vector(daf, "block", "n_neighborhood_cells"))
+    return Float32.(std_UMIs_regularization .* n_neighborhood_cells_per_block ./ total_neighborhood_UMIs_per_block)
 end
 
 # Fill `z_score_per_found_module_per_region_cell` (rows = the block's found modules in `findall(is_found_per_module)`
@@ -1277,7 +1276,7 @@ function compute_punctuated_distance_z_score_per_point!(  # UNTESTED
         return nothing
     end
 
-    offset_per_dim_per_point = Float64.(value_per_dim_per_point)
+    offset_per_dim_per_point = Float32.(value_per_dim_per_point)
     offset_per_dim_per_point .-= mean(offset_per_dim_per_point; dims = 2)  # NOLINT
     dot_per_point_per_point = transpose(offset_per_dim_per_point) * offset_per_dim_per_point
     shift_scale = 1.0 / (n_points - 1)
