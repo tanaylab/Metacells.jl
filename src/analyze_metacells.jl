@@ -379,9 +379,9 @@ $(CONTRACT)
     correlation_between_cells_and_punctuated_metacells_per_gene = Vector{Float32}(undef, n_genes)
 
     gene_cell_log_fraction_per_grouped_cell_per_worker =
-        [Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
+        Vector{Float32}[Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
     gene_punctuated_metacell_log_fraction_per_grouped_cell_per_worker =
-        [Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
+        Vector{Float32}[Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
 
     parallel_loop_wo_rng(
         1:n_included_genes;
@@ -551,9 +551,9 @@ $(CONTRACT)
     correlation_between_cells_and_projected_punctuated_metacells_per_gene = Vector{Float32}(undef, n_genes)
 
     gene_cell_log_fraction_per_grouped_cell_per_worker =
-        [Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
+        Vector{Float32}[Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
     gene_projected_metacell_log_fraction_per_grouped_cell_per_worker =
-        [Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
+        Vector{Float32}[Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
 
     parallel_loop_wo_rng(
         1:n_included_genes;
@@ -830,7 +830,7 @@ function UMAP.initialize_embedding(  # UNTESTED
     initialization::PriorInitialization,
 )::Vector{Vector{T}} where {T, N}
     @assert length(first(initialization.position_per_point)) == N
-    return [T.(position) for position in initialization.position_per_point]
+    return Vector{T}[T.(position) for position in initialization.position_per_point]
 end
 
 # The initial 2D position of each metacell of `daf` - the mean position of the `prev_daf` metacells of its cells. A

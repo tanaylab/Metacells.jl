@@ -538,8 +538,9 @@ Nothing is written until all of the above has been verified, so a rejected file 
 
     listed_type_names = Set(type_names)
     type_per_entry = plain_array(get_vector(daf, axis, property))
-    unlisted_type_names =
-        [type_name for type_name in unique(type_per_entry) if type_name != "" && !(type_name in listed_type_names)]
+    unlisted_type_names = AbstractString[
+        type_name for type_name in unique(type_per_entry) if type_name != "" && !(type_name in listed_type_names)
+    ]
     if !isempty(unlisted_type_names)
         error(chomp("""
             type(s) of the axis: $(axis)

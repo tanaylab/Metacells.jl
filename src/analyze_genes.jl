@@ -112,8 +112,8 @@ $(CONTRACT)
         get_matrix(daf, "gene", "metacell", "log_linear_fraction");
         n_positions = n_metacells,
     )
-    UMIs_per_gene_per_worker = [Vector{Float32}(undef, n_genes) for _ in 1:n_workers]
-    max_range_fold_per_gene_per_worker = [fill(-Inf, n_genes) for _ in 1:n_workers]
+    UMIs_per_gene_per_worker = Vector{Float32}[Vector{Float32}(undef, n_genes) for _ in 1:n_workers]
+    max_range_fold_per_gene_per_worker = Vector{Float64}[fill(-Inf, n_genes) for _ in 1:n_workers]
 
     parallel_foreach_column(
         get_matrix(daf, "gene", "metacell", "UMIs");
@@ -888,8 +888,9 @@ function top_shared_regulators_per_marker(  # UNTESTED
     regulators_count::Integer,
 )::Tuple{Vector{Vector{AbstractString}}, Vector{Vector{Float64}}}
     n_markers = length(indices_of_markers)
-    name_per_marker_per_rank = [Vector{AbstractString}(undef, n_markers) for _ in 1:regulators_count]
-    fraction_per_marker_per_rank = [zeros(Float64, n_markers) for _ in 1:regulators_count]
+    name_per_marker_per_rank =
+        Vector{AbstractString}[Vector{AbstractString}(undef, n_markers) for _ in 1:regulators_count]
+    fraction_per_marker_per_rank = Vector{Float64}[zeros(Float64, n_markers) for _ in 1:regulators_count]
 
     parallel_loop_wo_rng(1:n_markers; name = "top_shared_regulators_per_marker") do marker_position
         gene_index = indices_of_markers[marker_position]
@@ -921,7 +922,7 @@ function most_correlated_gene_in_set_per_marker(  # UNTESTED
 )::Tuple{Vector{AbstractString}, Vector{Float64}}
     n_markers = length(indices_of_markers)
     set_marker_positions =
-        [position for (position, gene_index) in enumerate(indices_of_markers) if is_in_set_per_gene[gene_index]]
+        Int[position for (position, gene_index) in enumerate(indices_of_markers) if is_in_set_per_gene[gene_index]]
     top_gene_per_marker = Vector{AbstractString}(undef, n_markers)
     top_correlation_per_marker = Vector{Float64}(undef, n_markers)
     parallel_loop_wo_rng(1:n_markers; name = "most_correlated_gene_in_set_per_marker") do marker_position
@@ -1160,7 +1161,7 @@ function mean_per_skeleton(  # UNTESTED
     count_per_skeleton::AbstractVector{<:Integer},
 )::Vector{Float64}
     n_skeletons = length(count_per_skeleton)
-    return [
+    return Float64[
         count_per_skeleton[skeleton] > 0 ? sum_per_skeleton[skeleton] / count_per_skeleton[skeleton] : 0.0 for
         skeleton in 1:n_skeletons
     ]
@@ -1176,7 +1177,7 @@ function add_skeleton_trio!(  # UNTESTED
 )::Nothing
     n_skeletons = length(lateral_per_skeleton)
     data_frame[!, "lat_$(name)"] = lateral_per_skeleton
-    data_frame[!, "lat_$(name)_r"] = [
+    data_frame[!, "lat_$(name)_r"] = Float64[
         if lateral_per_skeleton[skeleton] + pertinent_per_skeleton[skeleton] != 0
             lateral_per_skeleton[skeleton] / (lateral_per_skeleton[skeleton] + pertinent_per_skeleton[skeleton])
         else

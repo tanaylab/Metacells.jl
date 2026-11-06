@@ -248,7 +248,7 @@ data has no Ensembl identifiers.
     gmara_ensembl_genes::GmaraEnsemblGenes,
 )::AbstractVector{<:AbstractString}
     ensembls_of_name = gmara_ensembl_genes.ensembls_of_name
-    return [single_ensembl_of_name(ensembls_of_name, name) for name in names]
+    return AbstractString[single_ensembl_of_name(ensembls_of_name, name) for name in names]
 end
 
 function single_ensembl_of_name(
@@ -388,7 +388,9 @@ the indices of these names), use `indices_of_duplicates` from `TanayLabUtilities
     gmara_ensembl_genes::GmaraEnsemblGenes,
 )::AbstractVector{EnsemblConsistency}
     @assert length(names) == length(ensembl_per_name)
-    return [ensembl_consistency(name, ensembl, gmara_ensembl_genes) for (name, ensembl) in zip(names, ensembl_per_name)]
+    return EnsemblConsistency[
+        ensembl_consistency(name, ensembl, gmara_ensembl_genes) for (name, ensembl) in zip(names, ensembl_per_name)
+    ]
 end
 
 const NO_ENSEMBLS = Set{String}()
@@ -535,7 +537,7 @@ function write_parsed_to_file(
         header = popfirst!(lines)
         @assert startswith(header, "name\tensembl_gene\t") "unexpected header of: $(path)"
         if kind == "set"
-            return Set{String}([split(line, "\t")[1] for line in lines])
+            return Set{String}(AbstractString[split(line, "\t")[1] for line in lines])
         else
             @assert kind == "dict"
             return parse_ensembls_of_name(lines)
@@ -639,7 +641,7 @@ property, use [`set_gmara_genes_mask!`](@ref).
     timeout::Real = TIMEOUT,
 )::AbstractVector{Bool}
     gmara_names = gmara_genes(; species, namespace, list, version, cache_dir, timeout)
-    return [normalize_gene_name(name; namespace) in gmara_names for name in names]
+    return Bool[normalize_gene_name(name; namespace) in gmara_names for name in names]
 end
 
 """

@@ -585,7 +585,7 @@ $(CONTRACT2)
     end
 
     # Sized to the final maxes; consumed only by the loop over the blocks of `compute_local_clusters` below.
-    kmeans_sizes_max_buffers_per_worker = [
+    kmeans_sizes_max_buffers_per_worker = KmeansSizesBuffers{Float32}[
         KmeansSizesBuffers{Float32}(;
             n_dims = max_n_block_modules,
             max_k = max_n_kmeans_clusters,
@@ -751,8 +751,8 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
 
     n_workers = max_worker_id(n_blocks)
     z_score_per_max_module_per_max_neighborhood_cell_per_worker =
-        [Matrix{Float32}(undef, max_n_block_modules, max_n_neighborhood_cells) for _ in 1:n_workers]
-    is_found_per_module_per_worker = [BitVector(undef, n_modules) for _ in 1:n_workers]
+        Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_neighborhood_cells) for _ in 1:n_workers]
+    is_found_per_module_per_worker = BitVector[BitVector(undef, n_modules) for _ in 1:n_workers]
 
     # Channel pool of per-neighborhood-cell Float32 accumulators for
     # `compute_z_score_per_found_module_per_region_cell!`'s nested parallel-over-found-modules loop. Each inner task
@@ -770,12 +770,12 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
         return max(n_clusters, 1)
     end
     preferred_block_index_per_cluster_per_worker =
-        [Vector{Int}(undef, max_n_neighborhood_clusters) for _ in 1:n_workers]
-    n_cluster_cells_per_block_scratch_per_worker = [zeros(Int, n_blocks) for _ in 1:n_workers]
+        Vector{Int}[Vector{Int}(undef, max_n_neighborhood_clusters) for _ in 1:n_workers]
+    n_cluster_cells_per_block_scratch_per_worker = Vector{Int}[zeros(Int, n_blocks) for _ in 1:n_workers]
     preferred_block_index_per_max_neighborhood_cell_per_worker =
-        [Vector{Int}(undef, max_n_neighborhood_cells) for _ in 1:n_workers]
+        Vector{Int}[Vector{Int}(undef, max_n_neighborhood_cells) for _ in 1:n_workers]
 
-    parallel_loop_with_rng(
+    parallel_loop_with_rng(  # NOJET
         1:n_blocks;
         rng,
         weights = n_neighborhood_cells_per_block,
@@ -1055,11 +1055,11 @@ function compute_local_clusters(;  # UNTESTED
 
     n_workers = max_worker_id(n_blocks)
     @assert length(kmeans_sizes_max_buffers_per_worker) >= n_workers
-    is_found_per_module_per_worker = [BitVector(undef, n_modules) for _ in 1:n_workers]
+    is_found_per_module_per_worker = BitVector[BitVector(undef, n_modules) for _ in 1:n_workers]
     z_score_per_max_module_per_max_block_cell_per_worker =
-        [Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
+        Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
     module_UMIs_per_max_module_per_max_block_cell_per_worker =
-        [Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
+        Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
 
     # Channel pool of per-cell Float32 accumulators for `compute_z_score_per_found_module_per_region_cell!`'s nested
     # parallel-over-found-modules loop. Each inner task takes one for the duration of its module's gene-outer fill, then
@@ -1258,7 +1258,7 @@ function compute_local_clusters(;  # UNTESTED
     n_work_items = length(walkable_position_per_work_item)
 
     # Shared by the loop over the work items and the loop over the walkable blocks.
-    delta_context_per_worker = [
+    delta_context_per_worker = DeltaCorrelationContext[
         DeltaCorrelationContext(;
             grouped_per_prev_block,
             baseline_mean_correlation_per_prev_block,
@@ -1333,7 +1333,7 @@ function compute_local_clusters(;  # UNTESTED
 
     # Per-prev-block locks serialize `replace_group!` updates to each prev block's grouped correlations during the
     # commit phase. Allocated once and reused across all optimization passes.
-    lock_per_prev_block = [SpinLock() for _ in 1:n_prev_blocks]
+    lock_per_prev_block = SpinLock[SpinLock() for _ in 1:n_prev_blocks]
 
     # One-time setup: build the per-prev-block grouped correlations from the Phase-1 `local_clusters_per_block`. All
     # later updates happen in place via the optimization loop's `replace_group!`.
@@ -1593,7 +1593,7 @@ function collect_total_found_modules(;  # UNTESTED
     for block_index in 1:n_blocks
         @views module_index_per_gene = module_index_per_gene_per_block[:, block_index]
         @views is_found_per_module = is_found_per_module_per_block[:, block_index]
-        gene_indices_per_module = [Int[] for _ in 1:n_modules]
+        gene_indices_per_module = Vector{Int}[Int[] for _ in 1:n_modules]
         for gene_index in 1:n_genes
             module_index = module_index_per_gene[gene_index]
             if module_index > 0
@@ -1697,8 +1697,8 @@ function compute_outlier_certificates(;  # UNTESTED
     metacell_total_UMIs_per_metacell = zeros(Float64, n_sharp_metacells)
     # Each grouped metacell's cells and their total UMIs, in ascending order of the total UMIs. The expected UMIs of a
     # cell with no UMIs of a module grow with its total UMIs, so a binary search finds the ones that may be outliers.
-    sorted_cell_indices_per_metacell = [Int[] for _ in 1:n_sharp_metacells]
-    sorted_total_UMIs_per_metacell = [Int[] for _ in 1:n_sharp_metacells]
+    sorted_cell_indices_per_metacell = Vector{Int}[Int[] for _ in 1:n_sharp_metacells]
+    sorted_total_UMIs_per_metacell = Vector{Int}[Int[] for _ in 1:n_sharp_metacells]
     for (sharp_metacell_index, cell_indices) in enumerate(cells_of_sharp_metacells)
         if length(cell_indices) > 1
             for cell_index in cell_indices
@@ -1729,12 +1729,12 @@ function compute_outlier_certificates(;  # UNTESTED
     UMIs_per_stored = nonzeros(sparse_UMIs_per_cell_per_gene)
 
     n_workers = max_worker_id(n_total_found_modules)
-    actual_per_cell_per_worker = [zeros(Float32, n_cells) for _ in 1:n_workers]
-    is_touched_per_cell_per_worker = [falses(n_cells) for _ in 1:n_workers]
-    touched_cells_per_worker = [Vector{Int32}(undef, n_cells) for _ in 1:n_workers]
-    module_total_UMIs_per_metacell_per_worker = [zeros(Float64, n_sharp_metacells) for _ in 1:n_workers]
-    touched_metacells_per_worker = [Vector{Int32}(undef, n_sharp_metacells) for _ in 1:n_workers]
-    candidates_per_worker = [OutlierCandidate[] for _ in 1:n_workers]
+    actual_per_cell_per_worker = Vector{Float32}[zeros(Float32, n_cells) for _ in 1:n_workers]
+    is_touched_per_cell_per_worker = BitVector[falses(n_cells) for _ in 1:n_workers]
+    touched_cells_per_worker = Vector{Int32}[Vector{Int32}(undef, n_cells) for _ in 1:n_workers]
+    module_total_UMIs_per_metacell_per_worker = Vector{Float64}[zeros(Float64, n_sharp_metacells) for _ in 1:n_workers]
+    touched_metacells_per_worker = Vector{Int32}[Vector{Int32}(undef, n_sharp_metacells) for _ in 1:n_workers]
+    candidates_per_worker = Vector{OutlierCandidate}[OutlierCandidate[] for _ in 1:n_workers]
 
     regularization = Float64(outlier_UMIs_regularization)
 
@@ -2113,7 +2113,7 @@ function compute_z_score_per_found_module_per_block_cell_per_block(;  # UNTESTED
     n_modules::Integer,
     n_blocks::Integer,
 )::Tuple{Vector{Vector{Int}}, Vector{Int}, Vector{Matrix{Float32}}}
-    block_cell_indices_per_block = [Int[] for _ in 1:n_blocks]
+    block_cell_indices_per_block = Vector{Int}[Int[] for _ in 1:n_blocks]
     block_position_per_cell = zeros(Int, n_cells)
     for cell_index in 1:n_cells
         block_index = block_index_per_cell[cell_index]
@@ -2124,7 +2124,7 @@ function compute_z_score_per_found_module_per_block_cell_per_block(;  # UNTESTED
     end
     n_block_cells_per_block = length.(block_cell_indices_per_block)
 
-    z_score_per_found_module_per_block_cell_per_block = [
+    z_score_per_found_module_per_block_cell_per_block = Matrix{Float32}[
         Matrix{Float32}(
             undef,
             count(view(is_found_per_module_per_block, :, block_index)),
@@ -2225,12 +2225,12 @@ function pick_dissolved_metacells(;  # UNTESTED
     min_cells_in_metacell::Integer,
     n_blocks::Integer,
 )::BitVector
-    n_kept_cells_per_sharp_metacell = [
+    n_kept_cells_per_sharp_metacell = Int[
         count(cell_index -> !is_outlier_per_cell[cell_index], cell_indices) for cell_indices in cells_of_sharp_metacells
     ]
     is_dissolved_per_sharp_metacell = BitVector(n_kept_cells_per_sharp_metacell .< min_cells_in_metacell)
 
-    sharp_metacell_indices_per_block = [Int[] for _ in 1:n_blocks]
+    sharp_metacell_indices_per_block = Vector{Int}[Int[] for _ in 1:n_blocks]
     for (sharp_metacell_index, block_index) in enumerate(block_index_per_sharp_metacell)
         push!(sharp_metacell_indices_per_block[block_index], sharp_metacell_index)
     end
@@ -2269,16 +2269,16 @@ function relocate_dissolved_metacell_cells!(;  # UNTESTED
         sharp_metacell_index_per_cell[cell_indices] .= sharp_metacell_index
     end
 
-    sharp_metacell_indices_per_block = [Int[] for _ in 1:n_blocks]
+    sharp_metacell_indices_per_block = Vector{Int}[Int[] for _ in 1:n_blocks]
     for (sharp_metacell_index, block_index) in enumerate(block_index_per_sharp_metacell)
         push!(sharp_metacell_indices_per_block[block_index], sharp_metacell_index)
     end
-    has_dissolved_per_block = [
+    has_dissolved_per_block = Bool[
         any(sharp_metacell_index -> is_dissolved_per_sharp_metacell[sharp_metacell_index], sharp_metacell_indices)
         for sharp_metacell_indices in sharp_metacell_indices_per_block
     ]
 
-    weight_per_block = [
+    weight_per_block = Int[
         has_dissolved_per_block[block_index] ? length(block_cell_indices_per_block[block_index]) : 0 for
         block_index in 1:n_blocks
     ]
@@ -2305,7 +2305,7 @@ function relocate_dissolved_metacell_cells!(;  # UNTESTED
             sharp_metacell_index => local_index for
             (local_index, sharp_metacell_index) in enumerate(sharp_metacell_indices)
         )
-        local_index_per_block_cell = [
+        local_index_per_block_cell = eltype(local_index_per_sharp_metacell)[
             local_index_per_sharp_metacell[sharp_metacell_index_per_cell[cell_index]] for
             cell_index in block_cell_indices
         ]
@@ -2314,7 +2314,7 @@ function relocate_dissolved_metacell_cells!(;  # UNTESTED
             cluster_index_per_point = local_index_per_block_cell,
             value_per_dim_per_point = z_score_per_found_module_per_block_cell,
             is_dissolved_per_cluster = is_dissolved_per_sharp_metacell[sharp_metacell_indices],
-            is_center_per_point = [!is_outlier_per_cell[cell_index] for cell_index in block_cell_indices],
+            is_center_per_point = Bool[!is_outlier_per_cell[cell_index] for cell_index in block_cell_indices],
         )
 
         for (block_cell_position, cell_index) in enumerate(block_cell_indices)
@@ -2334,7 +2334,7 @@ function relocate_dissolved_metacell_cells!(;  # UNTESTED
         end
     end
 
-    cells_of_new_sharp_metacells = [Int[] for _ in 1:n_new_sharp_metacells]
+    cells_of_new_sharp_metacells = Vector{Int}[Int[] for _ in 1:n_new_sharp_metacells]
     for cell_index in 1:n_cells
         sharp_metacell_index = sharp_metacell_index_per_cell[cell_index]
         if sharp_metacell_index > 0
@@ -2590,13 +2590,13 @@ function precompute_walkable_indirection(  # UNTESTED
         Vector{Dict{Int, Vector{Int}}}(undef, n_walkable_blocks)
 
     n_workers = max_worker_id(n_walkable_blocks)
-    is_prev_block_of_block_per_worker = [BitVector(undef, n_prev_blocks) for _ in 1:n_workers]
-    is_affected_prev_block_per_worker = [BitVector(undef, n_prev_blocks) for _ in 1:n_workers]
-    is_pertinent_marker_for_walkable_block_per_worker = [BitVector(undef, n_genes) for _ in 1:n_workers]
-    pertinent_marker_position_per_gene_per_worker = [zeros(Int, n_genes) for _ in 1:n_workers]
+    is_prev_block_of_block_per_worker = BitVector[BitVector(undef, n_prev_blocks) for _ in 1:n_workers]
+    is_affected_prev_block_per_worker = BitVector[BitVector(undef, n_prev_blocks) for _ in 1:n_workers]
+    is_pertinent_marker_for_walkable_block_per_worker = BitVector[BitVector(undef, n_genes) for _ in 1:n_workers]
+    pertinent_marker_position_per_gene_per_worker = Vector{Int}[zeros(Int, n_genes) for _ in 1:n_workers]
 
     n_block_cells_per_walkable_block =
-        [length(block_cell_indices_per_block[block_index]) for block_index in walkable_block_indices]
+        Int[length(block_cell_indices_per_block[block_index]) for block_index in walkable_block_indices]
 
     parallel_loop_wo_rng(
         1:n_walkable_blocks;
@@ -2654,7 +2654,7 @@ function precompute_walkable_indirection(  # UNTESTED
         pertinent_marker_position_per_series_per_prev_block = Dict{Int, Vector{Int}}()
         block_cell_position_per_point_per_prev_block = Dict{Int, Vector{Int}}()
         for prev_block_index in affected_prev_block_indices
-            pertinent_marker_position_per_series_per_prev_block[prev_block_index] = [
+            pertinent_marker_position_per_series_per_prev_block[prev_block_index] = Int[
                 pertinent_marker_position_per_gene[pertinent_marker_gene_index] for pertinent_marker_gene_index in
                 pertinent_neighborhood_marker_gene_indices_per_prev_block[prev_block_index]
             ]
@@ -4168,8 +4168,8 @@ function compute_global_flow_order_per_type(  # UNTESTED
     seed_type_per_position = sortperm(total_cells_per_type; rev = true)
 
     crossings_per_restart = Vector{Float64}(undef, restarts)
-    type_per_position_per_restart = [Vector{Int}(undef, n_types) for _ in 1:restarts]
-    position_per_type_per_restart = [Vector{Int}(undef, n_types) for _ in 1:restarts]
+    type_per_position_per_restart = Vector{Int}[Vector{Int}(undef, n_types) for _ in 1:restarts]
+    position_per_type_per_restart = Vector{Int}[Vector{Int}(undef, n_types) for _ in 1:restarts]
 
     # The hill climbing runs for an unknown number of rounds, so the progress is of the moves evaluated so far rather
     # than of a known total. It is shared by all the restarts, giving a single fine-grained view of the whole search.

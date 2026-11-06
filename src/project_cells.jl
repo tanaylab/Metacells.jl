@@ -181,10 +181,12 @@ $(CONTRACT2)
     max_n_found_modules = maximum(projection_atlas.n_found_modules_per_block)
     n_included_query_cells = length(indices_of_included_query_cells)
     n_workers = max_worker_id(n_included_query_cells)
-    score_per_block_per_worker = [Vector{Float64}(undef, n_blocks) for _ in 1:n_workers]
-    module_UMIs_per_found_module_per_worker = [Vector{Float32}(undef, max_n_found_modules) for _ in 1:n_workers]
-    z_score_per_found_module_per_worker = [Vector{Float32}(undef, max_n_found_modules) for _ in 1:n_workers]
-    visited_block_indices_per_worker = [Int[] for _ in 1:n_workers]
+    score_per_block_per_worker = Vector{Float64}[Vector{Float64}(undef, n_blocks) for _ in 1:n_workers]
+    module_UMIs_per_found_module_per_worker =
+        Vector{Float32}[Vector{Float32}(undef, max_n_found_modules) for _ in 1:n_workers]
+    z_score_per_found_module_per_worker =
+        Vector{Float32}[Vector{Float32}(undef, max_n_found_modules) for _ in 1:n_workers]
+    visited_block_indices_per_worker = Vector{Int}[Int[] for _ in 1:n_workers]
 
     parallel_foreach_column(
         UMIs_per_query_gene_per_query_cell;
@@ -226,11 +228,11 @@ $(CONTRACT2)
 
     name_per_metacell = axis_vector(atlas_daf, "metacell")
     block_per_metacell = plain_array(get_vector(atlas_daf, "metacell", "block"))
-    projected_metacell_per_query_cell = [
+    projected_metacell_per_query_cell = AbstractString[
         metacell_index == 0 ? "" : name_per_metacell[metacell_index] for
         metacell_index in projected_metacell_index_per_query_cell
     ]
-    projected_block_per_query_cell = [
+    projected_block_per_query_cell = AbstractString[
         metacell_index == 0 ? "" : block_per_metacell[metacell_index] for
         metacell_index in projected_metacell_index_per_query_cell
     ]
@@ -743,7 +745,7 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
     # The module genes must exist in the query, as in `map_query_atlas_genes`.
     query_gene_index_per_atlas_gene =
         axis_indices(query_daf, "gene", axis_vector(atlas_daf, "gene"); allow_missing = true)
-    total_found_module_indices_per_query_gene = [Int[] for _ in 1:n_query_genes]
+    total_found_module_indices_per_query_gene = Vector{Int}[Int[] for _ in 1:n_query_genes]
     for (total_found_module_index, atlas_gene_indices) in
         enumerate(total_found_modules.gene_indices_per_total_found_module)
         for atlas_gene_index in atlas_gene_indices
@@ -763,7 +765,7 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
 
     UMIs_per_atlas_gene_per_metacell = get_matrix(atlas_daf, "gene", "metacell", "UMIs")
     n_projected_metacells = length(indices_of_projected_metacells)
-    UMIs_per_atlas_gene_per_worker = [
+    UMIs_per_atlas_gene_per_worker = Vector{eltype(UMIs_per_atlas_gene_per_metacell)}[
         Vector{eltype(UMIs_per_atlas_gene_per_metacell)}(undef, n_atlas_genes) for
         _ in 1:max_worker_id(n_projected_metacells)
     ]
@@ -793,7 +795,7 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
     total_UMIs_per_query_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
     n_candidate_query_cells = length(indices_of_candidate_query_cells)
     actual_UMIs_per_total_found_module_per_worker =
-        [Vector{Float32}(undef, n_total_found_modules) for _ in 1:max_worker_id(n_candidate_query_cells)]
+        Vector{Float32}[Vector{Float32}(undef, n_total_found_modules) for _ in 1:max_worker_id(n_candidate_query_cells)]
 
     is_fold_deviant_per_query_cell = zeros(Bool, n_query_cells)
 

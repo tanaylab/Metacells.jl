@@ -188,7 +188,7 @@ $(CONTRACT)
     total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
     std_fraction_regularization_per_block = compute_std_fraction_regularization_per_block(daf; std_UMIs_regularization)
 
-    block_index_per_cell = [
+    block_index_per_cell = eltype(block_index_per_metacell)[
         metacell_index == 0 ? 0 : block_index_per_metacell[metacell_index] for metacell_index in metacell_index_per_cell
     ]
     cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
@@ -199,9 +199,10 @@ $(CONTRACT)
 
     n_workers = max_worker_id(n_blocks)
     z_score_per_max_module_per_max_region_cell_per_worker =
-        [Matrix{Float32}(undef, max_n_block_modules, max_n_region_cells) for _ in 1:n_workers]
-    mean_cells_z_score_per_max_module_per_worker = [Vector{Float32}(undef, max_n_block_modules) for _ in 1:n_workers]
-    is_found_per_module_per_worker = [BitVector(undef, n_modules) for _ in 1:n_workers]
+        Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_region_cells) for _ in 1:n_workers]
+    mean_cells_z_score_per_max_module_per_worker =
+        Vector{Float32}[Vector{Float32}(undef, max_n_block_modules) for _ in 1:n_workers]
+    is_found_per_module_per_worker = BitVector[BitVector(undef, n_modules) for _ in 1:n_workers]
 
     # Channel pool of per-region-cell Float32 accumulators for `compute_z_score_per_found_module_per_region_cell!`'s
     # nested parallel-over-found-modules loop, as in sharpening.
@@ -379,7 +380,7 @@ $(CONTRACT)
 
         # Invert `module_index_per_gene` once per block: the per-module loop below reads the gene list directly.
         @views module_index_per_gene = module_index_per_gene_per_block[:, block_index]
-        gene_indices_per_module = [Int[] for _ in 1:n_modules]
+        gene_indices_per_module = Vector{Int}[Int[] for _ in 1:n_modules]
         for gene_index in 1:n_genes
             module_index = module_index_per_gene[gene_index]
             if module_index > 0
@@ -545,7 +546,7 @@ $(CONTRACT)
 
         # Invert `module_index_per_gene` once per block: the per-module loop below reads the gene list directly.
         @views module_index_per_gene = module_index_per_gene_per_block[:, block_index]
-        gene_indices_per_module = [Int[] for _ in 1:n_modules]
+        gene_indices_per_module = Vector{Int}[Int[] for _ in 1:n_modules]
         for gene_index in 1:n_genes
             module_index = module_index_per_gene[gene_index]
             if module_index > 0
@@ -709,7 +710,7 @@ $(CONTRACT)
     total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
     std_fraction_regularization_per_block = compute_std_fraction_regularization_per_block(daf; std_UMIs_regularization)
 
-    block_index_per_cell = [
+    block_index_per_cell = eltype(block_index_per_metacell)[
         metacell_index == 0 ? 0 : block_index_per_metacell[metacell_index] for metacell_index in metacell_index_per_cell
     ]
     cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
@@ -723,9 +724,10 @@ $(CONTRACT)
 
     n_workers = max_worker_id(n_blocks)
     z_score_per_max_module_per_max_block_cell_per_worker =
-        [Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
-    distance_per_max_block_cell_per_worker = [Vector{Float32}(undef, max_n_block_cells) for _ in 1:n_workers]
-    is_found_per_module_per_worker = [BitVector(undef, n_modules) for _ in 1:n_workers]
+        Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
+    distance_per_max_block_cell_per_worker =
+        Vector{Float32}[Vector{Float32}(undef, max_n_block_cells) for _ in 1:n_workers]
+    is_found_per_module_per_worker = BitVector[BitVector(undef, n_modules) for _ in 1:n_workers]
 
     # Channel pool of per-block-cell Float32 accumulators for `compute_z_score_per_found_module_per_region_cell!`'s
     # nested parallel-over-found-modules loop, as in sharpening.
@@ -1020,17 +1022,19 @@ $(CONTRACT)
     cells_dispersion_per_module_per_metacell = zeros(Float32, n_modules, n_metacells)
 
     n_workers = max_worker_id(n_metacells)
-    indices_of_metacell_max_cells_per_worker = [Vector{Int}(undef, max_n_metacell_cells) for _ in 1:n_workers]
-    total_UMIs_per_max_metacell_cell_per_worker = [Vector{Float32}(undef, max_n_metacell_cells) for _ in 1:n_workers]
+    indices_of_metacell_max_cells_per_worker =
+        Vector{Int}[Vector{Int}(undef, max_n_metacell_cells) for _ in 1:n_workers]
+    total_UMIs_per_max_metacell_cell_per_worker =
+        Vector{Float32}[Vector{Float32}(undef, max_n_metacell_cells) for _ in 1:n_workers]
     normalized_factor_per_max_metacell_cell_per_worker =
-        [Vector{Float32}(undef, max_n_metacell_cells) for _ in 1:n_workers]
-    mean_normalized_per_module_per_worker = [Vector{Float64}(undef, n_modules) for _ in 1:n_workers]
+        Vector{Float32}[Vector{Float32}(undef, max_n_metacell_cells) for _ in 1:n_workers]
+    mean_normalized_per_module_per_worker = Vector{Float64}[Vector{Float64}(undef, n_modules) for _ in 1:n_workers]
 
     # Per-block inverted index from `module_index_per_gene`: for every (block, module) the gene indices that belong to
     # the module. Computed once and reused across all the block's metacells in the parallel loop below; replaces the
     # per-call `is_gene_in_module` BitVector that every `maximal_cells_dispersion_of_modules!` used to rebuild.
     n_blocks = size(module_index_per_gene_per_block, 2)
-    gene_indices_per_module_per_block = [[Int[] for _ in 1:n_modules] for _ in 1:n_blocks]
+    gene_indices_per_module_per_block = Vector{Vector{Int}}[Vector{Int}[Int[] for _ in 1:n_modules] for _ in 1:n_blocks]
     for block_index in 1:n_blocks
         gene_indices_per_module = gene_indices_per_module_per_block[block_index]
         @views module_index_per_gene = module_index_per_gene_per_block[:, block_index]
@@ -1147,7 +1151,7 @@ function setup_z_score_per_found_module_per_region_cell!(;  # UNTESTED
     # Invert `module_index_per_gene` once per block: parallel-over-found-modules in compute_z_score reads the list
     # directly instead of rebuilding a per-call `is_gene_in_module` BitVector.
     @views module_index_per_gene = module_index_per_gene_per_block[:, block_index]
-    gene_indices_per_module = [Int[] for _ in 1:n_modules]
+    gene_indices_per_module = Vector{Int}[Int[] for _ in 1:n_modules]
     for gene_index in 1:n_genes
         module_index = module_index_per_gene[gene_index]
         if module_index > 0
@@ -1160,7 +1164,7 @@ function setup_z_score_per_found_module_per_region_cell!(;  # UNTESTED
     @views std_linear_fraction_in_environment_cells_per_module =
         std_linear_fraction_in_environment_cells_per_module_per_block[:, block_index]
 
-    compute_z_score_per_found_module_per_region_cell!(;  # NOJET
+    compute_z_score_per_found_module_per_region_cell!(;
         z_score_per_found_module_per_region_cell,
         module_UMIs_per_found_module_per_region_cell,
         sparse_UMIs_per_cell_per_gene,
@@ -1202,7 +1206,7 @@ function compute_z_score_per_found_module_per_region_cell!(;  # UNTESTED
     # Parallel over found modules. Each fills its own row of the z-score matrix. Per task, take an accumulator from the
     # pool, sum the module's gene columns into it (in the sorted order of the cells), then write the normalized row
     # and return the accumulator to the pool. The modules with the most genes go first.
-    n_genes_per_found_module = [length(gene_indices_per_module[found_module_indices[k]]) for k in 1:n_found_modules]
+    n_genes_per_found_module = Int[length(gene_indices_per_module[found_module_indices[k]]) for k in 1:n_found_modules]
     parallel_loop_wo_rng(
         1:n_found_modules;
         nested = true,

@@ -168,7 +168,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     max_n_kmeans_gene_points =
         max(maximum(n_lateral_environment_marker_genes_per_block), maximum(n_local_genes_per_block))
     kmeans_float_type = eltype(log_fraction_per_metacell_per_gene)
-    kmeans_buffers_per_worker = [
+    kmeans_buffers_per_worker = Tuple{KMeansBuffers{kmeans_float_type}, KMeansBuffers{kmeans_float_type}}[
         (
             KMeansBuffers{kmeans_float_type}(;
                 n_dims = max_n_environment_metacells,
@@ -189,10 +189,12 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     # Reusable per-worker scratch for the rest of the per-block work, sized to the same per-block maxima. The z-scores
     # are used first for the block's lateral environment marker genes and then for its local genes; the two are never
     # needed at the same time.
-    cluster_masks_per_worker = [ClusterMasks(; n_genes = max_n_kmeans_gene_points) for _ in 1:max_worker_id(n_blocks)]
-    is_selected_per_gene_per_worker = [Vector{Bool}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
-    lateral_cluster_per_gene_per_worker = [Vector{UInt32}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
-    z_score_per_max_environment_metacell_per_max_gene_per_worker = [
+    cluster_masks_per_worker =
+        ClusterMasks[ClusterMasks(; n_genes = max_n_kmeans_gene_points) for _ in 1:max_worker_id(n_blocks)]
+    is_selected_per_gene_per_worker = Vector{Bool}[Vector{Bool}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
+    lateral_cluster_per_gene_per_worker =
+        Vector{UInt32}[Vector{UInt32}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
+    z_score_per_max_environment_metacell_per_max_gene_per_worker = Matrix{kmeans_float_type}[
         Matrix{kmeans_float_type}(undef, max_n_environment_metacells, max_n_kmeans_gene_points) for
         _ in 1:max_worker_id(n_blocks)
     ]
@@ -592,7 +594,7 @@ function compute_block_modules!(;  # UNTESTED
     flame_timed("migrate_between_gene_modules") do
         while true
             local_positions_of_anchors = collect(keys(cluster_index_of_anchor_local_position))
-            cluster_indices_of_anchors = [
+            cluster_indices_of_anchors = UInt32[
                 cluster_index_of_anchor_local_position[anchor_local_position] for
                 anchor_local_position in local_positions_of_anchors
             ]
@@ -631,8 +633,8 @@ function compute_block_modules!(;  # UNTESTED
             # columns) instead of a per-cluster column-subset reduction.
             active_anchor_local_positions = collect(keys(cluster_index_of_anchor_local_position))
             active_cluster_indices =
-                [cluster_index_of_anchor_local_position[position] for position in active_anchor_local_positions]
-            gene_indices_per_active_cluster = [
+                UInt32[cluster_index_of_anchor_local_position[position] for position in active_anchor_local_positions]
+            gene_indices_per_active_cluster = Vector{eltype(indices_of_local_genes)}[
                 indices_of_local_genes[cluster_index_per_local_gene .== cluster_index] for
                 cluster_index in active_cluster_indices
             ]

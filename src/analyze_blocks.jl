@@ -519,7 +519,7 @@ cell has few UMIs of each gene, so such a floor would ignore most of them. Inste
     squared_norm_per_block = vec(sum(abs2, shifted_log_linear_fraction_per_block_per_pertinent_marker; dims = 2))
     n_blocks = length(squared_norm_per_block)
 
-    score_per_block_per_worker = [Vector{Float64}(undef, n_blocks) for _ in 1:max_worker_id(n_cells)]
+    score_per_block_per_worker = Vector{Float64}[Vector{Float64}(undef, n_blocks) for _ in 1:max_worker_id(n_cells)]
     @check_turbo_matrix(shifted_log_linear_fraction_per_block_per_pertinent_marker)
     for score_per_block in score_per_block_per_worker
         @check_turbo_vector(score_per_block)
@@ -718,8 +718,9 @@ $(CONTRACT)
 
     is_in_neighborhood_per_other_block_per_base_block = zeros(Bool, n_blocks, n_blocks)
     n_workers = max_worker_id(n_blocks)
-    priority_per_other_block_per_worker = [Vector{Tuple{Float32, Float32}}(undef, n_blocks) for _ in 1:n_workers]
-    ordered_block_indices_per_worker = [Vector{Int}(undef, n_blocks) for _ in 1:n_workers]
+    priority_per_other_block_per_worker =
+        Vector{Tuple{Float32, Float32}}[Vector{Tuple{Float32, Float32}}(undef, n_blocks) for _ in 1:n_workers]
+    ordered_block_indices_per_worker = Vector{Int}[Vector{Int}(undef, n_blocks) for _ in 1:n_workers]
 
     parallel_loop_wo_rng(
         1:n_blocks;
@@ -1308,7 +1309,7 @@ $(CONTRACT)
 
     is_in_environment_per_metacell_per_block = plain_array(get_matrix(daf, "metacell", "block", "is_in_environment"))
     indices_of_environment_metacells_per_block =
-        [findall(is_in_environment_per_metacell_per_block[:, block_index]) for block_index in 1:n_blocks]
+        Vector{Int}[findall(is_in_environment_per_metacell_per_block[:, block_index]) for block_index in 1:n_blocks]
     n_environment_metacells_per_block = length.(indices_of_environment_metacells_per_block)
 
     total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
@@ -1323,10 +1324,10 @@ $(CONTRACT)
         new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "linear_fraction"); n_positions = n_blocks)
     log_linear_fraction_reader_per_worker =
         new_column_reader_per_worker(get_matrix(daf, "gene", "metacell", "log_linear_fraction"); n_positions = n_blocks)
-    UMIs_per_gene_per_worker = [Vector{Float32}(undef, n_genes) for _ in 1:n_workers]
-    linear_fraction_per_gene_per_worker = [Vector{Float64}(undef, n_genes) for _ in 1:n_workers]
-    total_fold_per_gene_per_worker = [Vector{Float64}(undef, n_genes) for _ in 1:n_workers]
-    max_linear_fraction_per_gene_per_worker = [Vector{Float64}(undef, n_genes) for _ in 1:n_workers]
+    UMIs_per_gene_per_worker = Vector{Float32}[Vector{Float32}(undef, n_genes) for _ in 1:n_workers]
+    linear_fraction_per_gene_per_worker = Vector{Float64}[Vector{Float64}(undef, n_genes) for _ in 1:n_workers]
+    total_fold_per_gene_per_worker = Vector{Float64}[Vector{Float64}(undef, n_genes) for _ in 1:n_workers]
+    max_linear_fraction_per_gene_per_worker = Vector{Float64}[Vector{Float64}(undef, n_genes) for _ in 1:n_workers]
 
     is_environment_distinct_per_gene_per_block = zeros(Bool, n_genes, n_blocks)
 
@@ -1587,25 +1588,32 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene
     n_neighborhood_metacells_per_block = plain_array(get_vector(daf, "block", "n_neighborhood_metacells"))
     max_n_neighborhood_metacells = maximum(n_neighborhood_metacells_per_block)
 
-    is_in_neighborhood_per_metacell_per_worker = [BitVector(undef, n_metacells) for _ in 1:max_worker_id(n_blocks)]
+    is_in_neighborhood_per_metacell_per_worker =
+        BitVector[BitVector(undef, n_metacells) for _ in 1:max_worker_id(n_blocks)]
     tmp_per_marker_per_worker = Matrix{Float32}(undef, n_markers, max_worker_id(n_blocks))
     correlation_per_skeleton_per_marker_per_worker =
-        [Matrix{Float32}(undef, n_skeletons, n_markers) for _ in 1:max_worker_id(n_blocks)]
-    scratch_per_max_metacell_per_skeleton_per_worker =
-        [Matrix{Float32}(undef, max_n_neighborhood_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
-    scratch_per_max_metacell_per_marker_per_worker =
-        [Matrix{Float32}(undef, max_n_neighborhood_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)]
-    scratch_per_skeleton_per_worker = [Vector{Float32}(undef, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
-    scratch_per_marker_per_worker = [Vector{Float32}(undef, n_markers) for _ in 1:max_worker_id(n_blocks)]
+        Matrix{Float32}[Matrix{Float32}(undef, n_skeletons, n_markers) for _ in 1:max_worker_id(n_blocks)]
+    scratch_per_max_metacell_per_skeleton_per_worker = Matrix{Float32}[
+        Matrix{Float32}(undef, max_n_neighborhood_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)
+    ]
+    scratch_per_max_metacell_per_marker_per_worker = Matrix{Float32}[
+        Matrix{Float32}(undef, max_n_neighborhood_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)
+    ]
+    scratch_per_skeleton_per_worker =
+        Vector{Float32}[Vector{Float32}(undef, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
+    scratch_per_marker_per_worker =
+        Vector{Float32}[Vector{Float32}(undef, n_markers) for _ in 1:max_worker_id(n_blocks)]
     scratch_markers_window_per_worker =
-        [Vector{Float32}(undef, genes_correlation_window) for _ in 1:max_worker_id(n_blocks)]
+        Vector{Float32}[Vector{Float32}(undef, genes_correlation_window) for _ in 1:max_worker_id(n_blocks)]
 
-    log_fraction_per_max_neighborhood_metacell_per_skeleton_per_worker =
-        [Matrix{Float32}(undef, max_n_neighborhood_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
-    log_fraction_per_max_neighborhood_metacell_per_marker_per_worker =
-        [Matrix{Float32}(undef, max_n_neighborhood_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)]
+    log_fraction_per_max_neighborhood_metacell_per_skeleton_per_worker = Matrix{Float32}[
+        Matrix{Float32}(undef, max_n_neighborhood_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)
+    ]
+    log_fraction_per_max_neighborhood_metacell_per_marker_per_worker = Matrix{Float32}[
+        Matrix{Float32}(undef, max_n_neighborhood_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)
+    ]
     indices_of_neighborhood_metacells_per_worker =
-        [Vector{Int}(undef, max_n_neighborhood_metacells) for _ in 1:max_worker_id(n_blocks)]
+        Vector{Int}[Vector{Int}(undef, max_n_neighborhood_metacells) for _ in 1:max_worker_id(n_blocks)]
 
     parallel_loop_wo_rng(
         1:n_blocks;
@@ -1773,25 +1781,32 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_environment_per_gene_
     n_environment_metacells_per_block = plain_array(get_vector(daf, "block", "n_environment_metacells"))
     max_n_environment_metacells = maximum(n_environment_metacells_per_block)
 
-    is_in_environment_per_metacell_per_worker = [BitVector(undef, n_metacells) for _ in 1:max_worker_id(n_blocks)]
+    is_in_environment_per_metacell_per_worker =
+        BitVector[BitVector(undef, n_metacells) for _ in 1:max_worker_id(n_blocks)]
     tmp_per_marker_per_worker = Matrix{Float32}(undef, n_markers, max_worker_id(n_blocks))
     correlation_per_skeleton_per_marker_per_worker =
-        [Matrix{Float32}(undef, n_skeletons, n_markers) for _ in 1:max_worker_id(n_blocks)]
-    scratch_per_max_metacell_per_skeleton_per_worker =
-        [Matrix{Float32}(undef, max_n_environment_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
-    scratch_per_max_metacell_per_marker_per_worker =
-        [Matrix{Float32}(undef, max_n_environment_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)]
-    scratch_per_skeleton_per_worker = [Vector{Float32}(undef, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
-    scratch_per_marker_per_worker = [Vector{Float32}(undef, n_markers) for _ in 1:max_worker_id(n_blocks)]
+        Matrix{Float32}[Matrix{Float32}(undef, n_skeletons, n_markers) for _ in 1:max_worker_id(n_blocks)]
+    scratch_per_max_metacell_per_skeleton_per_worker = Matrix{Float32}[
+        Matrix{Float32}(undef, max_n_environment_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)
+    ]
+    scratch_per_max_metacell_per_marker_per_worker = Matrix{Float32}[
+        Matrix{Float32}(undef, max_n_environment_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)
+    ]
+    scratch_per_skeleton_per_worker =
+        Vector{Float32}[Vector{Float32}(undef, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
+    scratch_per_marker_per_worker =
+        Vector{Float32}[Vector{Float32}(undef, n_markers) for _ in 1:max_worker_id(n_blocks)]
     scratch_markers_window_per_worker =
-        [Vector{Float32}(undef, genes_correlation_window) for _ in 1:max_worker_id(n_blocks)]
+        Vector{Float32}[Vector{Float32}(undef, genes_correlation_window) for _ in 1:max_worker_id(n_blocks)]
 
-    log_fraction_per_max_environment_metacell_per_skeleton_per_worker =
-        [Matrix{Float32}(undef, max_n_environment_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
-    log_fraction_per_max_environment_metacell_per_marker_per_worker =
-        [Matrix{Float32}(undef, max_n_environment_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)]
+    log_fraction_per_max_environment_metacell_per_skeleton_per_worker = Matrix{Float32}[
+        Matrix{Float32}(undef, max_n_environment_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)
+    ]
+    log_fraction_per_max_environment_metacell_per_marker_per_worker = Matrix{Float32}[
+        Matrix{Float32}(undef, max_n_environment_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)
+    ]
     indices_of_environment_metacells_per_worker =
-        [Vector{Int}(undef, max_n_environment_metacells) for _ in 1:max_worker_id(n_blocks)]
+        Vector{Int}[Vector{Int}(undef, max_n_environment_metacells) for _ in 1:max_worker_id(n_blocks)]
 
     parallel_loop_wo_rng(
         1:n_blocks;
@@ -1955,8 +1970,9 @@ $(CONTRACT)
     # per-(cell, gene) and each block's neighborhood is a union of whole blocks, so accumulate the Pearson sufficient
     # statistics per block once and combine each target's neighborhood blocks (exact, far cheaper than the dense
     # gather).
-    own_block_index_per_cell =
-        [metacell_index_per_cell[cell] > 0 ? block_index_per_cell[cell] : 0 for cell in 1:n_cells]
+    own_block_index_per_cell = eltype(block_index_per_cell)[
+        metacell_index_per_cell[cell] > 0 ? block_index_per_cell[cell] : 0 for cell in 1:n_cells
+    ]
     own_block_punctuated_correlation_per_gene_per_block!(
         correlation_per_gene_per_block,
         own_block_index_per_cell,
@@ -2092,8 +2108,9 @@ function correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_
     # accumulates the Pearson sufficient statistics per base block once and combines each target's neighborhood base
     # blocks - exact, and far cheaper than the dense per-block gather. With `is_punctuated_per_cell`, leave-one-out is
     # applied only to the flagged cells (members of their projected metacell); the rest use the full metacell.
-    own_block_index_per_cell =
-        [metacell_index_per_cell[cell] > 0 ? base_block_index_per_cell[cell] : 0 for cell in 1:n_cells]
+    own_block_index_per_cell = eltype(base_block_index_per_cell)[
+        metacell_index_per_cell[cell] > 0 ? base_block_index_per_cell[cell] : 0 for cell in 1:n_cells
+    ]
     correlation_per_gene_per_base_block = zeros(Float32, n_genes, n_base_blocks)
     own_block_punctuated_correlation_per_gene_per_block!(
         correlation_per_gene_per_base_block,
@@ -2719,8 +2736,9 @@ function block_module_members(  # UNTESTED
     n_blocks, n_genes = size(module_per_block_per_gene)
 
     module_index_per_block_per_gene = zeros(Int32, n_blocks, n_genes)
-    module_index_per_module_name_per_block = [Dict{AbstractString, Int32}() for _ in 1:n_blocks]
-    regulator_positions_per_module_per_block = [Vector{Vector{Int32}}() for _ in 1:n_blocks]
+    module_index_per_module_name_per_block =
+        Dict{AbstractString, Int32}[Dict{AbstractString, Int32}() for _ in 1:n_blocks]
+    regulator_positions_per_module_per_block = Vector{Vector{Int32}}[Vector{Vector{Int32}}() for _ in 1:n_blocks]
 
     for gene_index in 1:n_genes
         regulator_position = regulator_position_per_gene[gene_index]
@@ -2854,7 +2872,9 @@ $(CONTRACT2)
     # Each cell's projected metacell (never a metacell it was a member of, so the metacell is not punctuated below).
     projected_metacell_name_per_cell = plain_array(get_vector(other_daf, "cell", "projected_metacell"))
     metacell_index_by_name = axis_dict(other_daf, "metacell")
-    metacell_index_per_cell = [get(metacell_index_by_name, name, 0) for name in projected_metacell_name_per_cell]
+    metacell_index_per_cell = valtype(metacell_index_by_name)[
+        get(metacell_index_by_name, name, 0) for name in projected_metacell_name_per_cell
+    ]
 
     total_UMIs_per_cell = plain_array(get_vector(other_daf, "cell", "total_UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(other_daf, "metacell", "total_UMIs"))
@@ -2995,7 +3015,9 @@ $(CONTRACT2)
     # punctuated.
     projected_metacell_name_per_cell = plain_array(get_vector(other_daf, "cell", "projected_metacell"))
     metacell_index_by_name = axis_dict(other_daf, "metacell")
-    metacell_index_per_cell = [get(metacell_index_by_name, name, 0) for name in projected_metacell_name_per_cell]
+    metacell_index_per_cell = valtype(metacell_index_by_name)[
+        get(metacell_index_by_name, name, 0) for name in projected_metacell_name_per_cell
+    ]
     own_metacell_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : index").array
     is_punctuated_per_cell =
         (own_metacell_index_per_cell .> 0) .& (own_metacell_index_per_cell .== metacell_index_per_cell)
@@ -3086,8 +3108,9 @@ function log_projected_base_neighborhood_correlation_means(;  # UNTESTED
 
     projected_metacell_name_per_cell = plain_array(get_vector(query_daf, "cell", "projected_metacell"))
     atlas_metacell_index_by_name = axis_dict(atlas_daf, "metacell")
-    atlas_metacell_index_per_cell =
-        [get(atlas_metacell_index_by_name, name, 0) for name in projected_metacell_name_per_cell]
+    atlas_metacell_index_per_cell = valtype(atlas_metacell_index_by_name)[
+        get(atlas_metacell_index_by_name, name, 0) for name in projected_metacell_name_per_cell
+    ]
 
     total_UMIs_per_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
     sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(query_daf, "cell", "gene", "UMIs"))::SparseMatrixCSC

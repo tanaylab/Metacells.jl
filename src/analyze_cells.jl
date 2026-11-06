@@ -110,7 +110,7 @@ function cell_group_membership_from_block_neighborhoods(  # UNTESTED
     n_blocks, n_groups = size(is_in_neighborhood_per_block_per_group)
     @assert length(is_participating_per_cell) == n_cells
 
-    groups_per_block = [Int32[] for _ in 1:n_blocks]
+    groups_per_block = Vector{Int32}[Int32[] for _ in 1:n_blocks]
     for block in 1:n_blocks, group in 1:n_groups
         if is_in_neighborhood_per_block_per_group[block, group]
             push!(groups_per_block[block], group)
@@ -201,14 +201,18 @@ function sparse_cell_reference_correlation_per_gene_per_group!(  # UNTESTED
 
     background_cell_log_fraction = Float64(log2(gene_fraction_regularization))
 
-    active_count_per_group_per_worker = [zeros(Int, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
-    sum_cell_per_group_per_worker = [zeros(Float64, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
-    sum_cell_squared_per_group_per_worker = [zeros(Float64, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
-    sum_cell_reference_per_group_per_worker = [zeros(Float64, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
-    sum_reference_per_group_per_worker = [zeros(Float64, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
-    touched_groups_per_worker = [Int[] for _ in 1:max_worker_id(n_correlated_genes)]
+    active_count_per_group_per_worker = Vector{Int}[zeros(Int, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_cell_per_group_per_worker =
+        Vector{Float64}[zeros(Float64, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_cell_squared_per_group_per_worker =
+        Vector{Float64}[zeros(Float64, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_cell_reference_per_group_per_worker =
+        Vector{Float64}[zeros(Float64, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_reference_per_group_per_worker =
+        Vector{Float64}[zeros(Float64, n_groups) for _ in 1:max_worker_id(n_correlated_genes)]
+    touched_groups_per_worker = Vector{Int}[Int[] for _ in 1:max_worker_id(n_correlated_genes)]
     reference_log_fraction_per_reference_per_worker =
-        [zeros(Float64, n_references) for _ in 1:max_worker_id(n_correlated_genes)]
+        Vector{Float64}[zeros(Float64, n_references) for _ in 1:max_worker_id(n_correlated_genes)]
 
     progress = DebugProgress(n_correlated_genes; group = :mcs_loops, desc = name)
     parallel_loop_wo_rng(1:n_correlated_genes; name, progress) do correlated_gene_index  # NOJET
@@ -341,24 +345,29 @@ function own_block_punctuated_correlation_per_gene_per_block!(  # UNTESTED
     n_correlated_genes = length(gene_index_per_correlated_gene)
     background_log_fraction = Float64(log2(gene_fraction_regularization))
 
-    own_blocks_per_target_block =
-        [findall(@view is_in_neighborhood_per_own_block_per_target_block[:, target]) for target in 1:n_target_blocks]
+    own_blocks_per_target_block = Vector{Int}[
+        findall(@view is_in_neighborhood_per_own_block_per_target_block[:, target]) for target in 1:n_target_blocks
+    ]
     participating_cell_indices = findall(>(0), own_block_index_per_cell)
 
     row_index_per_stored = rowvals(sparse_UMIs_per_cell_per_gene)
     UMIs_per_stored = nonzeros(sparse_UMIs_per_cell_per_gene)
 
-    gene_UMIs_per_cell_per_worker =
-        [zeros(eltype(UMIs_per_stored), n_cells) for _ in 1:max_worker_id(n_correlated_genes)]
-    sum_cell_per_own_block_per_worker = [zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
+    gene_UMIs_per_cell_per_worker = Vector{eltype(UMIs_per_stored)}[
+        zeros(eltype(UMIs_per_stored), n_cells) for _ in 1:max_worker_id(n_correlated_genes)
+    ]
+    sum_cell_per_own_block_per_worker =
+        Vector{Float64}[zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
     sum_cell_squared_per_own_block_per_worker =
-        [zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
-    sum_metacell_per_own_block_per_worker = [zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
+        Vector{Float64}[zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
+    sum_metacell_per_own_block_per_worker =
+        Vector{Float64}[zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
     sum_metacell_squared_per_own_block_per_worker =
-        [zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
+        Vector{Float64}[zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
     sum_cell_metacell_per_own_block_per_worker =
-        [zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
-    n_cells_per_own_block_per_worker = [zeros(Int, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
+        Vector{Float64}[zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
+    n_cells_per_own_block_per_worker =
+        Vector{Int}[zeros(Int, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
 
     progress = DebugProgress(n_correlated_genes; group = :mcs_loops, desc = name)
     parallel_loop_wo_rng(1:n_correlated_genes; name, progress) do correlated_gene_index

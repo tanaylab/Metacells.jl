@@ -117,7 +117,7 @@ $(CONTRACT)
         seed_block_index_per_metacell = cutree(clusters; h = max_block_span)
         mean_log_linear_fraction_per_skeleton_per_block = reduce(
             hcat,
-            [
+            Vector{eltype(log_linear_fraction_per_skeleton_per_metacell)}[
                 vec(mean(view(log_linear_fraction_per_skeleton_per_metacell, :, metacell_indices); dims = 2)) for  # NOLINT
                 metacell_indices in collect_group_members(seed_block_index_per_metacell)
             ],

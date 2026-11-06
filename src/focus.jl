@@ -305,7 +305,7 @@ $(CONTRACT2)
     name_per_metacell = axis_vector(full_daf, "metacell")
     metacell_index_per_cell = get_query(full_daf, "@ cell : metacell ?? 0 : index").array
     is_focus_per_cell =
-        [metacell_index > 0 && is_focus_per_metacell[metacell_index] for metacell_index in metacell_index_per_cell]
+        Bool[metacell_index > 0 && is_focus_per_metacell[metacell_index] for metacell_index in metacell_index_per_cell]
 
     add_axis!(focus_daf, "metacell", name_per_metacell[is_focus_per_metacell]; overwrite)
     add_axis!(focus_daf, "cell", axis_vector(full_daf, "cell")[is_focus_per_cell]; overwrite)
