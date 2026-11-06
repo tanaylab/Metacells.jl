@@ -2252,7 +2252,7 @@ end
 # z-scores, are given. A surviving metacell's center is the mean z-score of the cells it keeps (its outliers are exactly
 # the cells that do not belong in it, so they do not contribute), and it is updated as it absorbs cells. Compacts
 # `cells_of_sharp_metacells` and the parallel `block_index_per_sharp_metacell` to the surviving metacells.
-function relocate_dissolved_metacell_cells!(;  # UNTESTED
+function relocate_dissolved_metacell_cells!(;
     cells_of_sharp_metacells::Vector{Vector{Int}},
     block_index_per_sharp_metacell::Vector{Int},
     is_dissolved_per_sharp_metacell::BitVector,
@@ -2305,7 +2305,7 @@ function relocate_dissolved_metacell_cells!(;  # UNTESTED
             sharp_metacell_index => local_index for
             (local_index, sharp_metacell_index) in enumerate(sharp_metacell_indices)
         )
-        local_index_per_block_cell = eltype(local_index_per_sharp_metacell)[
+        local_index_per_block_cell = Int[
             local_index_per_sharp_metacell[sharp_metacell_index_per_cell[cell_index]] for
             cell_index in block_cell_indices
         ]
@@ -3397,7 +3397,7 @@ end
 # its center points, kept as a sum and a count, so absorbing a point immediately updates the center the next
 # point is compared against. The points are visited in order, so the result does not depend on the number of threads.
 # Updates `cluster_index_per_point` in place; the caller recomputes whatever per-cluster aggregates it needs.
-function relocate_dissolved_points!(;  # UNTESTED
+function relocate_dissolved_points!(;
     cluster_index_per_point::AbstractVector{<:Integer},
     value_per_dim_per_point::AbstractMatrix{<:AbstractFloat},
     is_dissolved_per_cluster::Union{AbstractVector{Bool}, BitVector},
