@@ -117,6 +117,7 @@ nested_test("anndata_format") do
                 @test get_vector(daf, "gene", "bar_module").array == [1, 0, 2]
                 @test get_vector(daf, "gene", "baz_module").array == [2, 1, 0]
                 @test get_vector(daf, "gene", "qux_module").array == [3, 3, 1]
+                @test eltype(get_vector(daf, "gene", "score").array) == Float32
                 @test get_vector(daf, "gene", "score").array == [0.5, 1.5, 2.5]
 
                 @test vectors_set(daf, "cell") == Set(["is_dissolved", "total_UMIs", "is_doublet", "batch"])
@@ -144,6 +145,12 @@ nested_test("anndata_format") do
                 @test !has_vector(daf, "gene", "is_fitted")
                 @test get_vector(daf, "cell", "plate").array == ["B1", "B1", "B2", "B2"]
                 @test !has_vector(daf, "cell", "batch")
+            end
+
+            nested_test("float64") do
+                import_cells_h5ad!(daf; cells_h5ad, copy_data = CopyAnnData(("gene", "score") => ("=", 0.0)))
+                @test eltype(get_vector(daf, "gene", "score").array) == Float64
+                @test get_vector(daf, "gene", "score").array == [0.5, 1.5, 2.5]
             end
 
             nested_test("twice") do
@@ -203,7 +210,9 @@ nested_test("anndata_format") do
                 @test eltype(get_vector(daf, "metacell", "n_cell").array) == UInt32
                 @test get_vector(daf, "metacell", "n_cell").array == [2, 1]
                 @test get_vector(daf, "metacell", "type").array == ["T1", "T2"]
+                @test eltype(get_vector(daf, "metacell", "umap_u").array) == Float32
                 @test get_vector(daf, "metacell", "umap_u").array == [1.0, 2.0]
+                @test eltype(get_vector(daf, "metacell", "umap_v").array) == Float32
                 @test get_vector(daf, "metacell", "umap_v").array == [3.0, 4.0]
 
                 @test matrices_set(daf, "metacell", "gene") == Set(["geomean_fraction", "UMIs", "zeros", "custom"])
@@ -216,7 +225,9 @@ nested_test("anndata_format") do
                 zeros_count = get_matrix(daf, "metacell", "gene", "zeros").array
                 @test eltype(zeros_count) == UInt32
                 @test zeros_count == [0 2 1; 3 0 0]
-                @test get_matrix(daf, "metacell", "gene", "custom").array == [1.5 0.0 2.5; 0.0 3.5 0.0]
+                custom = get_matrix(daf, "metacell", "gene", "custom").array
+                @test eltype(custom) == Float32
+                @test custom == [1.5 0.0 2.5; 0.0 3.5 0.0]
 
                 @test matrices_set(daf, "metacell", "metacell") == Set(["outgoing_weights"])
                 outgoing_weights = get_matrix(daf, "metacell", "metacell", "outgoing_weights").array

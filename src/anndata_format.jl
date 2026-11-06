@@ -164,6 +164,8 @@ When copying, we apply the following general rules:
     `something_module`. We add 1 to the value and store the results in a `UInt32`; that is, in `Daf`, module indices are
     1-based, and 0 is "no module".
   - Any `something_umis` is renamed to `something_UMIs`, given a default of 0, and stored as a `UInt32`.
+  - Any `Float64` property is stored as a `Float32`. To keep a property as a `Float64`, give it a `Float64`
+    default value in the `copy_data` (e.g., `("gene", "score") => ("=", 0.0)`).
 
 And we make the following special exceptions:
 
@@ -659,7 +661,7 @@ function import_vectors_data(
         if empty !== nothing
             eltype = typeof(empty)
         else
-            eltype = nothing
+            eltype = imported_eltype(get_vector(source, axis, vector_name))
         end
 
         if rename == vector_name
@@ -741,7 +743,7 @@ function import_matrices_data(
         if empty !== nothing
             eltype = typeof(empty)
         else
-            eltype = nothing
+            eltype = imported_eltype(get_matrix(source, rows_axis, columns_axis, matrix_name; relayout = false))
         end
 
         if rename == matrix_name
@@ -772,6 +774,12 @@ function import_matrices_data(
     end
 
     return nothing
+end
+
+# The element type to store an imported property in when the copy data gives it none. A `Float64` property is stored as
+# `Float32`; any other keeps its type.
+function imported_eltype(array::AbstractArray)::Maybe{Type}
+    return eltype(array) == Float64 ? Float32 : nothing
 end
 
 function copy_metacells_of_cells(
