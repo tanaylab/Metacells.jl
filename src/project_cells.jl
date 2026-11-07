@@ -763,10 +763,11 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
 
     UMIs_per_atlas_gene_per_metacell = get_matrix(atlas_daf, "gene", "metacell", "UMIs")
     n_projected_metacells = length(indices_of_projected_metacells)
-    UMIs_per_atlas_gene_per_worker = Vector{eltype(UMIs_per_atlas_gene_per_metacell)}[
-        Vector{eltype(UMIs_per_atlas_gene_per_metacell)}(undef, n_atlas_genes) for
-        _ in 1:max_worker_id(n_projected_metacells)
-    ]
+    UMIs_per_atlas_gene_per_worker = undef_vectors_per_worker(
+        eltype(UMIs_per_atlas_gene_per_metacell),
+        n_atlas_genes,
+        max_worker_id(n_projected_metacells),
+    )
     module_UMIs_per_total_found_module_per_metacell = zeros(UInt32, n_total_found_modules, n_metacells)
 
     parallel_foreach_column(

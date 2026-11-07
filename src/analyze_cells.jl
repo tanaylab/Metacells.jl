@@ -353,9 +353,8 @@ function own_block_punctuated_correlation_per_gene_per_block!(  # UNTESTED
     row_index_per_stored = rowvals(sparse_UMIs_per_cell_per_gene)
     UMIs_per_stored = nonzeros(sparse_UMIs_per_cell_per_gene)
 
-    gene_UMIs_per_cell_per_worker = Vector{eltype(UMIs_per_stored)}[
-        zeros(eltype(UMIs_per_stored), n_cells) for _ in 1:max_worker_id(n_correlated_genes)
-    ]
+    gene_UMIs_per_cell_per_worker =
+        filled_vectors_per_worker(zero(eltype(UMIs_per_stored)), n_cells, max_worker_id(n_correlated_genes))
     sum_cell_per_own_block_per_worker =
         Vector{Float64}[zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
     sum_cell_squared_per_own_block_per_worker =

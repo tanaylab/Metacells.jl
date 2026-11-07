@@ -1948,7 +1948,6 @@ $(CONTRACT)
     overwrite::Bool = false,
 )::Nothing
     gene_fraction_regularization = Float32(gene_fraction_regularization)
-    n_cells = axis_length(daf, "cell")
     n_genes = axis_length(daf, "gene")
     n_blocks = axis_length(daf, "block")
 
@@ -1976,9 +1975,7 @@ $(CONTRACT)
     # per-(cell, gene) and each block's neighborhood is a union of whole blocks, so accumulate the Pearson sufficient
     # statistics per block once and combine each target's neighborhood blocks (exact, far cheaper than the dense
     # gather).
-    own_block_index_per_cell = eltype(block_index_per_cell)[
-        metacell_index_per_cell[cell] > 0 ? block_index_per_cell[cell] : 0 for cell in 1:n_cells
-    ]
+    own_block_index_per_cell = own_block_indices(block_index_per_cell, metacell_index_per_cell)
     own_block_punctuated_correlation_per_gene_per_block!(
         correlation_per_gene_per_block,
         own_block_index_per_cell,
@@ -2031,6 +2028,17 @@ function base_block_index_per_other_cell(base_daf::DafReader, other_daf::DafRead
     end
     base_block_index_per_base_cell = get_query(base_daf, "@ cell : metacell ?? 0 : block : index").array
     return base_block_index_per_base_cell[axis_indices(base_daf, "cell", axis_vector(other_daf, "cell"))]
+end
+
+# The block of each cell which has a metacell, and zero for the cells which don't.
+function own_block_indices(
+    block_index_per_cell::AbstractVector{T},
+    metacell_index_per_cell::AbstractVector{<:Integer},
+)::Vector{T} where {T <: Integer}
+    return T[
+        metacell_index > 0 ? block_index : zero(T) for
+        (metacell_index, block_index) in zip(metacell_index_per_cell, block_index_per_cell)
+    ]
 end
 
 # The shared kernel behind the punctuated and projected base-neighborhood correlations. For each base block, over the
@@ -2114,9 +2122,7 @@ function correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_
     # accumulates the Pearson sufficient statistics per base block once and combines each target's neighborhood base
     # blocks - exact, and far cheaper than the dense per-block gather. With `is_punctuated_per_cell`, leave-one-out is
     # applied only to the flagged cells (members of their projected metacell); the rest use the full metacell.
-    own_block_index_per_cell = eltype(base_block_index_per_cell)[
-        metacell_index_per_cell[cell] > 0 ? base_block_index_per_cell[cell] : 0 for cell in 1:n_cells
-    ]
+    own_block_index_per_cell = own_block_indices(base_block_index_per_cell, metacell_index_per_cell)
     correlation_per_gene_per_base_block = zeros(Float32, n_genes, n_base_blocks)
     own_block_punctuated_correlation_per_gene_per_block!(
         correlation_per_gene_per_base_block,
@@ -2877,10 +2883,8 @@ $(CONTRACT2)
 
     # Each cell's projected metacell (never a metacell it was a member of, so the metacell is not punctuated below).
     projected_metacell_name_per_cell = plain_array(get_vector(other_daf, "cell", "projected_metacell"))
-    metacell_index_by_name = axis_dict(other_daf, "metacell")
-    metacell_index_per_cell = valtype(metacell_index_by_name)[
-        get(metacell_index_by_name, name, 0) for name in projected_metacell_name_per_cell
-    ]
+    metacell_index_per_cell =
+        axis_indices(other_daf, "metacell", projected_metacell_name_per_cell; allow_empty = true, allow_missing = true)
 
     total_UMIs_per_cell = plain_array(get_vector(other_daf, "cell", "total_UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(other_daf, "metacell", "total_UMIs"))
@@ -3020,10 +3024,8 @@ $(CONTRACT2)
     # cell's own (a member of it), so held-out cells - projected onto a metacell they were never part of - are not
     # punctuated.
     projected_metacell_name_per_cell = plain_array(get_vector(other_daf, "cell", "projected_metacell"))
-    metacell_index_by_name = axis_dict(other_daf, "metacell")
-    metacell_index_per_cell = valtype(metacell_index_by_name)[
-        get(metacell_index_by_name, name, 0) for name in projected_metacell_name_per_cell
-    ]
+    metacell_index_per_cell =
+        axis_indices(other_daf, "metacell", projected_metacell_name_per_cell; allow_empty = true, allow_missing = true)
     own_metacell_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : index").array
     is_punctuated_per_cell =
         (own_metacell_index_per_cell .> 0) .& (own_metacell_index_per_cell .== metacell_index_per_cell)
@@ -3113,10 +3115,8 @@ function log_projected_base_neighborhood_correlation_means(;  # UNTESTED
     base_block_index_per_cell = base_block_index_per_other_cell(base_daf, query_daf)
 
     projected_metacell_name_per_cell = plain_array(get_vector(query_daf, "cell", "projected_metacell"))
-    atlas_metacell_index_by_name = axis_dict(atlas_daf, "metacell")
-    atlas_metacell_index_per_cell = valtype(atlas_metacell_index_by_name)[
-        get(atlas_metacell_index_by_name, name, 0) for name in projected_metacell_name_per_cell
-    ]
+    atlas_metacell_index_per_cell =
+        axis_indices(atlas_daf, "metacell", projected_metacell_name_per_cell; allow_empty = true, allow_missing = true)
 
     total_UMIs_per_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
     sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(query_daf, "cell", "gene", "UMIs"))::SparseMatrixCSC

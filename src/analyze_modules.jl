@@ -188,9 +188,7 @@ $(CONTRACT)
     total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
     std_fraction_regularization_per_block = compute_std_fraction_regularization_per_block(daf; std_UMIs_regularization)
 
-    block_index_per_cell = eltype(block_index_per_metacell)[
-        metacell_index == 0 ? 0 : block_index_per_metacell[metacell_index] for metacell_index in metacell_index_per_cell
-    ]
+    block_index_per_cell = block_indices_of_cells(block_index_per_metacell, metacell_index_per_cell)
     cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
     n_cells_per_block = length.(cell_indices_per_block)
     n_region_cells_per_block = vec(transpose(is_in_neighborhood_per_other_block_per_base_block) * n_cells_per_block)
@@ -710,9 +708,7 @@ $(CONTRACT)
     total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
     std_fraction_regularization_per_block = compute_std_fraction_regularization_per_block(daf; std_UMIs_regularization)
 
-    block_index_per_cell = eltype(block_index_per_metacell)[
-        metacell_index == 0 ? 0 : block_index_per_metacell[metacell_index] for metacell_index in metacell_index_per_cell
-    ]
+    block_index_per_cell = block_indices_of_cells(block_index_per_metacell, metacell_index_per_cell)
     cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
     n_cells_per_block = length.(cell_indices_per_block)
     max_n_block_cells = maximum(n_cells_per_block)
@@ -1108,6 +1104,17 @@ $(CONTRACT)
     ) _group = :mcs_results
 
     return nothing
+end
+
+# The block of the metacell of each cell, and zero for the cells which have no metacell.
+function block_indices_of_cells(
+    block_index_per_metacell::AbstractVector{T},
+    metacell_index_per_cell::AbstractVector{<:Integer},
+)::Vector{T} where {T <: Integer}
+    return T[
+        metacell_index == 0 ? zero(T) : block_index_per_metacell[metacell_index] for
+        metacell_index in metacell_index_per_cell
+    ]
 end
 
 # The z-score regularization of each block. It is specified in UMIs; convert it to a linear fraction using the mean

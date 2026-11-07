@@ -167,15 +167,14 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
         vec(sum(is_correlated_with_skeletons_in_environment_per_gene_per_block .& .!is_lateral_per_gene; dims = 1))
     max_n_kmeans_gene_points =
         max(maximum(n_lateral_environment_marker_genes_per_block), maximum(n_local_genes_per_block))
-    kmeans_float_type = eltype(log_fraction_per_metacell_per_gene)
-    kmeans_buffers_per_worker = Tuple{KMeansBuffers{kmeans_float_type}, KMeansBuffers{kmeans_float_type}}[
+    kmeans_buffers_per_worker = Tuple{KMeansBuffers{Float32}, KMeansBuffers{Float32}}[
         (
-            KMeansBuffers{kmeans_float_type}(;
+            KMeansBuffers{Float32}(;
                 n_dims = max_n_environment_metacells,
                 max_k = max_clusters,
                 n_points = max_n_kmeans_gene_points,
             ),
-            KMeansBuffers{kmeans_float_type}(;
+            KMeansBuffers{Float32}(;
                 n_dims = max_n_environment_metacells,
                 max_k = max_clusters,
                 n_points = max_n_kmeans_gene_points,
@@ -194,9 +193,8 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     is_selected_per_gene_per_worker = Vector{Bool}[Vector{Bool}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
     lateral_cluster_per_gene_per_worker =
         Vector{UInt32}[Vector{UInt32}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
-    z_score_per_max_environment_metacell_per_max_gene_per_worker = Matrix{kmeans_float_type}[
-        Matrix{kmeans_float_type}(undef, max_n_environment_metacells, max_n_kmeans_gene_points) for
-        _ in 1:max_worker_id(n_blocks)
+    z_score_per_max_environment_metacell_per_max_gene_per_worker = Matrix{Float32}[
+        Matrix{Float32}(undef, max_n_environment_metacells, max_n_kmeans_gene_points) for _ in 1:max_worker_id(n_blocks)
     ]
 
     parallel_loop_with_rng(
@@ -634,7 +632,7 @@ function compute_block_modules!(;  # UNTESTED
             active_anchor_local_positions = collect(keys(cluster_index_of_anchor_local_position))
             active_cluster_indices =
                 UInt32[cluster_index_of_anchor_local_position[position] for position in active_anchor_local_positions]
-            gene_indices_per_active_cluster = Vector{eltype(indices_of_local_genes)}[
+            gene_indices_per_active_cluster = Vector{Int}[
                 indices_of_local_genes[cluster_index_per_local_gene .== cluster_index] for
                 cluster_index in active_cluster_indices
             ]
