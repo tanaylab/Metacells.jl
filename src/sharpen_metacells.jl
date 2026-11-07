@@ -1837,7 +1837,7 @@ function compute_outlier_certificates(;  # UNTESTED
             min_cell_total_UMIs =
                 min_zero_cell_expected_UMIs * metacell_total_UMIs / (module_UMIs + min_zero_cell_expected_UMIs)
             first_position = searchsortedfirst(sorted_total_UMIs, floor(min_cell_total_UMIs))
-            for position in first_position:length(sorted_cell_indices)  # NOJET
+            for position in first_position:length(sorted_cell_indices)
                 cell_index = sorted_cell_indices[position]
                 if !is_touched_per_cell[cell_index]
                     cell_total_UMIs = sorted_total_UMIs[position]

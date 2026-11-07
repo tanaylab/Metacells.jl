@@ -154,7 +154,7 @@ $(CONTRACT2)
     compute_metacells_2d_umap!(daf; prev_daf, rng, overwrite)
 
     # The blocks - regions of the manifold the metacells fall into - and what each is made of.
-    compute_metacells_blocks!(daf; prefix, overwrite)
+    compute_metacells_blocks!(daf; prefix, rng, overwrite)
     compute_matrix_of_rms_euclidean_skeleton_fold_distance_per_metacell_per_block!(daf; overwrite)
     compute_matrix_of_rms_euclidean_skeleton_fold_distance_between_blocks!(daf; overwrite)
     compute_vector_of_n_metacells_per_block!(daf; overwrite)

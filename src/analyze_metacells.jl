@@ -247,7 +247,7 @@ function nearest_neighbors_per_point(  # UNTESTED
 
     neighbor_index_per_edge = Vector{Int}(undef, n_neighbors * n_points)
     distance_per_edge = Vector{T}(undef, n_neighbors * n_points)
-    parallel_loop_wo_rng(  # NOJET
+    parallel_loop_wo_rng(
         1:n_points;
         name = "nearest_neighbors_per_point",
         progress = DebugProgress(n_points; group = :mcs_loops, desc = "nearest_neighbors_per_point"),
@@ -806,23 +806,6 @@ end
 # An explicit initial embedding for `UMAP.fit`, instead of its spectral initialization.
 struct PriorInitialization <: UMAP.AbstractInitialization
     position_per_point::AbstractVector{<:AbstractVector{<:AbstractFloat}}
-end
-
-# Run something which draws from the global random number generator, using the given one instead. `UMAP` initializes
-# and negatively samples with bare `rand`, so this is the only way to make its layout reproducible. The global
-# generator is put back as it was, so that giving a computation its own generator does not change what anything else
-# draws afterwards; without a generator of our own there is nothing to isolate, and the global one is left alone.
-function with_global_rng(action::Function, rng::AbstractRNG)  # UNTESTED
-    if rng === default_rng()
-        return action()
-    end
-    global_rng_state = copy(default_rng())
-    try
-        Random.seed!(rand(rng, UInt64))
-        return action()
-    finally
-        copy!(default_rng(), global_rng_state)
-    end
 end
 
 # `UMAP.optimize_embedding!` mutates the embedding in place, so hand it a copy of the prior positions.
