@@ -355,12 +355,12 @@ function mark_is_correlated_with_skeleton_per_gene!(;  # UNTESTED
     @assert_vector(max_correlation_per_marker, n_markers)
 
     quantile_correlation_per_marker = scratch_per_marker
-    rolling_quantile!(;
-        results = quantile_correlation_per_marker,
-        data = max_correlation_per_marker,
-        scratch = scratch_marker_window,
+    rolling_quantile!(
+        quantile_correlation_per_marker,
+        max_correlation_per_marker,
+        min_gene_correlation_quantile;
         window_size = genes_correlation_window,
-        quantile_fraction = min_gene_correlation_quantile,
+        scratch = scratch_marker_window,
     )
 
     for (marker_position, marker_index) in enumerate(indices_of_markers)
@@ -369,73 +369,6 @@ function mark_is_correlated_with_skeleton_per_gene!(;  # UNTESTED
             ((max_correlation >= quantile_correlation_per_marker[marker_position]) & (max_correlation > 0)) |
             (max_correlation >= min_gene_correlation)
     end
-    return nothing
-end
-
-# TODO: Move to `TanayLabUtilities`?
-function non_allocating_quantile(;  # UNTESTED
-    data::AbstractVector{T},
-    scratch::AbstractVector{T},
-    quantile_fraction::AbstractFloat,
-)::T where {T}
-    n_values = length(data)
-    @assert length(scratch) == n_values
-    scratch .= data
-
-    float_index = quantile_fraction * (n_values - 1)
-    k_low = clamp(floor(Int, float_index) + 1, 1, n_values)
-    k_high = clamp(k_low + 1, 1, n_values)
-
-    if k_low == k_high
-        partialsort!(scratch, k_low)
-        return scratch[k_low]
-    end
-
-    partialsort!(scratch, k_low)
-    low_value = scratch[k_low]
-    @views high_values = scratch[(k_low + 1):end]
-    high_value = minimum(high_values)
-
-    weight = float_index - (k_low - 1)
-    return T(low_value + weight * (high_value - low_value))
-end
-
-# TODO: Move to `TanayLabUtilities`?
-function rolling_quantile!(;  # UNTESTED
-    results::AbstractVector{T},
-    data::AbstractVector{T},
-    scratch::AbstractVector{T},
-    window_size::Int,
-    quantile_fraction::AbstractFloat,
-)::Nothing where {T}
-    @assert window_size > 1
-    @assert length(results) == length(data)
-    @assert length(scratch) >= window_size
-
-    n_values = length(data)
-    window_left_of_center = div(window_size - 1, 2)
-    window_right_of_center = window_size - window_left_of_center - 1
-
-    if n_values <= window_size
-        @views scratch_view = scratch[1:n_values]
-        fill!(results, non_allocating_quantile(; data, scratch = scratch_view, quantile_fraction))
-        return nothing
-    end
-
-    @views scratch_view = scratch[1:window_size]
-
-    for index in 1:(n_values - window_size + 1)
-        data_view = @view(data[index:(index + window_size - 1)])
-        results[window_left_of_center + index] =
-            non_allocating_quantile(; data = data_view, scratch = scratch_view, quantile_fraction)
-    end
-
-    first_result = results[window_left_of_center + 1]
-    results[1:window_left_of_center] .= first_result
-
-    last_result = results[n_values - window_right_of_center]
-    results[(end - window_right_of_center + 1):end] .= last_result
-
     return nothing
 end
 
