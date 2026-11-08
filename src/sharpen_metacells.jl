@@ -775,7 +775,7 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
     preferred_block_index_per_max_neighborhood_cell_per_worker =
         Vector{Int}[Vector{Int}(undef, max_n_neighborhood_cells) for _ in 1:n_workers]
 
-    parallel_loop_with_rng(  # NOJET
+    parallel_loop_with_rng(
         1:n_blocks;
         rng,
         weights = n_neighborhood_cells_per_block,
@@ -1323,11 +1323,12 @@ function compute_local_clusters(;  # UNTESTED
         ),
     ) do walkable_position
         block_index = walkable_block_indices[walkable_position]
-        block_cell_indices = block_cell_indices_per_block[block_index]
-        gene_index_per_pertinent_marker = gene_index_per_pertinent_marker_per_walkable_block[walkable_position]
-        UMI_per_pertinent_marker_per_block_cell_per_walkable_block[walkable_position] = SparseMatrixCSC(
-            transpose(sparse_UMIs_per_cell_per_gene[block_cell_indices, gene_index_per_pertinent_marker]),
-        )
+        UMI_per_pertinent_marker_per_block_cell_per_walkable_block[walkable_position] =
+            UMIs_per_pertinent_marker_per_block_cell(;
+                sparse_UMIs_per_cell_per_gene,
+                block_cell_indices = block_cell_indices_per_block[block_index],
+                gene_index_per_pertinent_marker = gene_index_per_pertinent_marker_per_walkable_block[walkable_position],
+            )
         return nothing
     end
 
@@ -2292,7 +2293,7 @@ function relocate_dissolved_metacell_cells!(;
         progress = DebugProgress(sum(weight_per_block); group = :mcs_loops, desc = "relocate_dissolved_metacell_cells"),
     ) do block_index
         if !has_dissolved_per_block[block_index]
-            return nothing
+            return nothing  # UNTESTED
         end
 
         block_cell_indices = block_cell_indices_per_block[block_index]
@@ -2828,6 +2829,46 @@ function compute_changed_dispersions!(  # UNTESTED
         return nothing
     end
     return nothing
+end
+
+# The UMIs of the `block_cell_indices` in the genes of the `gene_index_per_pertinent_marker`, with a row per pertinent
+# marker and a column per block cell. This is the transpose of
+# `sparse_UMIs_per_cell_per_gene[block_cell_indices, gene_index_per_pertinent_marker]`. The `block_cell_indices` must be
+# sorted. Each gene's column is searched for the block cells twice, once to count the stored values of each cell and
+# once to place them.
+function UMIs_per_pertinent_marker_per_block_cell(;
+    sparse_UMIs_per_cell_per_gene::SparseMatrixCSC{T, I},
+    block_cell_indices::AbstractVector{<:Integer},
+    gene_index_per_pertinent_marker::AbstractVector{<:Integer},
+)::SparseMatrixCSC{T, I} where {T <: Integer, I <: Integer}
+    n_block_cells = length(block_cell_indices)
+    n_pertinent_markers = length(gene_index_per_pertinent_marker)
+
+    colptr = zeros(I, n_block_cells + 1)
+    for gene_index in gene_index_per_pertinent_marker
+        for (block_cell_position, _) in
+            stored_values_at_rows(sparse_UMIs_per_cell_per_gene, gene_index, block_cell_indices)
+            colptr[block_cell_position + 1] += 1
+        end
+    end
+    colptr[1] = 1
+    cumsum!(colptr, colptr)
+
+    n_stored = colptr[end] - 1
+    rowval = Vector{I}(undef, n_stored)
+    nzval = Vector{T}(undef, n_stored)
+    next_stored_index_per_block_cell = colptr[1:n_block_cells]
+    for (pertinent_marker_position, gene_index) in enumerate(gene_index_per_pertinent_marker)
+        for (block_cell_position, UMIs) in
+            stored_values_at_rows(sparse_UMIs_per_cell_per_gene, gene_index, block_cell_indices)
+            stored_index = next_stored_index_per_block_cell[block_cell_position]
+            rowval[stored_index] = pertinent_marker_position
+            nzval[stored_index] = UMIs
+            next_stored_index_per_block_cell[block_cell_position] = stored_index + 1
+        end
+    end
+
+    return SparseMatrixCSC(n_pertinent_markers, n_block_cells, colptr, rowval, nzval)
 end
 
 # Fill `variable_per_block_cell_per_pertinent_marker` and `is_active_per_block_cell` with `candidate`'s punctuated

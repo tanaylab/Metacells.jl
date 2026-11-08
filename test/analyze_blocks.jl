@@ -1,0 +1,180 @@
+function markers_daf(; is_sparse::Bool)::MemoryDaf
+    rng = MersenneTwister(123456)
+    n_genes = 40
+    n_metacells = 60
+    n_blocks = 6
+
+    daf = MemoryDaf(; name = "markers!")
+    add_axis!(daf, "gene", ["G$(gene_index)" for gene_index in 1:n_genes])
+    add_axis!(daf, "metacell", ["M$(metacell_index)" for metacell_index in 1:n_metacells])
+    add_axis!(daf, "block", ["B$(block_index)" for block_index in 1:n_blocks])
+
+    set_vector!(daf, "gene", "is_marker", Bool[gene_index % 4 != 0 for gene_index in 1:n_genes])
+    block_index_per_metacell = Int[(metacell_index - 1) % n_blocks + 1 for metacell_index in 1:n_metacells]
+    set_vector!(daf, "metacell", "block", ["B$(block_index)" for block_index in block_index_per_metacell])
+
+    scale_per_gene = rand(rng, 1:200, n_genes)
+    UMIs_per_gene_per_metacell =
+        UInt32.(round.(rand(rng, n_genes, n_metacells) .* scale_per_gene .* (rand(rng, n_genes, n_metacells) .< 0.6)))
+    total_UMIs_per_metacell = vec(sum(UMIs_per_gene_per_metacell; dims = 1)) .+ UInt32(1000)
+    linear_fraction_per_gene_per_metacell = Float32.(UMIs_per_gene_per_metacell ./ transpose(total_UMIs_per_metacell))
+    log_linear_fraction_per_gene_per_metacell = log2.(linear_fraction_per_gene_per_metacell .+ 1.0f-5)
+
+    set_vector!(daf, "metacell", "total_UMIs", total_UMIs_per_metacell)
+    set_matrix!(
+        daf,
+        "gene",
+        "metacell",
+        "UMIs",
+        is_sparse ? sparse(UMIs_per_gene_per_metacell) : UMIs_per_gene_per_metacell,
+    )
+    set_matrix!(
+        daf,
+        "gene",
+        "metacell",
+        "linear_fraction",
+        is_sparse ? sparse(linear_fraction_per_gene_per_metacell) : linear_fraction_per_gene_per_metacell,
+    )
+    set_matrix!(daf, "gene", "metacell", "log_linear_fraction", log_linear_fraction_per_gene_per_metacell)
+
+    # Not symmetric, so mixing up the base and the other block changes the neighborhoods.
+    is_in_neighborhood_per_other_block_per_base_block = Bool[
+        mod(other_block_index - base_block_index, n_blocks) in (0, 1, 2) for
+        other_block_index in 1:n_blocks, base_block_index in 1:n_blocks
+    ]
+    set_matrix!(daf, "block", "block", "is_in_neighborhood", is_in_neighborhood_per_other_block_per_base_block)
+    is_in_environment_per_metacell_per_block = Bool[
+        is_in_neighborhood_per_other_block_per_base_block[block_index_per_metacell[metacell_index], block_index] ||
+        is_in_neighborhood_per_other_block_per_base_block[block_index, block_index_per_metacell[metacell_index]] for
+        metacell_index in 1:n_metacells, block_index in 1:n_blocks
+    ]
+    set_matrix!(daf, "metacell", "block", "is_in_environment", is_in_environment_per_metacell_per_block)
+
+    return daf
+end
+
+# The markers of each block, from `compute_vector_of_is_marker_per_gene!` on a view of the metacells of its region.
+function adapted_is_region_marker_per_gene_per_block(
+    daf::DafReader,
+    region_metacells_query::Function;
+    parameters...,
+)::Matrix{Bool}
+    is_region_marker_per_gene_per_block = zeros(Bool, axis_length(daf, "gene"), axis_length(daf, "block"))
+    for (block_index, block_name) in enumerate(axis_vector(daf, "block"))
+        adapter(
+            daf;
+            input_axes = ["metacell" => region_metacells_query(block_name), "gene" => "@ gene [ is_marker ]"],
+            input_data = [
+                ("metacell", "total_UMIs") => "=",
+                ("metacell", "gene", "UMIs") => "=",
+                ("metacell", "gene", "linear_fraction") => "=",
+                ("metacell", "gene", "log_linear_fraction") => "=",
+                ("gene", "full_index") => "index",
+            ],
+            output_axes = [],
+            output_data = [],
+        ) do adapted
+            compute_vector_of_is_marker_per_gene!(adapted; parameters...)
+            full_index_per_gene = plain_array(get_vector(adapted, "gene", "full_index"))
+            is_region_marker_per_gene_per_block[full_index_per_gene, block_index] =
+                plain_array(get_vector(adapted, "gene", "is_marker"))
+            return nothing
+        end
+    end
+    return is_region_marker_per_gene_per_block
+end
+
+# The markers, computed directly from their definition.
+function expected_is_marker_per_gene(
+    daf::DafReader;
+    min_marker_gene_max_fraction::AbstractFloat,
+    min_marker_gene_range_fold::Real,
+    min_marker_quantile::Real,
+    min_significant_gene_UMIs::Integer,
+    gene_fraction_regularization::AbstractFloat,
+)::Vector{Bool}
+    UMIs_per_gene_per_metacell = Matrix(get_matrix(daf, "gene", "metacell", "UMIs"))
+    linear_fraction_per_gene_per_metacell = Matrix(get_matrix(daf, "gene", "metacell", "linear_fraction"))
+    log_linear_fraction_per_gene_per_metacell = Matrix(get_matrix(daf, "gene", "metacell", "log_linear_fraction"))
+    total_UMIs_per_metacell = Vector(get_vector(daf, "metacell", "total_UMIs"))
+    n_genes, n_metacells = size(UMIs_per_gene_per_metacell)
+    is_marker_per_gene = Vector{Bool}(undef, n_genes)
+    for gene_index in 1:n_genes
+        log_linear_fraction_per_metacell = log_linear_fraction_per_gene_per_metacell[gene_index, :]
+        if min_marker_quantile == 0
+            log_minimal_fraction = minimum(log_linear_fraction_per_metacell)
+        else
+            log_minimal_fraction =
+                Float32(sparse_quantile!(copy(log_linear_fraction_per_metacell), min_marker_quantile))
+        end
+        minimal_fraction = 2 ^ log_minimal_fraction - Float32(gene_fraction_regularization)
+        range_fold = -Inf32
+        for metacell_index in 1:n_metacells
+            if UMIs_per_gene_per_metacell[gene_index, metacell_index] +
+               minimal_fraction * total_UMIs_per_metacell[metacell_index] >= min_significant_gene_UMIs
+                range_fold = max(range_fold, log_linear_fraction_per_metacell[metacell_index] - log_minimal_fraction)
+            else
+                range_fold = max(range_fold, 0.0f0)
+            end
+        end
+        is_marker_per_gene[gene_index] =
+            maximum(linear_fraction_per_gene_per_metacell[gene_index, :]) >= min_marker_gene_max_fraction &&
+            range_fold >= min_marker_gene_range_fold
+    end
+    return is_marker_per_gene
+end
+
+nested_test("analyze_blocks") do
+    nested_test("markers") do
+        for is_sparse in (true, false), min_marker_quantile in (0.1, 0)
+            parameters = (;
+                min_marker_gene_max_fraction = 2^-8,
+                min_marker_gene_range_fold = 1.0,
+                min_marker_quantile,
+                min_significant_gene_UMIs = 10,
+                gene_fraction_regularization = 1e-5,
+            )
+            nested_test("$(is_sparse ? "sparse" : "dense") $(min_marker_quantile == 0 ? "min" : "quantile")") do
+                daf = markers_daf(; is_sparse)
+
+                nested_test("global") do
+                    compute_vector_of_is_marker_per_gene!(daf; parameters..., overwrite = true)
+                    is_marker_per_gene = Vector(get_vector(daf, "gene", "is_marker"))
+                    @test is_marker_per_gene == expected_is_marker_per_gene(daf; parameters...)
+                    @test 0 < sum(is_marker_per_gene) < length(is_marker_per_gene)
+                end
+
+                nested_test("neighborhood") do
+                    expected_is_neighborhood_marker_per_gene_per_block = adapted_is_region_marker_per_gene_per_block(
+                        daf,
+                        block_name -> "@ metacell [ block :: is_in_neighborhood @| $(block_name) ]";
+                        parameters...,
+                    )
+                    compute_matrix_of_is_neighborhood_marker_per_gene_per_block!(daf; parameters...)
+                    is_neighborhood_marker_per_gene_per_block =
+                        Matrix(get_matrix(daf, "gene", "block", "is_neighborhood_marker"))
+                    @test is_neighborhood_marker_per_gene_per_block ==
+                          expected_is_neighborhood_marker_per_gene_per_block
+                    @test 0 <
+                          sum(is_neighborhood_marker_per_gene_per_block) <
+                          sum(get_vector(daf, "gene", "is_marker")) * axis_length(daf, "block")
+                end
+
+                nested_test("environment") do
+                    expected_is_environment_marker_per_gene_per_block = adapted_is_region_marker_per_gene_per_block(
+                        daf,
+                        block_name -> "@ metacell [ is_in_environment @ block = $(block_name) ]";
+                        parameters...,
+                    )
+                    compute_matrix_of_is_environment_marker_per_gene_per_block!(daf; parameters...)
+                    is_environment_marker_per_gene_per_block =
+                        Matrix(get_matrix(daf, "gene", "block", "is_environment_marker"))
+                    @test is_environment_marker_per_gene_per_block == expected_is_environment_marker_per_gene_per_block
+                    @test 0 <
+                          sum(is_environment_marker_per_gene_per_block) <
+                          sum(get_vector(daf, "gene", "is_marker")) * axis_length(daf, "block")
+                end
+            end
+        end
+    end
+end

@@ -1,4 +1,5 @@
 import Metacells.SharpenMetacells.relocate_dissolved_metacell_cells!
+import Metacells.SharpenMetacells.UMIs_per_pertinent_marker_per_block_cell
 
 nested_test("sharpen_metacells") do
     nested_test("relocate_dissolved_metacell_cells") do
@@ -16,5 +17,36 @@ nested_test("sharpen_metacells") do
         )
         @test cells_of_sharp_metacells == [[1, 2, 6], [3, 4, 5]]
         @test block_index_per_sharp_metacell == [1, 1]
+    end
+
+    nested_test("UMIs_per_pertinent_marker_per_block_cell") do
+        rng = MersenneTwister(123456)
+        sparse_UMIs_per_cell_per_gene = sprand(rng, UInt32, 200, 30, 0.2)
+        sparse_UMIs_per_cell_per_gene[:, 7] .= 0
+        sparse_UMIs_per_cell_per_gene[5, :] .= 0
+        dropzeros!(sparse_UMIs_per_cell_per_gene)
+        block_cell_indices = sort(randperm(rng, 200)[1:50])
+        push!(block_cell_indices, 5)
+        sort!(block_cell_indices)
+        unique!(block_cell_indices)
+        gene_index_per_pertinent_marker = [3, 7, 8, 12, 29]
+        actual_UMIs_per_pertinent_marker_per_block_cell = UMIs_per_pertinent_marker_per_block_cell(;
+            sparse_UMIs_per_cell_per_gene,
+            block_cell_indices,
+            gene_index_per_pertinent_marker,
+        )
+        expected_UMIs_per_pertinent_marker_per_block_cell = SparseMatrixCSC(
+            transpose(sparse_UMIs_per_cell_per_gene[block_cell_indices, gene_index_per_pertinent_marker]),
+        )
+        @test actual_UMIs_per_pertinent_marker_per_block_cell isa typeof(sparse_UMIs_per_cell_per_gene)
+        @test size(actual_UMIs_per_pertinent_marker_per_block_cell) ==
+              size(expected_UMIs_per_pertinent_marker_per_block_cell)
+        @test actual_UMIs_per_pertinent_marker_per_block_cell.colptr ==
+              expected_UMIs_per_pertinent_marker_per_block_cell.colptr
+        @test rowvals(actual_UMIs_per_pertinent_marker_per_block_cell) ==
+              rowvals(expected_UMIs_per_pertinent_marker_per_block_cell)
+        @test nonzeros(actual_UMIs_per_pertinent_marker_per_block_cell) ==
+              nonzeros(expected_UMIs_per_pertinent_marker_per_block_cell)
+        @test nnz(actual_UMIs_per_pertinent_marker_per_block_cell) > 0
     end
 end

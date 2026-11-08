@@ -19,6 +19,7 @@ using DataFrames
 using LinearAlgebra
 using LoopVectorization
 using TanayLabUtilities
+using SparseArrays
 using StatsBase
 using Random
 
@@ -84,7 +85,7 @@ $(CONTRACT)
         matrix_of_log_linear_fraction_per_gene_per_metacell(RequiredInput),
         vector_of_is_marker_per_gene(CreatedOutput),
     ],
-) function compute_vector_of_is_marker_per_gene!(  # UNTESTED
+) function compute_vector_of_is_marker_per_gene!(
     daf::DafWriter;
     min_marker_gene_max_fraction::AbstractFloat = 1e-4,
     min_marker_gene_range_fold::Real = 2,
@@ -123,31 +124,98 @@ $(CONTRACT)
     ) do position, metacell_index, UMIs_per_gene_column
         worker_id = current_worker_id(position, n_metacells)
         UMIs_per_gene = UMIs_per_gene_per_worker[worker_id]
-        UMIs_per_gene .= UMIs_per_gene_column
-        log_linear_fraction_per_gene = read_column(log_linear_fraction_reader_per_worker[worker_id], metacell_index)
-        max_range_fold_per_gene = max_range_fold_per_gene_per_worker[worker_id]
-        total_UMIs = total_UMIs_per_metacell[metacell_index]
-        @inbounds for gene_index in 1:n_genes
-            # An insignificant fold counts as zero.
-            is_significant =
-                UMIs_per_gene[gene_index] + minimal_fraction_per_gene[gene_index] * total_UMIs >=
-                min_significant_gene_UMIs
-            range_fold =
-                (log_linear_fraction_per_gene[gene_index] - log_minimal_fraction_per_gene[gene_index]) * is_significant
-            max_range_fold_per_gene[gene_index] = max(max_range_fold_per_gene[gene_index], range_fold)
-        end
+        fill_UMIs_per_position!(UMIs_per_gene, UMIs_per_gene_column, 1:n_genes)
+        update_max_range_fold_per_gene!(;
+            max_range_fold_per_gene = max_range_fold_per_gene_per_worker[worker_id],
+            UMIs_per_gene,
+            log_linear_fraction_per_gene = read_column(
+                log_linear_fraction_reader_per_worker[worker_id],
+                metacell_index,
+            ),
+            total_UMIs = total_UMIs_per_metacell[metacell_index],
+            minimal_fraction_per_gene,
+            log_minimal_fraction_per_gene,
+            min_significant_gene_UMIs,
+        )
         return nothing
     end
     range_fold_per_gene = reduce((left, right) -> max.(left, right), max_range_fold_per_gene_per_worker)
 
-    is_marker_per_gene =
-        (maximal_fraction_per_gene .>= min_marker_gene_max_fraction) .&
-        (range_fold_per_gene .>= min_marker_gene_range_fold)
+    is_marker_per_gene = is_marker_gene.(
+        maximal_fraction_per_gene,
+        range_fold_per_gene;
+        min_marker_gene_max_fraction,
+        min_marker_gene_range_fold,
+    )
 
     set_vector!(daf, "gene", "is_marker", is_marker_per_gene; overwrite)
     @debug "Marker genes: $(sum(is_marker_per_gene))" _group = :mcs_results
 
     return nothing
+end
+
+# Set the `UMIs_per_position` of a metacell from its `UMIs_per_gene` column. The position of each gene is given by
+# `position_per_gene`, where zero means the gene has no position. Only the stored values of a sparse column are visited.
+function fill_UMIs_per_position!(
+    UMIs_per_position::AbstractVector{<:AbstractFloat},
+    UMIs_per_gene::SparseArrays.SparseVectorUnion,
+    position_per_gene::AbstractVector{<:Integer},
+)::Nothing
+    fill!(UMIs_per_position, 0)
+    @inbounds for (gene_index, UMIs) in zip(SparseArrays.nonzeroinds(UMIs_per_gene), nonzeros(UMIs_per_gene))
+        position = position_per_gene[gene_index]
+        if position > 0
+            UMIs_per_position[position] = UMIs
+        end
+    end
+    return nothing
+end
+
+function fill_UMIs_per_position!(
+    UMIs_per_position::AbstractVector{<:AbstractFloat},
+    UMIs_per_gene::AbstractVector,
+    position_per_gene::AbstractVector{<:Integer},
+)::Nothing
+    @inbounds for (gene_index, position) in enumerate(position_per_gene)
+        if position > 0
+            UMIs_per_position[position] = UMIs_per_gene[gene_index]
+        end
+    end
+    return nothing
+end
+
+# Update the maximal range fold of each gene with its range fold in one metacell. An insignificant fold counts as zero.
+function update_max_range_fold_per_gene!(;
+    max_range_fold_per_gene::AbstractVector{<:AbstractFloat},
+    UMIs_per_gene::AbstractVector{<:AbstractFloat},
+    log_linear_fraction_per_gene::AbstractVector{<:AbstractFloat},
+    total_UMIs::Real,
+    minimal_fraction_per_gene::AbstractVector{<:AbstractFloat},
+    log_minimal_fraction_per_gene::AbstractVector{<:AbstractFloat},
+    min_significant_gene_UMIs::Real,
+)::Nothing
+    @assert_vector(UMIs_per_gene, length(max_range_fold_per_gene))
+    @assert_vector(log_linear_fraction_per_gene, length(max_range_fold_per_gene))
+    @assert_vector(minimal_fraction_per_gene, length(max_range_fold_per_gene))
+    @assert_vector(log_minimal_fraction_per_gene, length(max_range_fold_per_gene))
+    @inbounds for gene_index in eachindex(max_range_fold_per_gene)
+        is_significant =
+            UMIs_per_gene[gene_index] + minimal_fraction_per_gene[gene_index] * total_UMIs >= min_significant_gene_UMIs
+        range_fold =
+            (log_linear_fraction_per_gene[gene_index] - log_minimal_fraction_per_gene[gene_index]) * is_significant
+        max_range_fold_per_gene[gene_index] = max(max_range_fold_per_gene[gene_index], range_fold)
+    end
+    return nothing
+end
+
+# Whether a gene with a maximal fraction and a range fold is a marker.
+function is_marker_gene(
+    maximal_fraction::AbstractFloat,
+    range_fold::AbstractFloat;
+    min_marker_gene_max_fraction::AbstractFloat,
+    min_marker_gene_range_fold::Real,
+)::Bool
+    return maximal_fraction >= min_marker_gene_max_fraction && range_fold >= min_marker_gene_range_fold
 end
 
 """

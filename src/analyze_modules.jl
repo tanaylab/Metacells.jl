@@ -1107,7 +1107,7 @@ $(CONTRACT)
 end
 
 # The block of the metacell of each cell, and zero for the cells which have no metacell.
-function block_indices_of_cells(
+function block_indices_of_cells(  # UNTESTED
     block_index_per_metacell::AbstractVector{T},
     metacell_index_per_cell::AbstractVector{<:Integer},
 )::Vector{T} where {T <: Integer}

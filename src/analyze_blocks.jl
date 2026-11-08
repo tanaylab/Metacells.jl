@@ -57,7 +57,10 @@ using ..Contracts
 
 import ..AnalyzeCells.cell_group_membership_from_block_neighborhoods
 import ..AnalyzeCells.sparse_cell_reference_correlation_per_gene_per_group!
+import ..AnalyzeGenes.fill_UMIs_per_position!
 import ..AnalyzeGenes.fill_vector_of_is_correlated_with_skeleton_per_gene!
+import ..AnalyzeGenes.is_marker_gene
+import ..AnalyzeGenes.update_max_range_fold_per_gene!
 
 # Needed because of JET:
 import Metacells.Contracts.base_block_axis
@@ -1068,7 +1071,7 @@ end
 
 Compute and set [`matrix_of_is_neighborhood_marker_per_gene_per_block`](@ref).
 
-We only consider genes which are markers in the overall population. We then call
+We only consider genes which are markers in the overall population. We then apply the criteria of
 [`compute_vector_of_is_marker_per_gene!`](@ref) but only looking at the metacells in each neighborhood.
 """
 @logged :mcs_ops @computation Contract(
@@ -1083,7 +1086,7 @@ We only consider genes which are markers in the overall population. We then call
         matrix_of_log_linear_fraction_per_gene_per_metacell(RequiredInput),
         matrix_of_is_neighborhood_marker_per_gene_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_is_neighborhood_marker_per_gene_per_block!(  # UNTESTED
+) function compute_matrix_of_is_neighborhood_marker_per_gene_per_block!(
     daf::DafWriter;
     min_marker_gene_max_fraction::AbstractFloat = 2 ^ -13.5,
     min_marker_gene_range_fold::Real = 1.0,
@@ -1092,66 +1095,26 @@ We only consider genes which are markers in the overall population. We then call
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_METACELLS,
     overwrite::Bool = false,
 )::Nothing
-    n_genes = axis_length(daf, "gene")
-    n_metacells = axis_length(daf, "metacell")
     n_blocks = axis_length(daf, "block")
-    name_per_block = axis_vector(daf, "block")
 
-    # Per-block work scales with the neighborhood metacell count; weight blocks heaviest-first by that count.
     is_in_neighborhood_per_other_block_per_base_block =
         plain_array(get_matrix(daf, "block", "block", "is_in_neighborhood"))
     block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
-    n_metacells_per_block = zeros(Int, n_blocks)
-    for metacell_index in 1:n_metacells
-        n_metacells_per_block[block_index_per_metacell[metacell_index]] += 1
-    end
-    n_metacells_in_neighborhood_per_block =
-        vec(is_in_neighborhood_per_other_block_per_base_block' * n_metacells_per_block)
+    indices_of_neighborhood_metacells_per_block = Vector{Int}[
+        findall(is_in_neighborhood_per_other_block_per_base_block[block_index_per_metacell, block_index]) for
+        block_index in 1:n_blocks
+    ]
 
-    is_neighborhood_marker_per_gene_per_block = zeros(Bool, n_genes, n_blocks)
-
-    parallel_loop_wo_rng(
-        1:n_blocks;
-        weights = n_metacells_in_neighborhood_per_block,
-        progress = DebugProgress(
-            sum(n_metacells_in_neighborhood_per_block);
-            group = :mcs_loops,
-            desc = "is_neighborhood_marker_per_gene_per_block",
-        ),
-    ) do block_index
-        block_name = name_per_block[block_index]
-        adapter(
-            daf;
-            input_axes = [
-                "metacell" => "@ metacell [ block :: is_in_neighborhood @| $(block_name) ]",
-                "gene" => "@ gene [ is_marker ]",
-            ],
-            input_data = [
-                ("metacell", "total_UMIs") => "=",
-                ("metacell", "gene", "UMIs") => "=",
-                ("metacell", "gene", "linear_fraction") => "=",
-                ("metacell", "gene", "log_linear_fraction") => "=",
-                ("gene", "full_index") => "index",
-            ],
-            output_axes = [],
-            output_data = [],
-        ) do adapted
-            compute_vector_of_is_marker_per_gene!(
-                adapted;
-                min_marker_gene_max_fraction,
-                min_marker_gene_range_fold,
-                min_marker_quantile,
-                min_significant_gene_UMIs,
-                gene_fraction_regularization,
-            )
-            full_index_per_gene = plain_array(get_vector(adapted, "gene", "full_index"))
-            is_neighborhood_marker_per_gene = plain_array(get_vector(adapted, "gene", "is_marker"))
-            is_neighborhood_marker_per_gene_per_block[full_index_per_gene, block_index] =
-                is_neighborhood_marker_per_gene
-            return nothing
-        end
-        return nothing
-    end
+    is_neighborhood_marker_per_gene_per_block = compute_is_region_marker_per_gene_per_block(
+        daf;
+        indices_of_region_metacells_per_block = indices_of_neighborhood_metacells_per_block,
+        progress_desc = "is_neighborhood_marker_per_gene_per_block",
+        min_marker_gene_max_fraction,
+        min_marker_gene_range_fold,
+        min_marker_quantile,
+        min_significant_gene_UMIs,
+        gene_fraction_regularization,
+    )
     set_matrix!(
         daf,
         "gene",
@@ -1178,7 +1141,7 @@ end
 
 Compute and set [`matrix_of_is_environment_marker_per_gene_per_block`](@ref).
 
-We only consider genes which are markers in the overall population. We then call
+We only consider genes which are markers in the overall population. We then apply the criteria of
 [`compute_vector_of_is_marker_per_gene!`](@ref) but only looking at the metacells in each environment.
 """
 @logged :mcs_ops @computation Contract(
@@ -1192,7 +1155,7 @@ We only consider genes which are markers in the overall population. We then call
         matrix_of_log_linear_fraction_per_gene_per_metacell(RequiredInput),
         matrix_of_is_environment_marker_per_gene_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_is_environment_marker_per_gene_per_block!(  # UNTESTED
+) function compute_matrix_of_is_environment_marker_per_gene_per_block!(
     daf::DafWriter;
     min_marker_gene_max_fraction::AbstractFloat = 2 ^ -13.5,
     min_marker_gene_range_fold::Real = 1.0,
@@ -1201,57 +1164,22 @@ We only consider genes which are markers in the overall population. We then call
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_METACELLS,
     overwrite::Bool = false,
 )::Nothing
-    n_genes = axis_length(daf, "gene")
     n_blocks = axis_length(daf, "block")
-    name_per_block = axis_vector(daf, "block")
 
-    # Per-block work scales with the environment metacell count; weight blocks heaviest-first by that count.
     is_in_environment_per_metacell_per_block = plain_array(get_matrix(daf, "metacell", "block", "is_in_environment"))
-    n_metacells_in_environment_per_block = vec(sum(is_in_environment_per_metacell_per_block; dims = 1))
+    indices_of_environment_metacells_per_block =
+        Vector{Int}[findall(is_in_environment_per_metacell_per_block[:, block_index]) for block_index in 1:n_blocks]
 
-    is_environment_marker_per_gene_per_block = zeros(Bool, n_genes, n_blocks)
-
-    parallel_loop_wo_rng(
-        1:n_blocks;
-        weights = n_metacells_in_environment_per_block,
-        progress = DebugProgress(
-            sum(n_metacells_in_environment_per_block);
-            group = :mcs_loops,
-            desc = "is_environment_marker_per_gene_per_block",
-        ),
-    ) do block_index
-        block_name = name_per_block[block_index]
-        adapter(
-            daf;
-            input_axes = [
-                "metacell" => "@ metacell [ is_in_environment @ block = $(block_name) ]",
-                "gene" => "@ gene [ is_marker ]",
-            ],
-            input_data = [
-                ("metacell", "total_UMIs") => "=",
-                ("metacell", "gene", "UMIs") => "=",
-                ("metacell", "gene", "linear_fraction") => "=",
-                ("metacell", "gene", "log_linear_fraction") => "=",
-                ("gene", "full_index") => "index",
-            ],
-            output_axes = [],
-            output_data = [],
-        ) do adapted
-            compute_vector_of_is_marker_per_gene!(
-                adapted;
-                min_marker_gene_max_fraction,
-                min_marker_gene_range_fold,
-                min_marker_quantile,
-                min_significant_gene_UMIs,
-                gene_fraction_regularization,
-            )
-            full_index_per_gene = plain_array(get_vector(adapted, "gene", "full_index"))
-            is_environment_marker_per_gene = plain_array(get_vector(adapted, "gene", "is_marker"))
-            is_environment_marker_per_gene_per_block[full_index_per_gene, block_index] = is_environment_marker_per_gene
-            return nothing
-        end
-        return nothing
-    end
+    is_environment_marker_per_gene_per_block = compute_is_region_marker_per_gene_per_block(
+        daf;
+        indices_of_region_metacells_per_block = indices_of_environment_metacells_per_block,
+        progress_desc = "is_environment_marker_per_gene_per_block",
+        min_marker_gene_max_fraction,
+        min_marker_gene_range_fold,
+        min_marker_quantile,
+        min_significant_gene_UMIs,
+        gene_fraction_regularization,
+    )
     set_matrix!(
         daf,
         "gene",
@@ -1263,6 +1191,216 @@ We only consider genes which are markers in the overall population. We then call
     @debug "Mean markers in environment: $(sum(is_environment_marker_per_gene_per_block) / n_blocks)" _group =
         :mcs_results
     return nothing
+end
+
+# Whether each gene is a marker in the region (neighborhood or environment) of each block. This applies the criteria of
+# `compute_vector_of_is_marker_per_gene!` to the metacells of each region, considering only the genes which are markers
+# in the overall population.
+function compute_is_region_marker_per_gene_per_block(
+    daf::DafReader;
+    indices_of_region_metacells_per_block::AbstractVector{<:AbstractVector{<:Integer}},
+    progress_desc::AbstractString,
+    min_marker_gene_max_fraction::AbstractFloat,
+    min_marker_gene_range_fold::Real,
+    min_marker_quantile::Real,
+    min_significant_gene_UMIs::Integer,
+    gene_fraction_regularization::AbstractFloat,
+)::Matrix{Bool}
+    @assert min_marker_gene_range_fold >= 0
+    @assert 0 <= min_marker_gene_max_fraction <= 1
+    @assert 0 <= min_marker_quantile < 1
+    @assert min_significant_gene_UMIs >= 0
+    @assert gene_fraction_regularization > 0
+
+    is_region_marker_per_gene_per_block = zeros(Bool, axis_length(daf, "gene"), axis_length(daf, "block"))
+    fill_is_region_marker_per_gene_per_block!(;
+        is_region_marker_per_gene_per_block,
+        indices_of_region_metacells_per_block,
+        indices_of_markers = findall(plain_array(get_vector(daf, "gene", "is_marker"))),
+        total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs")),
+        UMIs_per_gene_per_metacell = get_matrix(daf, "gene", "metacell", "UMIs"),
+        linear_fraction_per_gene_per_metacell = get_matrix(daf, "gene", "metacell", "linear_fraction"),
+        log_linear_fraction_per_gene_per_metacell = get_matrix(daf, "gene", "metacell", "log_linear_fraction"),
+        progress_desc,
+        min_marker_gene_max_fraction,
+        min_marker_gene_range_fold,
+        min_marker_quantile,
+        min_significant_gene_UMIs,
+        gene_fraction_regularization = Float32(gene_fraction_regularization),
+    )
+    return is_region_marker_per_gene_per_block
+end
+
+# Each block reads the columns of its region's metacells once. The log linear fractions of the markers are kept, so the
+# quantile of each marker can be computed before its maximal range fold.
+function fill_is_region_marker_per_gene_per_block!(;
+    is_region_marker_per_gene_per_block::AbstractMatrix{Bool},
+    indices_of_region_metacells_per_block::AbstractVector{<:AbstractVector{<:Integer}},
+    indices_of_markers::AbstractVector{<:Integer},
+    total_UMIs_per_metacell::AbstractVector{<:Integer},
+    UMIs_per_gene_per_metacell::AbstractMatrix{<:Integer},
+    linear_fraction_per_gene_per_metacell::AbstractMatrix{F},
+    log_linear_fraction_per_gene_per_metacell::AbstractMatrix{L},
+    progress_desc::AbstractString,
+    min_marker_gene_max_fraction::AbstractFloat,
+    min_marker_gene_range_fold::Real,
+    min_marker_quantile::Real,
+    min_significant_gene_UMIs::Integer,
+    gene_fraction_regularization::Float32,
+)::Nothing where {F <: AbstractFloat, L <: AbstractFloat}
+    n_genes, n_blocks = size(is_region_marker_per_gene_per_block)
+    n_markers = length(indices_of_markers)
+    marker_position_per_gene = zeros(Int, n_genes)
+    marker_position_per_gene[indices_of_markers] .= 1:n_markers
+    n_region_metacells_per_block = Int[
+        length(indices_of_region_metacells) for indices_of_region_metacells in indices_of_region_metacells_per_block
+    ]
+    max_n_region_metacells = maximum(n_region_metacells_per_block)
+
+    n_workers = max_worker_id(n_blocks)
+    UMIs_reader_per_worker = new_column_reader_per_worker(UMIs_per_gene_per_metacell; n_positions = n_blocks)
+    linear_fraction_reader_per_worker =
+        new_column_reader_per_worker(linear_fraction_per_gene_per_metacell; n_positions = n_blocks)
+    log_linear_fraction_reader_per_worker =
+        new_column_reader_per_worker(log_linear_fraction_per_gene_per_metacell; n_positions = n_blocks)
+    log_linear_fraction_per_marker_per_max_region_metacell_per_worker =
+        Matrix{L}[Matrix{L}(undef, n_markers, max_n_region_metacells) for _ in 1:n_workers]
+    region_log_linear_fraction_per_worker = undef_vectors_per_worker(L, max_n_region_metacells, n_workers)
+    log_minimal_fraction_per_marker_per_worker = undef_vectors_per_worker(L, n_markers, n_workers)
+    minimal_fraction_per_marker_per_worker = undef_vectors_per_worker(L, n_markers, n_workers)
+    maximal_fraction_per_marker_per_worker = undef_vectors_per_worker(F, n_markers, n_workers)
+    n_stored_fractions_per_marker_per_worker = undef_vectors_per_worker(Int, n_markers, n_workers)
+    UMIs_per_marker_per_worker = undef_vectors_per_worker(Float32, n_markers, n_workers)
+    max_range_fold_per_marker_per_worker = undef_vectors_per_worker(Float32, n_markers, n_workers)
+
+    # Per-block work scales with the region metacell count; weight blocks heaviest-first by that count.
+    parallel_loop_wo_rng(  # NOJET
+        1:n_blocks;
+        weights = n_region_metacells_per_block,
+        progress = DebugProgress(sum(n_region_metacells_per_block); group = :mcs_loops, desc = progress_desc),
+    ) do block_index
+        worker_id = current_worker_id(block_index, n_blocks)
+        indices_of_region_metacells = indices_of_region_metacells_per_block[block_index]
+        n_region_metacells = length(indices_of_region_metacells)
+        UMIs_reader = UMIs_reader_per_worker[worker_id]
+        linear_fraction_reader = linear_fraction_reader_per_worker[worker_id]
+        log_linear_fraction_reader = log_linear_fraction_reader_per_worker[worker_id]
+        @views log_linear_fraction_per_marker_per_region_metacell =
+            log_linear_fraction_per_marker_per_max_region_metacell_per_worker[worker_id][:, 1:n_region_metacells]
+        @views region_log_linear_fraction = region_log_linear_fraction_per_worker[worker_id][1:n_region_metacells]
+        log_minimal_fraction_per_marker = log_minimal_fraction_per_marker_per_worker[worker_id]
+        minimal_fraction_per_marker = minimal_fraction_per_marker_per_worker[worker_id]
+        maximal_fraction_per_marker = maximal_fraction_per_marker_per_worker[worker_id]
+        n_stored_fractions_per_marker = n_stored_fractions_per_marker_per_worker[worker_id]
+        UMIs_per_marker = UMIs_per_marker_per_worker[worker_id]
+        max_range_fold_per_marker = max_range_fold_per_marker_per_worker[worker_id]
+
+        fill!(maximal_fraction_per_marker, typemin(F))
+        fill!(n_stored_fractions_per_marker, 0)
+        for (region_position, metacell_index) in enumerate(indices_of_region_metacells)
+            log_linear_fraction_per_gene = read_column(log_linear_fraction_reader, metacell_index)
+            @views log_linear_fraction_per_marker_per_region_metacell[:, region_position] .=
+                log_linear_fraction_per_gene[indices_of_markers]
+            update_maximal_fraction_per_position!(
+                maximal_fraction_per_marker,
+                n_stored_fractions_per_marker,
+                read_column(linear_fraction_reader, metacell_index),
+                marker_position_per_gene,
+            )
+        end
+
+        for marker_position in 1:n_markers
+            # The implicit zeros of a sparse column count toward the maximum, as in the `Max` reduction.
+            if n_stored_fractions_per_marker[marker_position] < n_region_metacells
+                maximal_fraction_per_marker[marker_position] =
+                    max(maximal_fraction_per_marker[marker_position], zero(F))
+            end
+            @views region_log_linear_fraction .= log_linear_fraction_per_marker_per_region_metacell[marker_position, :]
+            log_minimal_fraction_per_marker[marker_position] =
+                minimal_log_linear_fraction(region_log_linear_fraction, min_marker_quantile)
+        end
+        minimal_fraction_per_marker .= 2 .^ log_minimal_fraction_per_marker .- gene_fraction_regularization
+
+        fill!(max_range_fold_per_marker, -Inf32)
+        for (region_position, metacell_index) in enumerate(indices_of_region_metacells)
+            fill_UMIs_per_position!(UMIs_per_marker, read_column(UMIs_reader, metacell_index), marker_position_per_gene)
+            update_max_range_fold_per_gene!(;
+                max_range_fold_per_gene = max_range_fold_per_marker,
+                UMIs_per_gene = UMIs_per_marker,
+                log_linear_fraction_per_gene = view(
+                    log_linear_fraction_per_marker_per_region_metacell,
+                    :,
+                    region_position,
+                ),
+                total_UMIs = total_UMIs_per_metacell[metacell_index],
+                minimal_fraction_per_gene = minimal_fraction_per_marker,
+                log_minimal_fraction_per_gene = log_minimal_fraction_per_marker,
+                min_significant_gene_UMIs,
+            )
+        end
+
+        @views is_region_marker_per_gene_per_block[indices_of_markers, block_index] .= is_marker_gene.(
+            maximal_fraction_per_marker,
+            max_range_fold_per_marker;
+            min_marker_gene_max_fraction,
+            min_marker_gene_range_fold,
+        )
+        return nothing
+    end
+
+    return nothing
+end
+
+# Update the maximal fraction of each gene with the stored values of one metacell's `fraction_per_gene` column, and
+# count them. The position of each gene is given by `position_per_gene`, where zero means the gene has no position.
+function update_maximal_fraction_per_position!(
+    maximal_fraction_per_position::AbstractVector{<:AbstractFloat},
+    n_stored_per_position::AbstractVector{<:Integer},
+    fraction_per_gene::SparseArrays.SparseVectorUnion,
+    position_per_gene::AbstractVector{<:Integer},
+)::Nothing
+    @inbounds for (gene_index, fraction) in
+                  zip(SparseArrays.nonzeroinds(fraction_per_gene), nonzeros(fraction_per_gene))
+        position = position_per_gene[gene_index]
+        if position > 0
+            maximal_fraction_per_position[position] = max(maximal_fraction_per_position[position], fraction)
+            n_stored_per_position[position] += 1
+        end
+    end
+    return nothing
+end
+
+function update_maximal_fraction_per_position!(
+    maximal_fraction_per_position::AbstractVector{<:AbstractFloat},
+    n_stored_per_position::AbstractVector{<:Integer},
+    fraction_per_gene::AbstractVector,
+    position_per_gene::AbstractVector{<:Integer},
+)::Nothing
+    @inbounds for (gene_index, position) in enumerate(position_per_gene)
+        if position > 0
+            maximal_fraction_per_position[position] =
+                max(maximal_fraction_per_position[position], fraction_per_gene[gene_index])
+            n_stored_per_position[position] += 1
+        end
+    end
+    return nothing
+end
+
+# The minimal log linear fraction of a gene in a region, as the `Quantile` (or, if `min_marker_quantile` is zero, the
+# `Min`) reduction computes it. This reorders the values.
+function minimal_log_linear_fraction(
+    log_linear_fraction_per_metacell::AbstractVector{L},
+    min_marker_quantile::Real,
+)::L where {L <: AbstractFloat}
+    if min_marker_quantile == 0
+        minimal_log_linear_fraction = typemax(L)
+        for log_linear_fraction in log_linear_fraction_per_metacell
+            minimal_log_linear_fraction = min(minimal_log_linear_fraction, log_linear_fraction)
+        end
+        return minimal_log_linear_fraction
+    else
+        return L(sparse_quantile!(log_linear_fraction_per_metacell, min_marker_quantile))
+    end
 end
 
 """
@@ -2031,7 +2169,7 @@ function base_block_index_per_other_cell(base_daf::DafReader, other_daf::DafRead
 end
 
 # The block of each cell which has a metacell, and zero for the cells which don't.
-function own_block_indices(
+function own_block_indices(  # UNTESTED
     block_index_per_cell::AbstractVector{T},
     metacell_index_per_cell::AbstractVector{<:Integer},
 )::Vector{T} where {T <: Integer}
@@ -2623,7 +2761,7 @@ end
 
 # Everything one gene takes from the base blocks it changed in. Each iteration writes only this gene's column of each
 # result, so the loop over the genes is the one which parallelizes.
-function collect_gene_module_sharing!(;
+function collect_gene_module_sharing!(;  # UNTESTED
     gene_index::Integer,
     mean_no_module_fraction_per_side_per_gene::Matrix{Float32},
     mean_shared_fraction_per_regulator_per_gene_per_side::Vector{Matrix{Float32}},
@@ -2662,7 +2800,7 @@ function collect_gene_module_sharing!(;
         n_cells_per_block_position = cells_of_base_blocks.n_cells_per_block_position_per_base_block[base_block_index]
         n_base_block_cells = sum(n_cells_per_block_position)
         if n_base_block_cells == 0
-            continue  # UNTESTED
+            continue
         end
 
         modular_cells = 0
