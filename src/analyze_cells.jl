@@ -213,6 +213,10 @@ function sparse_cell_reference_correlation_per_gene_per_group!(  # UNTESTED
     touched_groups_per_worker = Vector{Int}[Int[] for _ in 1:max_worker_id(n_correlated_genes)]
     reference_log_fraction_per_reference_per_worker =
         Vector{Float64}[zeros(Float64, n_references) for _ in 1:max_worker_id(n_correlated_genes)]
+    UMIs_per_reference_reader_per_worker =
+        new_column_reader_per_worker(UMIs_per_reference_per_gene; n_positions = n_correlated_genes)
+    UMIs_per_reference_per_worker =
+        undef_vectors_per_worker(eltype(UMIs_per_reference_per_gene), n_references, max_worker_id(n_correlated_genes))
 
     progress = DebugProgress(n_correlated_genes; group = :mcs_loops, desc = name)
     parallel_loop_wo_rng(1:n_correlated_genes; name, progress) do correlated_gene_index  # NOJET
@@ -230,10 +234,15 @@ function sparse_cell_reference_correlation_per_gene_per_group!(  # UNTESTED
         empty!(touched_groups)
 
         # The reference (metacell) log fraction of this gene is constant per reference.
+        UMIs_per_reference = UMIs_per_reference_per_worker[worker_id]
+        fill_dense_column!(
+            UMIs_per_reference,
+            read_column(UMIs_per_reference_reader_per_worker[worker_id], reference_gene_index),
+        )
         @inbounds for reference_index in 1:n_references
             reference_log_fraction_per_reference[reference_index] = log2(
-                UMIs_per_reference_per_gene[reference_index, reference_gene_index] /
-                total_UMIs_per_reference[reference_index] + gene_fraction_regularization,
+                UMIs_per_reference[reference_index] / total_UMIs_per_reference[reference_index] +
+                gene_fraction_regularization,
             )
         end
 
@@ -367,12 +376,21 @@ function own_block_punctuated_correlation_per_gene_per_block!(  # UNTESTED
         Vector{Float64}[zeros(Float64, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
     n_cells_per_own_block_per_worker =
         Vector{Int}[zeros(Int, n_own_blocks) for _ in 1:max_worker_id(n_correlated_genes)]
+    UMIs_per_metacell_reader_per_worker =
+        new_column_reader_per_worker(UMIs_per_metacell_per_gene; n_positions = n_correlated_genes)
+    UMIs_per_metacell_per_worker = undef_vectors_per_worker(
+        eltype(UMIs_per_metacell_per_gene),
+        size(UMIs_per_metacell_per_gene, 1),
+        max_worker_id(n_correlated_genes),
+    )
 
     progress = DebugProgress(n_correlated_genes; group = :mcs_loops, desc = name)
     parallel_loop_wo_rng(1:n_correlated_genes; name, progress) do correlated_gene_index
         worker_id = current_worker_id(correlated_gene_index, n_correlated_genes)
         gene_index = gene_index_per_correlated_gene[correlated_gene_index]
         gene_UMIs_per_cell = gene_UMIs_per_cell_per_worker[worker_id]
+        UMIs_per_metacell = UMIs_per_metacell_per_worker[worker_id]
+        fill_dense_column!(UMIs_per_metacell, read_column(UMIs_per_metacell_reader_per_worker[worker_id], gene_index))
         sum_cell = sum_cell_per_own_block_per_worker[worker_id]
         sum_cell_squared = sum_cell_squared_per_own_block_per_worker[worker_id]
         sum_metacell = sum_metacell_per_own_block_per_worker[worker_id]
@@ -399,7 +417,7 @@ function own_block_punctuated_correlation_per_gene_per_block!(  # UNTESTED
             own_block = own_block_index_per_cell[cell_index]
             cell_total_UMIs = total_UMIs_per_cell[cell_index]
             cell_UMIs = gene_UMIs_per_cell[cell_index]
-            metacell_UMIs = UMIs_per_metacell_per_gene[metacell_index, gene_index]
+            metacell_UMIs = UMIs_per_metacell[metacell_index]
             cell_log_fraction =
                 log2(cell_UMIs / cell_total_UMIs + gene_fraction_regularization) - background_log_fraction
             if is_punctuated_per_cell === nothing || is_punctuated_per_cell[cell_index]
@@ -455,6 +473,20 @@ function own_block_punctuated_correlation_per_gene_per_block!(  # UNTESTED
         return nothing
     end
 
+    return nothing
+end
+
+# Set the `dense_values` to the values of a `column`. Only the stored values of a sparse column are visited.
+function fill_dense_column!(dense_values::AbstractVector, column::SparseArrays.SparseVectorUnion)::Nothing
+    fill!(dense_values, 0)
+    @inbounds for (index, value) in zip(SparseArrays.nonzeroinds(column), nonzeros(column))
+        dense_values[index] = value
+    end
+    return nothing
+end
+
+function fill_dense_column!(dense_values::AbstractVector, column::AbstractVector)::Nothing
+    dense_values .= column
     return nothing
 end
 

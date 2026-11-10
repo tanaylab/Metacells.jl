@@ -19,7 +19,6 @@ using DataFrames
 using LinearAlgebra
 using LoopVectorization
 using TanayLabUtilities
-using SparseArrays
 using StatsBase
 using Random
 
@@ -28,6 +27,7 @@ using ..Contracts
 using ..Defaults
 using ..Gmara
 
+import ..AnalyzeCells.fill_dense_column!
 import Random.default_rng
 
 # Needed because of JET:
@@ -94,59 +94,20 @@ $(CONTRACT)
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_METACELLS,
     overwrite::Bool = false,
 )::Nothing
-    @assert min_marker_gene_range_fold >= 0
-    @assert 0 <= min_marker_gene_max_fraction <= 1
-    @assert 0 <= min_marker_quantile < 1
-    @assert min_significant_gene_UMIs >= 0
-    @assert gene_fraction_regularization > 0
-    gene_fraction_regularization = Float32(gene_fraction_regularization)
-
-    maximal_fraction_per_gene = daf["@ metacell @ gene :: linear_fraction >- Max"].array
-    minimal_reduction = min_marker_quantile == 0 ? "Min" : "Quantile p $(min_marker_quantile)"
-    log_minimal_fraction_per_gene = daf["@ metacell @ gene :: log_linear_fraction >- $(minimal_reduction)"].array
-    minimal_fraction_per_gene = 2 .^ log_minimal_fraction_per_gene .- gene_fraction_regularization
-
     n_genes = axis_length(daf, "gene")
     n_metacells = axis_length(daf, "metacell")
-    total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
-    n_workers = max(1, max_worker_id(n_metacells))
-    log_linear_fraction_reader_per_worker = new_column_reader_per_worker(
-        get_matrix(daf, "gene", "metacell", "log_linear_fraction");
-        n_positions = n_metacells,
-    )
-    UMIs_per_gene_per_worker = Vector{Float32}[Vector{Float32}(undef, n_genes) for _ in 1:n_workers]
-    max_range_fold_per_gene_per_worker = Vector{Float32}[fill(-Inf32, n_genes) for _ in 1:n_workers]
-
-    parallel_foreach_column(
-        get_matrix(daf, "gene", "metacell", "UMIs");
-        name = "is_marker_per_gene",
-        progress = DebugProgress(n_metacells; group = :mcs_loops, desc = "is_marker_per_gene"),
-    ) do position, metacell_index, UMIs_per_gene_column
-        worker_id = current_worker_id(position, n_metacells)
-        UMIs_per_gene = UMIs_per_gene_per_worker[worker_id]
-        fill_UMIs_per_position!(UMIs_per_gene, UMIs_per_gene_column, 1:n_genes)
-        update_max_range_fold_per_gene!(;
-            max_range_fold_per_gene = max_range_fold_per_gene_per_worker[worker_id],
-            UMIs_per_gene,
-            log_linear_fraction_per_gene = read_column(
-                log_linear_fraction_reader_per_worker[worker_id],
-                metacell_index,
-            ),
-            total_UMIs = total_UMIs_per_metacell[metacell_index],
-            minimal_fraction_per_gene,
-            log_minimal_fraction_per_gene,
-            min_significant_gene_UMIs,
-        )
-        return nothing
-    end
-    range_fold_per_gene = reduce((left, right) -> max.(left, right), max_range_fold_per_gene_per_worker)
-
-    is_marker_per_gene = is_marker_gene.(
-        maximal_fraction_per_gene,
-        range_fold_per_gene;
+    is_marker_per_region_per_gene = compute_is_marker_per_region_per_gene(
+        daf;
+        indices_of_genes = 1:n_genes,
+        indices_of_metacells_per_region = [1:n_metacells],
+        progress_desc = "is_marker_per_gene",
         min_marker_gene_max_fraction,
         min_marker_gene_range_fold,
+        min_marker_quantile,
+        min_significant_gene_UMIs,
+        gene_fraction_regularization,
     )
+    is_marker_per_gene = vec(is_marker_per_region_per_gene)
 
     set_vector!(daf, "gene", "is_marker", is_marker_per_gene; overwrite)
     @debug "Marker genes: $(sum(is_marker_per_gene))" _group = :mcs_results
@@ -154,68 +115,196 @@ $(CONTRACT)
     return nothing
 end
 
-# Set the `UMIs_per_position` of a metacell from its `UMIs_per_gene` column. The position of each gene is given by
-# `position_per_gene`, where zero means the gene has no position. Only the stored values of a sparse column are visited.
-function fill_UMIs_per_position!(
-    UMIs_per_position::AbstractVector{<:AbstractFloat},
-    UMIs_per_gene::SparseArrays.SparseVectorUnion,
-    position_per_gene::AbstractVector{<:Integer},
-)::Nothing
-    fill!(UMIs_per_position, 0)
-    @inbounds for (gene_index, UMIs) in zip(SparseArrays.nonzeroinds(UMIs_per_gene), nonzeros(UMIs_per_gene))
-        position = position_per_gene[gene_index]
-        if position > 0
-            UMIs_per_position[position] = UMIs
-        end
-    end
-    return nothing
-end
-
-function fill_UMIs_per_position!(
-    UMIs_per_position::AbstractVector{<:AbstractFloat},
-    UMIs_per_gene::AbstractVector,
-    position_per_gene::AbstractVector{<:Integer},
-)::Nothing
-    @inbounds for (gene_index, position) in enumerate(position_per_gene)
-        if position > 0
-            UMIs_per_position[position] = UMIs_per_gene[gene_index]
-        end
-    end
-    return nothing
-end
-
-# Update the maximal range fold of each gene with its range fold in one metacell. An insignificant fold counts as zero.
-function update_max_range_fold_per_gene!(;
-    max_range_fold_per_gene::AbstractVector{<:AbstractFloat},
-    UMIs_per_gene::AbstractVector{<:AbstractFloat},
-    log_linear_fraction_per_gene::AbstractVector{<:AbstractFloat},
-    total_UMIs::Real,
-    minimal_fraction_per_gene::AbstractVector{<:AbstractFloat},
-    log_minimal_fraction_per_gene::AbstractVector{<:AbstractFloat},
-    min_significant_gene_UMIs::Real,
-)::Nothing
-    @assert_vector(UMIs_per_gene, length(max_range_fold_per_gene))
-    @assert_vector(log_linear_fraction_per_gene, length(max_range_fold_per_gene))
-    @assert_vector(minimal_fraction_per_gene, length(max_range_fold_per_gene))
-    @assert_vector(log_minimal_fraction_per_gene, length(max_range_fold_per_gene))
-    @inbounds for gene_index in eachindex(max_range_fold_per_gene)
-        is_significant =
-            UMIs_per_gene[gene_index] + minimal_fraction_per_gene[gene_index] * total_UMIs >= min_significant_gene_UMIs
-        range_fold =
-            (log_linear_fraction_per_gene[gene_index] - log_minimal_fraction_per_gene[gene_index]) * is_significant
-        max_range_fold_per_gene[gene_index] = max(max_range_fold_per_gene[gene_index], range_fold)
-    end
-    return nothing
-end
-
-# Whether a gene with a maximal fraction and a range fold is a marker.
-function is_marker_gene(
-    maximal_fraction::AbstractFloat,
-    range_fold::AbstractFloat;
+# Whether each of the genes (given by their indices) is a marker in each region of metacells, by the criteria of
+# `compute_vector_of_is_marker_per_gene!`. The result has a row per region and a column per gene.
+function compute_is_marker_per_region_per_gene(
+    daf::DafReader;
+    indices_of_genes::AbstractVector{<:Integer},
+    indices_of_metacells_per_region::AbstractVector{<:AbstractVector{<:Integer}},
+    progress_desc::AbstractString,
     min_marker_gene_max_fraction::AbstractFloat,
     min_marker_gene_range_fold::Real,
-)::Bool
-    return maximal_fraction >= min_marker_gene_max_fraction && range_fold >= min_marker_gene_range_fold
+    min_marker_quantile::Real,
+    min_significant_gene_UMIs::Integer,
+    gene_fraction_regularization::AbstractFloat,
+)::Matrix{Bool}
+    return compute_is_marker_per_region_per_gene(;
+        indices_of_genes,
+        indices_of_metacells_per_region,
+        total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs")),
+        UMIs_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "UMIs"),
+        linear_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "linear_fraction"),
+        log_linear_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "log_linear_fraction"),
+        progress_desc,
+        min_marker_gene_max_fraction,
+        min_marker_gene_range_fold,
+        min_marker_quantile,
+        min_significant_gene_UMIs,
+        gene_fraction_regularization,
+    )
+end
+
+# The same, for the genes (given by their column indices) of the given (metacell, gene) matrices.
+function compute_is_marker_per_region_per_gene(;
+    indices_of_genes::AbstractVector{<:Integer},
+    indices_of_metacells_per_region::AbstractVector{<:AbstractVector{<:Integer}},
+    total_UMIs_per_metacell::AbstractVector{<:Integer},
+    UMIs_per_metacell_per_gene::AbstractMatrix{<:Integer},
+    linear_fraction_per_metacell_per_gene::AbstractMatrix{<:AbstractFloat},
+    log_linear_fraction_per_metacell_per_gene::AbstractMatrix{<:AbstractFloat},
+    progress_desc::AbstractString,
+    min_marker_gene_max_fraction::AbstractFloat,
+    min_marker_gene_range_fold::Real,
+    min_marker_quantile::Real,
+    min_significant_gene_UMIs::Integer,
+    gene_fraction_regularization::AbstractFloat,
+)::Matrix{Bool}
+    @assert min_marker_gene_range_fold >= 0
+    @assert 0 <= min_marker_gene_max_fraction <= 1
+    @assert 0 <= min_marker_quantile < 1
+    @assert min_significant_gene_UMIs >= 0
+    @assert gene_fraction_regularization > 0
+
+    is_marker_per_region_per_gene =
+        Matrix{Bool}(undef, length(indices_of_metacells_per_region), length(indices_of_genes))
+    fill_is_marker_per_region_per_gene!(;
+        is_marker_per_region_per_gene,
+        indices_of_genes,
+        indices_of_metacells_per_region,
+        total_UMIs_per_metacell,
+        UMIs_per_metacell_per_gene,
+        linear_fraction_per_metacell_per_gene,
+        log_linear_fraction_per_metacell_per_gene,
+        progress_desc,
+        min_marker_gene_max_fraction,
+        min_marker_gene_range_fold,
+        min_marker_quantile,
+        min_significant_gene_UMIs,
+        gene_fraction_regularization = Float32(gene_fraction_regularization),
+    )
+    return is_marker_per_region_per_gene
+end
+
+# Each gene's columns are read once, and the gene is then tested in each region.
+function fill_is_marker_per_region_per_gene!(;
+    is_marker_per_region_per_gene::AbstractMatrix{Bool},
+    indices_of_genes::AbstractVector{<:Integer},
+    indices_of_metacells_per_region::AbstractVector{<:AbstractVector{<:Integer}},
+    total_UMIs_per_metacell::AbstractVector{<:Integer},
+    UMIs_per_metacell_per_gene::AbstractMatrix{<:Integer},
+    linear_fraction_per_metacell_per_gene::AbstractMatrix{F},
+    log_linear_fraction_per_metacell_per_gene::AbstractMatrix{L},
+    progress_desc::AbstractString,
+    min_marker_gene_max_fraction::AbstractFloat,
+    min_marker_gene_range_fold::Real,
+    min_marker_quantile::Real,
+    min_significant_gene_UMIs::Integer,
+    gene_fraction_regularization::Float32,
+)::Nothing where {F <: AbstractFloat, L <: AbstractFloat}
+    n_metacells = length(total_UMIs_per_metacell)
+    n_positions = length(indices_of_genes)
+    max_n_region_metacells = maximum(length, indices_of_metacells_per_region)
+
+    n_workers = max_worker_id(n_positions)
+    linear_fraction_reader_per_worker = new_column_reader_per_worker(linear_fraction_per_metacell_per_gene; n_positions)
+    log_linear_fraction_reader_per_worker =
+        new_column_reader_per_worker(log_linear_fraction_per_metacell_per_gene; n_positions)
+    UMIs_per_metacell_per_worker = undef_vectors_per_worker(Float32, n_metacells, n_workers)
+    linear_fraction_per_metacell_per_worker = undef_vectors_per_worker(F, n_metacells, n_workers)
+    region_log_linear_fraction_per_worker = undef_vectors_per_worker(L, max_n_region_metacells, n_workers)
+
+    parallel_foreach_column(
+        UMIs_per_metacell_per_gene;
+        columns = indices_of_genes,
+        name = progress_desc,
+        progress = DebugProgress(n_positions; group = :mcs_loops, desc = progress_desc),
+    ) do position, gene_index, UMIs_per_metacell_column
+        worker_id = current_worker_id(position, n_positions)
+        UMIs_per_metacell = UMIs_per_metacell_per_worker[worker_id]
+        linear_fraction_per_metacell = linear_fraction_per_metacell_per_worker[worker_id]
+        fill_dense_column!(UMIs_per_metacell, UMIs_per_metacell_column)
+        fill_dense_column!(
+            linear_fraction_per_metacell,
+            read_column(linear_fraction_reader_per_worker[worker_id], gene_index),
+        )
+        log_linear_fraction_per_metacell = read_column(log_linear_fraction_reader_per_worker[worker_id], gene_index)
+        region_log_linear_fraction = region_log_linear_fraction_per_worker[worker_id]
+        for (region_index, indices_of_region_metacells) in enumerate(indices_of_metacells_per_region)
+            is_marker_per_region_per_gene[region_index, position] = is_region_marker_gene(;
+                indices_of_region_metacells,
+                total_UMIs_per_metacell,
+                UMIs_per_metacell,
+                linear_fraction_per_metacell,
+                log_linear_fraction_per_metacell,
+                region_log_linear_fraction,
+                min_marker_gene_max_fraction,
+                min_marker_gene_range_fold,
+                min_marker_quantile,
+                min_significant_gene_UMIs,
+                gene_fraction_regularization,
+            )
+        end
+        return nothing
+    end
+
+    return nothing
+end
+
+# Whether a gene is a marker in a region, given its values in all the metacells. Its maximal fraction is in the region,
+# and so is its range fold, from the `min_marker_quantile` of its log fractions there. An insignificant fold counts as
+# zero. The `region_log_linear_fraction` is a buffer, with room for the region's values.
+function is_region_marker_gene(;
+    indices_of_region_metacells::AbstractVector{<:Integer},
+    total_UMIs_per_metacell::AbstractVector{<:Integer},
+    UMIs_per_metacell::AbstractVector{<:AbstractFloat},
+    linear_fraction_per_metacell::AbstractVector{F},
+    log_linear_fraction_per_metacell::AbstractVector{L},
+    region_log_linear_fraction::AbstractVector{L},
+    min_marker_gene_max_fraction::AbstractFloat,
+    min_marker_gene_range_fold::Real,
+    min_marker_quantile::Real,
+    min_significant_gene_UMIs::Integer,
+    gene_fraction_regularization::Float32,
+)::Bool where {F <: AbstractFloat, L <: AbstractFloat}
+    maximal_fraction = typemin(F)
+    for (region_position, metacell_index) in enumerate(indices_of_region_metacells)
+        maximal_fraction = max(maximal_fraction, linear_fraction_per_metacell[metacell_index])
+        region_log_linear_fraction[region_position] = log_linear_fraction_per_metacell[metacell_index]
+    end
+
+    log_minimal_fraction = minimal_log_linear_fraction(
+        view(region_log_linear_fraction, 1:length(indices_of_region_metacells)),
+        min_marker_quantile,
+    )
+    minimal_fraction = 2 ^ log_minimal_fraction - gene_fraction_regularization
+
+    max_range_fold = -Inf32
+    for metacell_index in indices_of_region_metacells
+        is_significant =
+            UMIs_per_metacell[metacell_index] + minimal_fraction * total_UMIs_per_metacell[metacell_index] >=
+            min_significant_gene_UMIs
+        range_fold = (log_linear_fraction_per_metacell[metacell_index] - log_minimal_fraction) * is_significant
+        max_range_fold = Float32(max(max_range_fold, range_fold))
+    end
+
+    return maximal_fraction >= min_marker_gene_max_fraction && max_range_fold >= min_marker_gene_range_fold
+end
+
+# The minimal log linear fraction of a gene in a region, as the `Quantile` (or, if `min_marker_quantile` is zero, the
+# `Min`) reduction computes it. This reorders the values.
+function minimal_log_linear_fraction(
+    log_linear_fraction_per_metacell::AbstractVector{L},
+    min_marker_quantile::Real,
+)::L where {L <: AbstractFloat}
+    if min_marker_quantile == 0
+        minimal_log_linear_fraction = typemax(L)
+        for log_linear_fraction in log_linear_fraction_per_metacell
+            minimal_log_linear_fraction = min(minimal_log_linear_fraction, log_linear_fraction)
+        end
+        return minimal_log_linear_fraction
+    else
+        return L(sparse_quantile!(log_linear_fraction_per_metacell, min_marker_quantile))
+    end
 end
 
 """

@@ -35,6 +35,7 @@ using ..AnalyzeCells
 using ..Defaults
 using ..Contracts
 
+import ..AnalyzeCells.fill_dense_column!
 import Random.default_rng
 
 # Needed because of JET:
@@ -206,7 +207,7 @@ $(CONTRACT)
 )::Nothing
     @assert gene_fraction_regularization >= 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
-    fraction_per_metacell_per_gene = plain_array(densify(get_matrix(daf, "metacell", "gene", "linear_fraction")))
+    fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "linear_fraction")
     empty_dense_matrix!(
         daf,
         "metacell",
@@ -215,20 +216,37 @@ $(CONTRACT)
         Float32;
         overwrite,
     ) do log_fraction_per_metacell_per_gene
-        @check_turbo_matrix(log_fraction_per_metacell_per_gene)
-        @check_turbo_matrix(fraction_per_metacell_per_gene)
-        n_metacells, n_genes = size(log_fraction_per_metacell_per_gene)
-        parallel_loop_wo_rng(
-            1:n_genes;
-            name = "log_linear_fraction_per_gene_per_metacell",
-            progress = DebugProgress(n_genes; group = :mcs_loops, desc = "log_linear_fraction_per_gene_per_metacell"),
-            progress_chunk = 100,
-        ) do gene_index
-            @turbo for metacell_index in 1:n_metacells
-                log_fraction_per_metacell_per_gene[metacell_index, gene_index] =
-                    log2(fraction_per_metacell_per_gene[metacell_index, gene_index] + gene_fraction_regularization)
-            end
-            return nothing
+        fill_log_linear_fraction_per_metacell_per_gene!(;
+            log_fraction_per_metacell_per_gene,
+            fraction_per_metacell_per_gene,
+            gene_fraction_regularization,
+        )
+        return nothing
+    end
+    return nothing
+end
+
+# Each gene's column is read once, filled into a dense buffer, and its log written into the gene's output column.
+function fill_log_linear_fraction_per_metacell_per_gene!(;  # UNTESTED
+    log_fraction_per_metacell_per_gene::AbstractMatrix{Float32},
+    fraction_per_metacell_per_gene::AbstractMatrix{F},
+    gene_fraction_regularization::Float32,
+)::Nothing where {F <: AbstractFloat}
+    @check_turbo_matrix(log_fraction_per_metacell_per_gene)
+    n_metacells, n_genes = size(log_fraction_per_metacell_per_gene)
+    fraction_per_metacell_per_worker = undef_vectors_per_worker(F, n_metacells, max_worker_id(n_genes))
+    parallel_foreach_column(
+        fraction_per_metacell_per_gene;
+        name = "log_linear_fraction_per_gene_per_metacell",
+        progress = DebugProgress(n_genes; group = :mcs_loops, desc = "log_linear_fraction_per_gene_per_metacell"),
+        progress_chunk = 100,
+    ) do position, gene_index, fraction_per_metacell_column
+        fraction_per_metacell = fraction_per_metacell_per_worker[current_worker_id(position, n_genes)]
+        fill_dense_column!(fraction_per_metacell, fraction_per_metacell_column)
+        @check_turbo_vector(fraction_per_metacell)
+        @turbo for metacell_index in 1:n_metacells
+            log_fraction_per_metacell_per_gene[metacell_index, gene_index] =
+                log2(fraction_per_metacell[metacell_index] + gene_fraction_regularization)
         end
         return nothing
     end
@@ -301,8 +319,8 @@ $(CONTRACT)
     n_metacells = axis_length(daf, "metacell")
     @assert 0 < n_neighbors < n_metacells
     gene_fraction_regularization = Float32(gene_fraction_regularization)
-    linear_fraction_per_metacell_per_skeleton = plain_array(daf["@ metacell @ gene [ is_skeleton ] :: linear_fraction"])
-    log_linear_fraction_per_skeleton_per_metacell = Matrix{Float32}(flipped(linear_fraction_per_metacell_per_skeleton))
+    log_linear_fraction_per_skeleton_per_metacell =
+        densify(daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"].array; eltype = Float32)
     log_linear_fraction_per_skeleton_per_metacell .=
         log2.(log_linear_fraction_per_skeleton_per_metacell .+ gene_fraction_regularization)
     neighbor_index_per_edge, distance_per_edge =
@@ -350,7 +368,7 @@ $(CONTRACT)
         vector_of_total_UMIs_per_metacell(RequiredInput),
         vector_of_correlation_between_cells_and_punctuated_metacells_per_gene(CreatedOutput),
     ],
-) function compute_vector_of_correlation_between_cells_and_punctuated_metacells_per_gene!(  # UNTESTED
+) function compute_vector_of_correlation_between_cells_and_punctuated_metacells_per_gene!(
     daf::DafWriter;
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
@@ -367,7 +385,8 @@ $(CONTRACT)
     n_grouped_cells = length(indices_of_grouped_cells)
 
     sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
-    UMIs_per_metacell_per_gene = plain_array(densify(get_matrix(daf, "metacell", "gene", "UMIs")))
+    UMIs_per_metacell_reader_per_worker =
+        new_column_reader_per_worker(get_matrix(daf, "metacell", "gene", "UMIs"); n_positions = n_included_genes)
 
     total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
     total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
@@ -378,12 +397,13 @@ $(CONTRACT)
     total_punctuated_metacell_UMIs_per_grouped_cell =
         total_UMIs_per_metacell[metacell_index_per_grouped_cell] .- total_UMIs_per_grouped_cell
 
-    correlation_between_cells_and_punctuated_metacells_per_gene = Vector{Float32}(undef, n_genes)
+    correlation_between_cells_and_punctuated_metacells_per_gene = zeros(Float32, n_genes)
 
-    gene_cell_log_fraction_per_grouped_cell_per_worker =
-        Vector{Float32}[Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
+    n_workers = max_worker_id(n_included_genes)
+    gene_UMIs_per_metacell_per_worker = undef_vectors_per_worker(Float32, length(total_UMIs_per_metacell), n_workers)
+    gene_cell_log_fraction_per_grouped_cell_per_worker = undef_vectors_per_worker(Float32, n_grouped_cells, n_workers)
     gene_punctuated_metacell_log_fraction_per_grouped_cell_per_worker =
-        Vector{Float32}[Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
+        undef_vectors_per_worker(Float32, n_grouped_cells, n_workers)
 
     parallel_loop_wo_rng(
         1:n_included_genes;
@@ -409,30 +429,32 @@ $(CONTRACT)
             indices_of_grouped_cells,
         )
         if !any_grouped_cell_UMIs
-            correlation_between_cells_and_punctuated_metacells_per_gene[gene_index] = 0.0f0
             return nothing
         end
+
+        gene_UMIs_per_metacell = gene_UMIs_per_metacell_per_worker[worker_id]
+        fill_dense_column!(
+            gene_UMIs_per_metacell,
+            read_column(UMIs_per_metacell_reader_per_worker[worker_id], gene_index),
+        )
 
         all_zero_grouped_punctuated_metacell_UMIs = true
         for grouped_cell_position in 1:n_grouped_cells
             metacell_index = metacell_index_per_grouped_cell[grouped_cell_position]
-            if UMIs_per_metacell_per_gene[metacell_index, gene_index] >
-               gene_cell_log_fraction_per_grouped_cell[grouped_cell_position]
+            if gene_UMIs_per_metacell[metacell_index] > gene_cell_log_fraction_per_grouped_cell[grouped_cell_position]
                 all_zero_grouped_punctuated_metacell_UMIs = false
                 break
             end
         end
         if all_zero_grouped_punctuated_metacell_UMIs
-            correlation_between_cells_and_punctuated_metacells_per_gene[gene_index] = 0.0f0
-            return nothing
+            return nothing  # UNTESTED
         end
 
         # `gene_cell_log_fraction` holds the gathered cell UMIs; derive the punctuated metacell from the metacell total.
         for grouped_cell_position in 1:n_grouped_cells
             metacell_index = metacell_index_per_grouped_cell[grouped_cell_position]
             gene_punctuated_metacell_log_fraction_per_grouped_cell[grouped_cell_position] =
-                UMIs_per_metacell_per_gene[metacell_index, gene_index] -
-                gene_cell_log_fraction_per_grouped_cell[grouped_cell_position]
+                gene_UMIs_per_metacell[metacell_index] - gene_cell_log_fraction_per_grouped_cell[grouped_cell_position]
         end
         @check_turbo_vector(gene_cell_log_fraction_per_grouped_cell)
         @check_turbo_vector(total_UMIs_per_grouped_cell)
@@ -512,7 +534,7 @@ $(CONTRACT)
         vector_of_total_UMIs_per_metacell(RequiredInput),
         vector_of_correlation_between_cells_and_projected_punctuated_metacells_per_gene(CreatedOutput),
     ],
-) function compute_vector_of_correlation_between_cells_and_projected_punctuated_metacells_per_gene!(  # UNTESTED
+) function compute_vector_of_correlation_between_cells_and_projected_punctuated_metacells_per_gene!(
     daf::DafWriter;
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
@@ -540,7 +562,8 @@ $(CONTRACT)
         metacell_per_cell[indices_of_grouped_cells] .== projected_metacell_per_cell[indices_of_grouped_cells]
 
     sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
-    UMIs_per_metacell_per_gene = plain_array(densify(get_matrix(daf, "metacell", "gene", "UMIs")))
+    UMIs_per_metacell_reader_per_worker =
+        new_column_reader_per_worker(get_matrix(daf, "metacell", "gene", "UMIs"); n_positions = n_included_genes)
 
     total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
     total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
@@ -550,12 +573,13 @@ $(CONTRACT)
         total_UMIs_per_metacell[projected_metacell_index_per_grouped_cell] .-
         total_UMIs_per_grouped_cell .* is_punctuated_per_grouped_cell
 
-    correlation_between_cells_and_projected_punctuated_metacells_per_gene = Vector{Float32}(undef, n_genes)
+    correlation_between_cells_and_projected_punctuated_metacells_per_gene = zeros(Float32, n_genes)
 
-    gene_cell_log_fraction_per_grouped_cell_per_worker =
-        Vector{Float32}[Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
+    n_workers = max_worker_id(n_included_genes)
+    gene_UMIs_per_metacell_per_worker = undef_vectors_per_worker(Float32, length(total_UMIs_per_metacell), n_workers)
+    gene_cell_log_fraction_per_grouped_cell_per_worker = undef_vectors_per_worker(Float32, n_grouped_cells, n_workers)
     gene_projected_metacell_log_fraction_per_grouped_cell_per_worker =
-        Vector{Float32}[Vector{Float32}(undef, n_grouped_cells) for _ in 1:max_worker_id(n_included_genes)]
+        undef_vectors_per_worker(Float32, n_grouped_cells, n_workers)
 
     parallel_loop_wo_rng(
         1:n_included_genes;
@@ -581,16 +605,21 @@ $(CONTRACT)
             indices_of_grouped_cells,
         )
         if !any_grouped_cell_UMIs
-            correlation_between_cells_and_projected_punctuated_metacells_per_gene[gene_index] = 0.0f0
             return nothing
         end
+
+        gene_UMIs_per_metacell = gene_UMIs_per_metacell_per_worker[worker_id]
+        fill_dense_column!(
+            gene_UMIs_per_metacell,
+            read_column(UMIs_per_metacell_reader_per_worker[worker_id], gene_index),
+        )
 
         # `gene_cell_log_fraction` holds the gathered cell UMIs; derive the projected metacell from its total, taking
         # the cell out of it only where the cell is a part of it.
         all_zero_grouped_projected_metacell_UMIs = true
         for grouped_cell_position in 1:n_grouped_cells
             metacell_index = projected_metacell_index_per_grouped_cell[grouped_cell_position]
-            metacell_UMIs = Float32(UMIs_per_metacell_per_gene[metacell_index, gene_index])
+            metacell_UMIs = gene_UMIs_per_metacell[metacell_index]
             if is_punctuated_per_grouped_cell[grouped_cell_position]
                 metacell_UMIs -= gene_cell_log_fraction_per_grouped_cell[grouped_cell_position]
             end
@@ -600,7 +629,6 @@ $(CONTRACT)
             end
         end
         if all_zero_grouped_projected_metacell_UMIs
-            correlation_between_cells_and_projected_punctuated_metacells_per_gene[gene_index] = 0.0f0
             return nothing
         end
 

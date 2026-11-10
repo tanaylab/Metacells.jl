@@ -101,8 +101,8 @@ $(CONTRACT)
     @assert 0 < max_fold_confidence < 1
     max_fold_gene_fraction_regularization = Float32(max_fold_gene_fraction_regularization)
 
-    linear_fraction_per_metacell_per_skeleton = plain_array(daf["@ metacell @ gene [ is_skeleton ] :: linear_fraction"])
-    log_linear_fraction_per_skeleton_per_metacell = Matrix{Float32}(flipped(linear_fraction_per_metacell_per_skeleton))
+    log_linear_fraction_per_skeleton_per_metacell =
+        densify(daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"].array; eltype = Float32)
     log_linear_fraction_per_skeleton_per_metacell .=
         log2.(log_linear_fraction_per_skeleton_per_metacell .+ GENE_FRACTION_REGULARIZATION_FOR_CELLS)
 
@@ -153,9 +153,8 @@ function compute_max_skeleton_fold_distance_between_metacells(  # UNTESTED
     fold_confidence::AbstractFloat,
     min_confidence_UMIs::Real,
 )::Matrix{Float32}
-    linear_fraction_per_metacell_per_skeleton =  # NOJET
-        plain_array(daf["@ metacell @ gene [ is_skeleton ] :: linear_fraction"])
-    linear_fraction_per_skeleton_per_metacell = Matrix(flip(plain_array(linear_fraction_per_metacell_per_skeleton)))
+    linear_fraction_per_skeleton_per_metacell =
+        densify(daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"].array)
     total_UMIs_per_metacell = plain_array(densify(get_vector(daf, "metacell", "total_UMIs")))
     confidence_intervals = compute_confidence_intervals(;
         linear_fraction_per_skeleton_per_metacell,
@@ -169,8 +168,7 @@ function compute_max_skeleton_fold_distance_between_metacells(  # UNTESTED
     high_log_linear_fraction_per_skeleton_per_metacell =
         confidence_intervals.high_log_linear_fraction_per_skeleton_per_metacell
 
-    UMIs_per_metacell_per_skeleton = daf["@ metacell @ gene [ is_skeleton ] :: UMIs"].array
-    UMIs_per_skeleton_per_metacell = flip(UMIs_per_metacell_per_skeleton)
+    UMIs_per_skeleton_per_metacell = densify(daf["@ gene [ is_skeleton ] @ metacell :: UMIs"].array)
 
     n_skeletons, n_metacells = size(UMIs_per_skeleton_per_metacell)
 

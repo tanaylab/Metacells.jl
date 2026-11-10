@@ -24,6 +24,7 @@ using ..Defaults
 using ..SharpenMetacells
 
 import Metacells.AnalyzeCells.cell_group_membership_from_block_neighborhoods
+import Metacells.AnalyzeCells.fill_dense_column!
 import Metacells.AnalyzeCells.sparse_cell_reference_correlation_per_gene_per_group!
 import Metacells.AnalyzeModules.compute_std_fraction_regularization_per_block
 import Metacells.SharpenMetacells.collect_total_found_modules
@@ -713,8 +714,8 @@ end
 
 # Whether each candidate query cell has a module instance whose fold flags it as an outlier of its projected metacell,
 # as in `compute_outlier_certificates`. The expectation is punctuated only for the cells in `is_own_per_query_cell`,
-# which belong to their projected metacell. A first pass over the atlas metacell columns sums each projected metacell's
-# module UMIs once. A second pass streams the candidate query cells' columns. A cell with no UMIs of a module is tested
+# which belong to their projected metacell. A first pass over the projected metacells sums each one's module UMIs once.
+# A second pass streams the candidate query cells' columns. A cell with no UMIs of a module is tested
 # like any other, with zero actual UMIs.
 function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
     query_daf::DafReader,
@@ -729,7 +730,6 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
 )::Vector{Bool}
     n_query_cells = length(is_candidate_per_query_cell)
     n_query_genes = axis_length(query_daf, "gene")
-    n_atlas_genes = axis_length(atlas_daf, "gene")
     n_metacells = axis_length(atlas_daf, "metacell")
 
     total_found_modules = collect_total_found_modules(;
@@ -759,35 +759,12 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
 
     is_projected_per_metacell = zeros(Bool, n_metacells)
     is_projected_per_metacell[projected_metacell_index_per_query_cell[indices_of_candidate_query_cells]] .= true
-    indices_of_projected_metacells = findall(is_projected_per_metacell)
 
-    UMIs_per_atlas_gene_per_metacell = get_matrix(atlas_daf, "gene", "metacell", "UMIs")
-    n_projected_metacells = length(indices_of_projected_metacells)
-    UMIs_per_atlas_gene_per_worker = undef_vectors_per_worker(
-        eltype(UMIs_per_atlas_gene_per_metacell),
-        n_atlas_genes,
-        max_worker_id(n_projected_metacells),
+    module_UMIs_per_total_found_module_per_metacell = sum_module_UMIs_per_projected_metacell(;
+        UMIs_per_atlas_gene_per_metacell = get_matrix(atlas_daf, "gene", "metacell", "UMIs"),
+        gene_indices_per_total_found_module = total_found_modules.gene_indices_per_total_found_module,
+        is_projected_per_metacell,
     )
-    module_UMIs_per_total_found_module_per_metacell = zeros(UInt32, n_total_found_modules, n_metacells)
-
-    parallel_foreach_column(
-        UMIs_per_atlas_gene_per_metacell;
-        columns = indices_of_projected_metacells,
-        name = "module_UMIs_per_total_found_module_per_metacell",
-    ) do position, metacell_index, UMIs_per_atlas_gene_column
-        UMIs_per_atlas_gene = UMIs_per_atlas_gene_per_worker[current_worker_id(position, n_projected_metacells)]
-        UMIs_per_atlas_gene .= UMIs_per_atlas_gene_column
-        @inbounds for (total_found_module_index, atlas_gene_indices) in
-                      enumerate(total_found_modules.gene_indices_per_total_found_module)
-            metacell_module_UMIs = UInt32(0)
-            for atlas_gene_index in atlas_gene_indices
-                metacell_module_UMIs += UMIs_per_atlas_gene[atlas_gene_index]
-            end
-            module_UMIs_per_total_found_module_per_metacell[total_found_module_index, metacell_index] =
-                metacell_module_UMIs
-        end
-        return nothing
-    end
 
     UMIs_per_query_gene_per_query_cell = get_matrix(query_daf, "gene", "cell", "UMIs")
     @assert issparse(UMIs_per_query_gene_per_query_cell)
@@ -858,6 +835,47 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
     end
 
     return is_fold_deviant_per_query_cell
+end
+
+# The UMIs of each total found module (the sum of its genes) in each projected metacell, and zero in the other
+# metacells. Each projected metacell's (gene, metacell) column is read once into a dense per-worker buffer. The module
+# sums are then written into the metacell's column.
+function sum_module_UMIs_per_projected_metacell(;  # UNTESTED
+    UMIs_per_atlas_gene_per_metacell::AbstractMatrix{<:Integer},
+    gene_indices_per_total_found_module::AbstractVector{<:AbstractVector{<:Integer}},
+    is_projected_per_metacell::AbstractVector{Bool},
+)::Matrix{UInt32}
+    n_total_found_modules = length(gene_indices_per_total_found_module)
+    n_atlas_genes, n_metacells = size(UMIs_per_atlas_gene_per_metacell)
+    @assert length(is_projected_per_metacell) == n_metacells
+    indices_of_projected_metacells = findall(is_projected_per_metacell)
+    n_projected_metacells = length(indices_of_projected_metacells)
+
+    UMIs_per_atlas_gene_per_worker = undef_vectors_per_worker(
+        eltype(UMIs_per_atlas_gene_per_metacell),
+        n_atlas_genes,
+        max_worker_id(n_projected_metacells),
+    )
+    module_UMIs_per_total_found_module_per_metacell = zeros(UInt32, n_total_found_modules, n_metacells)
+
+    parallel_foreach_column(
+        UMIs_per_atlas_gene_per_metacell;
+        columns = indices_of_projected_metacells,
+        name = "module_UMIs_per_total_found_module_per_metacell",
+    ) do position, metacell_index, UMIs_per_atlas_gene_column
+        UMIs_per_atlas_gene = UMIs_per_atlas_gene_per_worker[current_worker_id(position, n_projected_metacells)]
+        fill_dense_column!(UMIs_per_atlas_gene, UMIs_per_atlas_gene_column)
+        @inbounds for (total_found_module_index, atlas_gene_indices) in enumerate(gene_indices_per_total_found_module)
+            module_UMIs = UInt32(0)
+            for atlas_gene_index in atlas_gene_indices
+                module_UMIs += UMIs_per_atlas_gene[atlas_gene_index]
+            end
+            module_UMIs_per_total_found_module_per_metacell[total_found_module_index, metacell_index] = module_UMIs
+        end
+        return nothing
+    end
+
+    return module_UMIs_per_total_found_module_per_metacell
 end
 
 """
@@ -932,7 +950,7 @@ $(CONTRACT2)
     atlas_metacell_index_per_query_cell =
         axis_indices(atlas_daf, "metacell", projected_metacell_per_query_cell; allow_empty = true, allow_missing = true)
 
-    UMIs_per_atlas_metacell_per_gene = plain_array(densify(get_matrix(atlas_daf, "metacell", "gene", "UMIs")))
+    UMIs_per_atlas_metacell_per_gene = get_matrix(atlas_daf, "metacell", "gene", "UMIs")
     total_UMIs_per_atlas_metacell = plain_array(get_vector(atlas_daf, "metacell", "total_UMIs"))
 
     # All included query cells form a single group, each mapped to its projected atlas metacell (cells without one do
@@ -1094,7 +1112,7 @@ $(CONTRACT2)
     atlas_block_index_per_query_cell =
         axis_indices(atlas_daf, "block", projected_block_per_query_cell; allow_empty = true, allow_missing = true)
 
-    UMIs_per_atlas_metacell_per_gene = plain_array(densify(get_matrix(atlas_daf, "metacell", "gene", "UMIs")))
+    UMIs_per_atlas_metacell_per_gene = get_matrix(atlas_daf, "metacell", "gene", "UMIs")
     total_UMIs_per_atlas_metacell = plain_array(get_vector(atlas_daf, "metacell", "total_UMIs"))
 
     is_lateral_per_atlas_gene = plain_array(get_vector(atlas_daf, "gene", "is_lateral"))

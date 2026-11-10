@@ -775,7 +775,7 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
     preferred_block_index_per_max_neighborhood_cell_per_worker =
         Vector{Int}[Vector{Int}(undef, max_n_neighborhood_cells) for _ in 1:n_workers]
 
-    parallel_loop_with_rng(
+    parallel_loop_with_rng(  # NOJET
         1:n_blocks;
         rng,
         weights = n_neighborhood_cells_per_block,

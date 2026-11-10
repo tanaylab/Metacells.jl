@@ -7,7 +7,6 @@ export compute_focus_metacells!
 export copy_focus_metacells_data!
 
 using DataAxesFormats
-using Statistics
 using TanayLabUtilities
 
 using ..AnalyzeGenes
@@ -16,6 +15,7 @@ using ..ComputeBlocks
 using ..Contracts
 using ..Defaults
 
+import ..AnalyzeGenes.compute_is_marker_per_region_per_gene
 import ..AnalyzeMetacells.nearest_neighbors_per_point
 import ..ComputeBlocks.compute_confidence_intervals
 import ..ComputeBlocks.confident_gene_distance
@@ -153,11 +153,14 @@ $(CONTRACT2)
     indices_of_skeletons = findall(is_skeleton_per_gene)
     n_skeletons = length(indices_of_skeletons)
 
+    linear_fraction_per_metacell_per_skeleton =
+        plain_array(full_daf["@ metacell @ gene [ is_skeleton ] :: linear_fraction"].array)
+    log_linear_fraction_per_metacell_per_skeleton =
+        plain_array(full_daf["@ metacell @ gene [ is_skeleton ] :: log_linear_fraction"].array)
+    UMIs_per_metacell_per_skeleton = plain_array(full_daf["@ metacell @ gene [ is_skeleton ] :: UMIs"].array)
     linear_fraction_per_skeleton_per_metacell =
-        Matrix{Float32}(full_daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"].array)
-    log_linear_fraction_per_skeleton_per_metacell =
-        Matrix{Float32}(full_daf["@ gene [ is_skeleton ] @ metacell :: log_linear_fraction"].array)
-    UMIs_per_skeleton_per_metacell = Matrix{UInt32}(full_daf["@ gene [ is_skeleton ] @ metacell :: UMIs"].array)
+        densify(flipped(linear_fraction_per_metacell_per_skeleton); eltype = Float32)::Matrix{Float32}
+    UMIs_per_skeleton_per_metacell = densify(flipped(UMIs_per_metacell_per_skeleton); eltype = UInt32)::Matrix{UInt32}
     total_UMIs_per_metacell = plain_array(get_vector(full_daf, "metacell", "total_UMIs"))
     n_cells_per_metacell = plain_array(get_vector(full_daf, "metacell", "n_cells"))
     n_metacells = length(n_cells_per_metacell)
@@ -178,35 +181,23 @@ $(CONTRACT2)
         indices_of_focus_metacells = findall(is_focus_per_metacell)
 
         # Keep only the skeleton genes that are still markers of the remaining metacells.
-        for skeleton_position in findall(is_focus_per_skeleton)
-            @views linear_fraction_per_focus_metacell =
-                linear_fraction_per_skeleton_per_metacell[skeleton_position, indices_of_focus_metacells]
-            @views log_linear_fraction_per_focus_metacell =
-                log_linear_fraction_per_skeleton_per_metacell[skeleton_position, indices_of_focus_metacells]
-            if min_marker_quantile == 0
-                log_minimal_fraction = minimum(log_linear_fraction_per_focus_metacell)
-            else
-                log_minimal_fraction = quantile(log_linear_fraction_per_focus_metacell, min_marker_quantile)
-            end
-            minimal_fraction = 2^log_minimal_fraction - marker_gene_fraction_regularization
-
-            # An insignificant fold counts as zero.
-            range_fold = 0.0f0
-            for metacell_index in indices_of_focus_metacells
-                if UMIs_per_skeleton_per_metacell[skeleton_position, metacell_index] +
-                   minimal_fraction * total_UMIs_per_metacell[metacell_index] >= marker_min_significant_gene_UMIs
-                    range_fold = max(
-                        range_fold,
-                        log_linear_fraction_per_skeleton_per_metacell[skeleton_position, metacell_index] -
-                        log_minimal_fraction,
-                    )
-                end
-            end
-
-            is_focus_per_skeleton[skeleton_position] =
-                maximum(linear_fraction_per_focus_metacell) >= min_marker_gene_max_fraction &&
-                range_fold >= min_marker_gene_range_fold
-        end
+        previous_focus_skeleton_positions = findall(is_focus_per_skeleton)
+        is_focus_per_skeleton[previous_focus_skeleton_positions] .= vec(
+            compute_is_marker_per_region_per_gene(;
+                indices_of_genes = previous_focus_skeleton_positions,
+                indices_of_metacells_per_region = [indices_of_focus_metacells],
+                total_UMIs_per_metacell,
+                UMIs_per_metacell_per_gene = UMIs_per_metacell_per_skeleton,
+                linear_fraction_per_metacell_per_gene = linear_fraction_per_metacell_per_skeleton,
+                log_linear_fraction_per_metacell_per_gene = log_linear_fraction_per_metacell_per_skeleton,
+                progress_desc = "focus_skeleton_markers",
+                min_marker_gene_max_fraction,
+                min_marker_gene_range_fold,
+                min_marker_quantile,
+                min_significant_gene_UMIs = marker_min_significant_gene_UMIs,
+                gene_fraction_regularization = marker_gene_fraction_regularization,
+            ),
+        )
         focus_skeleton_positions = findall(is_focus_per_skeleton)
         @assert !isempty(focus_skeleton_positions)
 

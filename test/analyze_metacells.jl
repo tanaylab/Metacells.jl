@@ -1,0 +1,158 @@
+function correlations_daf(; is_sparse::Bool)::MemoryDaf
+    rng = MersenneTwister(123456)
+    n_genes = 20
+    n_metacells = 4
+    n_cells = 40
+
+    daf = MemoryDaf(; name = "correlations!")
+    add_axis!(daf, "gene", ["G$(gene_index)" for gene_index in 1:n_genes])
+    add_axis!(daf, "metacell", ["M$(metacell_index)" for metacell_index in 1:n_metacells])
+    add_axis!(daf, "cell", ["C$(cell_index)" for cell_index in 1:n_cells])
+
+    set_vector!(daf, "gene", "is_marker", Bool[gene_index % 3 != 0 for gene_index in 1:n_genes])
+    set_vector!(daf, "gene", "is_lateral", Bool[gene_index == 2 for gene_index in 1:n_genes])
+
+    # The last cell is in no metacell.
+    metacell_index_per_cell = Int[(cell_index - 1) % n_metacells + 1 for cell_index in 1:n_cells]
+    metacell_index_per_cell[n_cells] = 0
+    set_vector!(daf, "cell", "metacell", metacell_names(metacell_index_per_cell))
+
+    # Every seventh cell is projected onto the next metacell. The fifth cell isn't projected. The last cell is projected
+    # onto the first metacell.
+    projected_metacell_index_per_cell = copy(metacell_index_per_cell)
+    for cell_index in 1:7:n_cells
+        projected_metacell_index_per_cell[cell_index] = mod1(metacell_index_per_cell[cell_index] + 1, n_metacells)
+    end
+    projected_metacell_index_per_cell[5] = 0
+    projected_metacell_index_per_cell[n_cells] = 1
+    set_vector!(daf, "cell", "projected_metacell", metacell_names(projected_metacell_index_per_cell))
+
+    # The fourth gene is only in the last cell, so it is in no metacell. The fifth gene is only in the fifth cell, so it
+    # is in no projected cell.
+    UMIs_per_cell_per_gene = UInt32.(rand(rng, 0:30, n_cells, n_genes) .* (rand(rng, n_cells, n_genes) .< 0.7))
+    UMIs_per_cell_per_gene[:, 4:5] .= 0
+    UMIs_per_cell_per_gene[n_cells, 4] = 7
+    UMIs_per_cell_per_gene[5, 5] = 7
+    set_matrix!(daf, "cell", "gene", "UMIs", sparse(UMIs_per_cell_per_gene))
+    total_UMIs_per_cell = vec(sum(UMIs_per_cell_per_gene; dims = 2)) .+ UInt32(10)
+    set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell)
+
+    UMIs_per_metacell_per_gene = zeros(UInt32, n_metacells, n_genes)
+    total_UMIs_per_metacell = zeros(UInt32, n_metacells)
+    for cell_index in 1:n_cells
+        metacell_index = metacell_index_per_cell[cell_index]
+        if metacell_index > 0
+            UMIs_per_metacell_per_gene[metacell_index, :] .+= UMIs_per_cell_per_gene[cell_index, :]
+            total_UMIs_per_metacell[metacell_index] += total_UMIs_per_cell[cell_index]
+        end
+    end
+    set_matrix!(
+        daf,
+        "metacell",
+        "gene",
+        "UMIs",
+        is_sparse ? sparse(UMIs_per_metacell_per_gene) : UMIs_per_metacell_per_gene,
+    )
+    set_vector!(daf, "metacell", "total_UMIs", total_UMIs_per_metacell)
+
+    return daf
+end
+
+# The name of each metacell, or the empty string for a zero index.
+function metacell_names(metacell_index_per_cell::AbstractVector{<:Integer})::Vector{String}
+    return String[metacell_index > 0 ? "M$(metacell_index)" : "" for metacell_index in metacell_index_per_cell]
+end
+
+# The correlation of each marker gene between the cells and the metacells they are compared with, computed directly
+# from its definition. Each cell is compared with the metacell its `compared_metacell` property names. If the cell is a
+# part of this metacell, its own UMIs are taken out of it. A non-marker gene, or an undefined correlation (of constant
+# values), is zero.
+function expected_correlation_per_gene(
+    daf::DafReader;
+    compared_metacell::AbstractString,
+    gene_fraction_regularization::AbstractFloat,
+)::Vector{Float64}
+    UMIs_per_cell_per_gene = Matrix(get_matrix(daf, "cell", "gene", "UMIs"))
+    UMIs_per_metacell_per_gene = Matrix(get_matrix(daf, "metacell", "gene", "UMIs"))
+    total_UMIs_per_cell = Vector(get_vector(daf, "cell", "total_UMIs"))
+    total_UMIs_per_metacell = Vector(get_vector(daf, "metacell", "total_UMIs"))
+    metacell_per_cell = Vector(get_vector(daf, "cell", "metacell"))
+    compared_metacell_per_cell = Vector(get_vector(daf, "cell", compared_metacell))
+    is_marker_per_gene = Vector(get_vector(daf, "gene", "is_marker"))
+    name_per_metacell = axis_vector(daf, "metacell")
+
+    correlation_per_gene = zeros(Float64, length(is_marker_per_gene))
+    for gene_index in findall(is_marker_per_gene)
+        cell_log_fractions = Float64[]
+        metacell_log_fractions = Float64[]
+        for (cell_index, metacell_name) in enumerate(compared_metacell_per_cell)
+            if metacell_name == ""
+                continue
+            end
+            metacell_index = findfirst(==(metacell_name), name_per_metacell)
+            cell_UMIs = Int(UMIs_per_cell_per_gene[cell_index, gene_index])
+            cell_total_UMIs = Int(total_UMIs_per_cell[cell_index])
+            metacell_UMIs = Int(UMIs_per_metacell_per_gene[metacell_index, gene_index])
+            metacell_total_UMIs = Int(total_UMIs_per_metacell[metacell_index])
+            if metacell_per_cell[cell_index] == metacell_name
+                metacell_UMIs -= cell_UMIs
+                metacell_total_UMIs -= cell_total_UMIs
+            end
+            push!(cell_log_fractions, log2(cell_UMIs / cell_total_UMIs + gene_fraction_regularization))
+            push!(metacell_log_fractions, log2(metacell_UMIs / metacell_total_UMIs + gene_fraction_regularization))
+        end
+        if !allequal(cell_log_fractions) && !allequal(metacell_log_fractions)
+            correlation_per_gene[gene_index] = cor(cell_log_fractions, metacell_log_fractions)
+        end
+    end
+    return correlation_per_gene
+end
+
+nested_test("analyze_metacells") do
+    nested_test("correlation_between_cells_and_metacells") do
+        gene_fraction_regularization = 1e-4
+        for is_sparse in (true, false)
+            nested_test(is_sparse ? "sparse" : "dense") do
+                daf = correlations_daf(; is_sparse)
+
+                nested_test("punctuated") do
+                    compute_vector_of_correlation_between_cells_and_punctuated_metacells_per_gene!(
+                        daf;
+                        gene_fraction_regularization,
+                    )
+                    correlation_per_gene =
+                        Vector(get_vector(daf, "gene", "correlation_between_cells_and_punctuated_metacells"))
+                    @test any(correlation_per_gene .!= 0)
+                    @test isapprox(
+                        correlation_per_gene,
+                        expected_correlation_per_gene(
+                            daf;
+                            compared_metacell = "metacell",
+                            gene_fraction_regularization,
+                        );
+                        atol = 1e-5,
+                    )
+                end
+
+                nested_test("projected") do
+                    compute_vector_of_correlation_between_cells_and_projected_punctuated_metacells_per_gene!(
+                        daf;
+                        gene_fraction_regularization,
+                    )
+                    correlation_per_gene =
+                        Vector(get_vector(daf, "gene", "correlation_between_cells_and_projected_punctuated_metacells"))
+                    @test any(correlation_per_gene .!= 0)
+                    @test isapprox(
+                        correlation_per_gene,
+                        expected_correlation_per_gene(
+                            daf;
+                            compared_metacell = "projected_metacell",
+                            gene_fraction_regularization,
+                        );
+                        atol = 1e-5,
+                    )
+                end
+            end
+        end
+    end
+end
