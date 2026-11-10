@@ -306,7 +306,7 @@ $(CONTRACT)
         Float32;
         overwrite,
     ) do log_fraction_per_gene_per_block
-        parallel_foreach_column(
+        parallel_foreach_column_wo_rng(
             fraction_per_gene_per_block;
             name = "log_linear_fraction_per_gene_per_block",
             progress = DebugProgress(n_blocks; group = :mcs_loops, desc = "log_linear_fraction_per_gene_per_block"),
@@ -534,7 +534,7 @@ cell has few UMIs of each gene, so such a floor would ignore most of them. Inste
     end
 
     closest_block_index_per_cell = Vector{Int32}(undef, n_cells)
-    parallel_foreach_column(
+    parallel_foreach_column_wo_rng(
         UMIs_per_pertinent_marker_per_cell;
         name = "closest_block_per_cell",
         progress = DebugProgress(n_cells; group = :mcs_loops, desc = "closest_block_per_cell"),
@@ -1294,7 +1294,7 @@ $(CONTRACT)
     is_environment_distinct_per_block_per_gene = Matrix{Bool}(undef, n_blocks, n_genes)
 
     # Each gene's columns are read once, and the gene is then tested in each block's environment.
-    parallel_foreach_column(
+    parallel_foreach_column_wo_rng(
         get_matrix(daf, "metacell", "gene", "UMIs");
         name = "is_environment_distinct_per_gene_per_block",
         progress = DebugProgress(n_genes; group = :mcs_loops, desc = "is_environment_distinct_per_gene_per_block"),
@@ -1501,7 +1501,7 @@ function fill_is_environment_specific_per_metacell_per_gene!(;  # UNTESTED
     environment_linear_fraction_per_worker =
         undef_vectors_per_worker(F, maximum(length, indices_of_environment_metacells_per_block), n_workers)
 
-    parallel_foreach_column(
+    parallel_foreach_column_wo_rng(
         UMIs_per_metacell_per_gene;
         columns = indices_of_candidate_genes,
         name = "is_environment_specific_per_gene_per_metacell",
@@ -2483,7 +2483,7 @@ function fill_mean_relevant_correlation_per_base_block!(;  # UNTESTED
     correlation_per_gene_per_worker = undef_vectors_per_worker(C, n_genes, n_workers)
     is_environment_marker_per_gene_per_worker = undef_vectors_per_worker(Bool, n_genes, n_workers)
 
-    parallel_foreach_column(
+    parallel_foreach_column_wo_rng(
         correlation_per_gene_per_base_block;
         name = "mean_relevant_correlation_per_base_block",
     ) do position, base_block_index, correlation_column

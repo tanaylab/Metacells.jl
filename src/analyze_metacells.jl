@@ -235,7 +235,7 @@ function fill_log_linear_fraction_per_metacell_per_gene!(;  # UNTESTED
     @check_turbo_matrix(log_fraction_per_metacell_per_gene)
     n_metacells, n_genes = size(log_fraction_per_metacell_per_gene)
     fraction_per_metacell_per_worker = undef_vectors_per_worker(F, n_metacells, max_worker_id(n_genes))
-    parallel_foreach_column(
+    parallel_foreach_column_wo_rng(
         fraction_per_metacell_per_gene;
         name = "log_linear_fraction_per_gene_per_metacell",
         progress = DebugProgress(n_genes; group = :mcs_loops, desc = "log_linear_fraction_per_gene_per_metacell"),

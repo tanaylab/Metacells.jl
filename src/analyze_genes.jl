@@ -213,7 +213,7 @@ function fill_is_marker_per_region_per_gene!(;
     linear_fraction_per_metacell_per_worker = undef_vectors_per_worker(F, n_metacells, n_workers)
     region_log_linear_fraction_per_worker = undef_vectors_per_worker(L, max_n_region_metacells, n_workers)
 
-    parallel_foreach_column(
+    parallel_foreach_column_wo_rng(
         UMIs_per_metacell_per_gene;
         columns = indices_of_genes,
         name = progress_desc,

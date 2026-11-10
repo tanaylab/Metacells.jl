@@ -190,7 +190,7 @@ $(CONTRACT2)
         Vector{Float32}[Vector{Float32}(undef, max_n_found_modules) for _ in 1:n_workers]
     visited_block_indices_per_worker = Vector{Int}[Int[] for _ in 1:n_workers]
 
-    parallel_foreach_column(
+    parallel_foreach_column_wo_rng(
         UMIs_per_query_gene_per_query_cell;
         columns = indices_of_included_query_cells,
         name = "cells_projection",
@@ -320,7 +320,6 @@ function load_projection_atlas(;  # UNTESTED
         atlas_daf["@ block @ gene [ is_marker & ! is_lateral ] :: linear_fraction"].array
     shifted_log_linear_fraction_per_block_per_pertinent_marker =
         log2.(1 .+ plain_array(densify(linear_fraction_per_block_per_pertinent_marker)) ./ gene_fraction_regularization)
-    @check_turbo_matrix(shifted_log_linear_fraction_per_block_per_pertinent_marker)
     squared_norm_per_block = vec(sum(abs2, shifted_log_linear_fraction_per_block_per_pertinent_marker; dims = 2))
 
     module_index_per_atlas_gene_per_block = get_query(atlas_daf, "@ gene @ block :: module ?? 0 : index").array
@@ -417,6 +416,8 @@ function provisional_block_index_of_query_cell(  # UNTESTED
 
     score_per_block .= projection_atlas.squared_norm_per_block
     scale = 1.0f0 / (total_UMIs * gene_fraction_regularization)
+    @check_turbo_vector(score_per_block)
+    @check_turbo_matrix(shifted_log_linear_fraction_per_block_per_pertinent_marker)
     @inbounds for stored_index in eachindex(query_gene_index_per_stored)
         pertinent_marker_position = pertinent_marker_position_per_query_gene[query_gene_index_per_stored[stored_index]]
         if pertinent_marker_position > 0
@@ -775,7 +776,7 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
 
     is_fold_deviant_per_query_cell = zeros(Bool, n_query_cells)
 
-    parallel_foreach_column(
+    parallel_foreach_column_wo_rng(
         UMIs_per_query_gene_per_query_cell;
         columns = indices_of_candidate_query_cells,
         name = "is_fold_deviant_per_query_cell",
@@ -858,7 +859,7 @@ function sum_module_UMIs_per_projected_metacell(;  # UNTESTED
     )
     module_UMIs_per_total_found_module_per_metacell = zeros(UInt32, n_total_found_modules, n_metacells)
 
-    parallel_foreach_column(
+    parallel_foreach_column_wo_rng(
         UMIs_per_atlas_gene_per_metacell;
         columns = indices_of_projected_metacells,
         name = "module_UMIs_per_total_found_module_per_metacell",
