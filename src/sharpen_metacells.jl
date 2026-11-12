@@ -178,7 +178,7 @@ end
 @kwdef mutable struct DeltaCorrelationContext
     # Global baseline (shared across walkable blocks).
     grouped_per_prev_block::AbstractVector{GroupedSeriesCorrelations{Float32}}
-    baseline_mean_correlation_per_prev_block::AbstractVector{Float32}
+    baseline_mean_correlation_per_prev_block::AbstractVector{Float64}
     group_index_per_block_per_prev_block::AbstractMatrix{<:Integer}
     sparse_UMIs_per_cell_per_gene::SparseMatrixCSC{<:Integer}
     total_UMIs_per_cell::AbstractVector{<:Integer}
@@ -1197,7 +1197,7 @@ function compute_local_clusters(;  # UNTESTED
 
     # Pre-allocate the grouped-correlations outputs; each pass overwrites them via `build_grouped_for_prev_block`.
     grouped_per_prev_block = Vector{GroupedSeriesCorrelations{Float32}}(undef, n_prev_blocks)
-    baseline_mean_correlation_per_prev_block = Vector{Float32}(undef, n_prev_blocks)
+    baseline_mean_correlation_per_prev_block = Vector{Float64}(undef, n_prev_blocks)
     group_index_per_block_per_prev_block = zeros(Int, n_blocks, n_prev_blocks)
 
     # ===== Walkable blocks: those whose Phase 1 produced more than one candidate K =====
@@ -1374,7 +1374,7 @@ function compute_local_clusters(;  # UNTESTED
         )
         grouped_per_prev_block[prev_block_index] = grouped
         @views group_index_per_block_per_prev_block[:, prev_block_index] .= group_index_per_block
-        baseline_mean_correlation_per_prev_block[prev_block_index] = Float32(mean_correlation(grouped))
+        baseline_mean_correlation_per_prev_block[prev_block_index] = mean_correlation(grouped)
         return nothing
     end
 
@@ -1517,7 +1517,7 @@ function compute_local_clusters(;  # UNTESTED
                         pertinent_marker_position_per_series,
                     )
                     baseline_mean_correlation_per_prev_block[prev_block_index] =
-                        Float32(mean_correlation(grouped_for_prev_block))
+                        mean_correlation(grouped_for_prev_block)
                     return nothing
                 end
             end
@@ -1733,7 +1733,7 @@ function compute_outlier_certificates(;  # UNTESTED
     actual_per_cell_per_worker = Vector{UInt32}[zeros(UInt32, n_cells) for _ in 1:n_workers]
     is_touched_per_cell_per_worker = BitVector[falses(n_cells) for _ in 1:n_workers]
     touched_cells_per_worker = Vector{Int32}[Vector{Int32}(undef, n_cells) for _ in 1:n_workers]
-    module_total_UMIs_per_metacell_per_worker = Vector{UInt32}[zeros(UInt32, n_sharp_metacells) for _ in 1:n_workers]
+    module_total_UMIs_per_metacell_per_worker = Vector{UInt64}[zeros(UInt64, n_sharp_metacells) for _ in 1:n_workers]
     touched_metacells_per_worker = Vector{Int32}[Vector{Int32}(undef, n_sharp_metacells) for _ in 1:n_workers]
     candidates_per_worker = Vector{OutlierCandidate}[OutlierCandidate[] for _ in 1:n_workers]
 
@@ -2506,13 +2506,13 @@ end
 # metacells begin in the global array. For a cell in some block whose Phase 1 cluster is `cluster_index`, the
 # baseline metacell index is `first_baseline_metacell_per_block[block_index] + cluster_index - 1`. Blocks with
 # `local_clusters === nothing` contribute no baseline metacells.
-function compute_baseline_metacell_aggregates(  # UNTESTED
+function compute_baseline_metacell_aggregates(
     local_clusters_per_block::AbstractVector{Maybe{LocalClusters}},
     sparse_UMIs_per_cell_per_gene::SparseMatrixCSC{<:Integer},
     total_UMIs_per_cell::AbstractVector{<:Integer},
     n_genes::Integer,
     n_cells::Integer,
-)::Tuple{Vector{UInt32}, Matrix{UInt32}, Vector{UInt32}, Vector{Int}}
+)::Tuple{Vector{UInt64}, Matrix{UInt32}, Vector{UInt32}, Vector{Int}}
     n_blocks = length(local_clusters_per_block)
 
     first_baseline_metacell_per_block = Vector{Int}(undef, n_blocks)
@@ -2525,7 +2525,7 @@ function compute_baseline_metacell_aggregates(  # UNTESTED
         end
     end
 
-    total_UMIs_per_baseline_metacell = zeros(UInt32, n_baseline_metacells)
+    total_UMIs_per_baseline_metacell = zeros(UInt64, n_baseline_metacells)
     baseline_metacell_index_per_cell = zeros(UInt32, n_cells)
 
     for block_index in 1:n_blocks
@@ -2539,7 +2539,7 @@ function compute_baseline_metacell_aggregates(  # UNTESTED
             cell_index = local_clusters.block_cell_indices[block_cell_position]
             baseline_metacell_index = block_first_baseline_metacell + cluster_index - 1
             baseline_metacell_index_per_cell[cell_index] = UInt32(baseline_metacell_index)
-            total_UMIs_per_baseline_metacell[baseline_metacell_index] += UInt32(total_UMIs_per_cell[cell_index])
+            total_UMIs_per_baseline_metacell[baseline_metacell_index] += total_UMIs_per_cell[cell_index]
         end
     end
 
@@ -3014,8 +3014,7 @@ function query_delta_correlation_from_scratches(delta_context::DeltaCorrelationC
             pertinent_marker_position_per_series,
         )
         delta +=
-            Float64(new_mean_correlation) -
-            Float64(delta_context.baseline_mean_correlation_per_prev_block[prev_block_index])
+            Float64(new_mean_correlation) - delta_context.baseline_mean_correlation_per_prev_block[prev_block_index]
     end
 
     return delta
@@ -3447,7 +3446,7 @@ function relocate_dissolved_points!(;
     n_dims, n_points = size(value_per_dim_per_point)
     n_clusters = length(is_dissolved_per_cluster)
 
-    sum_per_dim_per_cluster = zeros(Float32, n_dims, n_clusters)
+    sum_per_dim_per_cluster = zeros(Float64, n_dims, n_clusters)
     n_center_points_per_cluster = zeros(Int, n_clusters)
     for point_index in 1:n_points
         cluster_index = cluster_index_per_point[point_index]
