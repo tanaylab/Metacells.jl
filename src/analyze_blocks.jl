@@ -1605,11 +1605,10 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene
     n_markers = length(indices_of_markers)
 
     is_skeletons_per_gene = plain_array(get_vector(daf, "gene", "is_skeleton"))
-    n_skeletons = sum(is_skeletons_per_gene)
+    indices_of_skeletons = findall(is_skeletons_per_gene)
+    n_skeletons = length(indices_of_skeletons)
 
-    log_fraction_per_metacell_per_skeleton =
-        plain_array(daf["@ metacell @ gene [ is_skeleton ] :: log_linear_fraction"])
-    log_fraction_per_metacell_per_marker = plain_array(daf["@ metacell @ gene [ is_marker ] :: log_linear_fraction"])
+    log_fraction_per_metacell_per_gene = plain_array(get_matrix(daf, "metacell", "gene", "log_linear_fraction"))
 
     is_in_neighborhood_per_other_block_per_base_block =
         plain_array(get_matrix(daf, "block", "block", "is_in_neighborhood"))
@@ -1625,25 +1624,18 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene
     tmp_per_marker_per_worker = Matrix{Float32}(undef, n_markers, max_worker_id(n_blocks))
     correlation_per_skeleton_per_marker_per_worker =
         Matrix{Float32}[Matrix{Float32}(undef, n_skeletons, n_markers) for _ in 1:max_worker_id(n_blocks)]
-    scratch_per_max_metacell_per_skeleton_per_worker = Matrix{Float32}[
-        Matrix{Float32}(undef, max_n_neighborhood_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)
+    zero_correlation_buffers_per_worker = ZeroCorrelationBuffers[
+        ZeroCorrelationBuffers(;
+            n_rows = max_n_neighborhood_metacells,
+            n_left_columns = n_skeletons,
+            n_right_columns = n_markers,
+        ) for _ in 1:max_worker_id(n_blocks)
     ]
-    scratch_per_max_metacell_per_marker_per_worker = Matrix{Float32}[
-        Matrix{Float32}(undef, max_n_neighborhood_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)
-    ]
-    scratch_per_skeleton_per_worker =
-        Vector{Float32}[Vector{Float32}(undef, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
     scratch_per_marker_per_worker =
         Vector{Float32}[Vector{Float32}(undef, n_markers) for _ in 1:max_worker_id(n_blocks)]
     scratch_markers_window_per_worker =
         Vector{Float32}[Vector{Float32}(undef, genes_correlation_window) for _ in 1:max_worker_id(n_blocks)]
 
-    log_fraction_per_max_neighborhood_metacell_per_skeleton_per_worker = Matrix{Float32}[
-        Matrix{Float32}(undef, max_n_neighborhood_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)
-    ]
-    log_fraction_per_max_neighborhood_metacell_per_marker_per_worker = Matrix{Float32}[
-        Matrix{Float32}(undef, max_n_neighborhood_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)
-    ]
     indices_of_neighborhood_metacells_per_worker =
         Vector{Int}[Vector{Int}(undef, max_n_neighborhood_metacells) for _ in 1:max_worker_id(n_blocks)]
 
@@ -1659,16 +1651,9 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene
         worker_id = current_worker_id(block_index, n_blocks)
         @views tmp_per_marker = tmp_per_marker_per_worker[:, worker_id]
         correlation_per_skeleton_per_marker = correlation_per_skeleton_per_marker_per_worker[worker_id]
-        scratch_per_max_metacell_per_skeleton = scratch_per_max_metacell_per_skeleton_per_worker[worker_id]
-        scratch_per_max_metacell_per_marker = scratch_per_max_metacell_per_marker_per_worker[worker_id]
-        scratch_per_skeleton = scratch_per_skeleton_per_worker[worker_id]
+        zero_correlation_buffers = zero_correlation_buffers_per_worker[worker_id]
         scratch_per_marker = scratch_per_marker_per_worker[worker_id]
         scratch_marker_window = scratch_markers_window_per_worker[worker_id]
-
-        log_fraction_per_max_neighborhood_metacell_per_skeleton =
-            log_fraction_per_max_neighborhood_metacell_per_skeleton_per_worker[worker_id]
-        log_fraction_per_max_neighborhood_metacell_per_marker =
-            log_fraction_per_max_neighborhood_metacell_per_marker_per_worker[worker_id]
 
         @views is_in_neighborhood_per_other_block = is_in_neighborhood_per_other_block_per_base_block[:, block_index]
         is_in_neighborhood_per_metacell = is_in_neighborhood_per_metacell_per_worker[worker_id]
@@ -1683,27 +1668,6 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene
         @assert n_neighborhood_metacells == n_neighborhood_metacells_per_block[block_index]
         @views indices_of_neighborhood_metacells = indices_of_max_neighborhood_metacells[1:n_neighborhood_metacells]
 
-        @views scratch_per_neighborhood_metacell_per_skeleton =
-            scratch_per_max_metacell_per_skeleton[1:n_neighborhood_metacells, :]
-        @views scratch_per_neighborhood_metacell_per_marker =
-            scratch_per_max_metacell_per_marker[1:n_neighborhood_metacells, :]
-
-        @views log_fraction_per_neighborhood_metacell_per_skeleton =
-            log_fraction_per_max_neighborhood_metacell_per_skeleton[1:n_neighborhood_metacells, :]
-        @views log_fraction_per_neighborhood_metacell_per_marker =
-            log_fraction_per_max_neighborhood_metacell_per_marker[1:n_neighborhood_metacells, :]
-
-        for skeleton_index in 1:n_skeletons
-            @views destination = log_fraction_per_neighborhood_metacell_per_skeleton[:, skeleton_index]
-            @views source = log_fraction_per_metacell_per_skeleton[:, skeleton_index]
-            destination .= getindex.(Ref(source), indices_of_neighborhood_metacells)
-        end
-        for marker_index in 1:n_markers
-            @views destination = log_fraction_per_neighborhood_metacell_per_marker[:, marker_index]
-            @views source = log_fraction_per_metacell_per_marker[:, marker_index]
-            destination .= getindex.(Ref(source), indices_of_neighborhood_metacells)
-        end
-
         @views is_correlated_with_skeleton_in_neighborhood_per_gene =
             is_correlated_with_skeleton_in_neighborhood_per_gene_per_block[:, block_index]
 
@@ -1712,14 +1676,20 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene
             min_gene_correlation_quantile,
             genes_correlation_window,
             indices_of_markers,
-            log_fraction_per_metacell_per_skeleton = log_fraction_per_neighborhood_metacell_per_skeleton,
-            log_fraction_per_metacell_per_marker = log_fraction_per_neighborhood_metacell_per_marker,
+            log_fraction_per_metacell_per_skeleton = view(
+                log_fraction_per_metacell_per_gene,
+                indices_of_neighborhood_metacells,
+                indices_of_skeletons,
+            ),
+            log_fraction_per_metacell_per_marker = view(
+                log_fraction_per_metacell_per_gene,
+                indices_of_neighborhood_metacells,
+                indices_of_markers,
+            ),
             is_correlated_with_skeleton_per_gene = is_correlated_with_skeleton_in_neighborhood_per_gene,
             correlation_per_skeleton_per_marker,
             max_correlation_per_marker = tmp_per_marker,
-            scratch_per_metacell_per_skeleton = scratch_per_neighborhood_metacell_per_skeleton,
-            scratch_per_metacell_per_marker = scratch_per_neighborhood_metacell_per_marker,
-            scratch_per_skeleton,
+            zero_correlation_buffers,
             scratch_per_marker,
             scratch_marker_window,
         )
@@ -1800,11 +1770,10 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_environment_per_gene_
     n_markers = length(indices_of_markers)
 
     is_skeletons_per_gene = plain_array(get_vector(daf, "gene", "is_skeleton"))
-    n_skeletons = sum(is_skeletons_per_gene)
+    indices_of_skeletons = findall(is_skeletons_per_gene)
+    n_skeletons = length(indices_of_skeletons)
 
-    log_fraction_per_metacell_per_skeleton =
-        plain_array(daf["@ metacell @ gene [ is_skeleton ] :: log_linear_fraction"])
-    log_fraction_per_metacell_per_marker = plain_array(daf["@ metacell @ gene [ is_marker ] :: log_linear_fraction"])
+    log_fraction_per_metacell_per_gene = plain_array(get_matrix(daf, "metacell", "gene", "log_linear_fraction"))
 
     is_in_environment_per_metacell_per_block = plain_array(get_matrix(daf, "metacell", "block", "is_in_environment"))
 
@@ -1818,25 +1787,18 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_environment_per_gene_
     tmp_per_marker_per_worker = Matrix{Float32}(undef, n_markers, max_worker_id(n_blocks))
     correlation_per_skeleton_per_marker_per_worker =
         Matrix{Float32}[Matrix{Float32}(undef, n_skeletons, n_markers) for _ in 1:max_worker_id(n_blocks)]
-    scratch_per_max_metacell_per_skeleton_per_worker = Matrix{Float32}[
-        Matrix{Float32}(undef, max_n_environment_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)
+    zero_correlation_buffers_per_worker = ZeroCorrelationBuffers[
+        ZeroCorrelationBuffers(;
+            n_rows = max_n_environment_metacells,
+            n_left_columns = n_skeletons,
+            n_right_columns = n_markers,
+        ) for _ in 1:max_worker_id(n_blocks)
     ]
-    scratch_per_max_metacell_per_marker_per_worker = Matrix{Float32}[
-        Matrix{Float32}(undef, max_n_environment_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)
-    ]
-    scratch_per_skeleton_per_worker =
-        Vector{Float32}[Vector{Float32}(undef, n_skeletons) for _ in 1:max_worker_id(n_blocks)]
     scratch_per_marker_per_worker =
         Vector{Float32}[Vector{Float32}(undef, n_markers) for _ in 1:max_worker_id(n_blocks)]
     scratch_markers_window_per_worker =
         Vector{Float32}[Vector{Float32}(undef, genes_correlation_window) for _ in 1:max_worker_id(n_blocks)]
 
-    log_fraction_per_max_environment_metacell_per_skeleton_per_worker = Matrix{Float32}[
-        Matrix{Float32}(undef, max_n_environment_metacells, n_skeletons) for _ in 1:max_worker_id(n_blocks)
-    ]
-    log_fraction_per_max_environment_metacell_per_marker_per_worker = Matrix{Float32}[
-        Matrix{Float32}(undef, max_n_environment_metacells, n_markers) for _ in 1:max_worker_id(n_blocks)
-    ]
     indices_of_environment_metacells_per_worker =
         Vector{Int}[Vector{Int}(undef, max_n_environment_metacells) for _ in 1:max_worker_id(n_blocks)]
 
@@ -1852,16 +1814,9 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_environment_per_gene_
         worker_id = current_worker_id(block_index, n_blocks)
         @views tmp_per_marker = tmp_per_marker_per_worker[:, worker_id]
         correlation_per_skeleton_per_marker = correlation_per_skeleton_per_marker_per_worker[worker_id]
-        scratch_per_max_metacell_per_skeleton = scratch_per_max_metacell_per_skeleton_per_worker[worker_id]
-        scratch_per_max_metacell_per_marker = scratch_per_max_metacell_per_marker_per_worker[worker_id]
-        scratch_per_skeleton = scratch_per_skeleton_per_worker[worker_id]
+        zero_correlation_buffers = zero_correlation_buffers_per_worker[worker_id]
         scratch_per_marker = scratch_per_marker_per_worker[worker_id]
         scratch_marker_window = scratch_markers_window_per_worker[worker_id]
-
-        log_fraction_per_max_environment_metacell_per_skeleton =
-            log_fraction_per_max_environment_metacell_per_skeleton_per_worker[worker_id]
-        log_fraction_per_max_environment_metacell_per_marker =
-            log_fraction_per_max_environment_metacell_per_marker_per_worker[worker_id]
 
         is_in_environment_per_metacell = is_in_environment_per_metacell_per_worker[worker_id]
         @views is_in_environment_per_metacell .= is_in_environment_per_metacell_per_block[:, block_index]
@@ -1875,27 +1830,6 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_environment_per_gene_
         @assert n_environment_metacells == n_environment_metacells_per_block[block_index]
         @views indices_of_environment_metacells = indices_of_max_environment_metacells[1:n_environment_metacells]
 
-        @views scratch_per_environment_metacell_per_skeleton =
-            scratch_per_max_metacell_per_skeleton[1:n_environment_metacells, :]
-        @views scratch_per_environment_metacell_per_marker =
-            scratch_per_max_metacell_per_marker[1:n_environment_metacells, :]
-
-        @views log_fraction_per_environment_metacell_per_skeleton =
-            log_fraction_per_max_environment_metacell_per_skeleton[1:n_environment_metacells, :]
-        @views log_fraction_per_environment_metacell_per_marker =
-            log_fraction_per_max_environment_metacell_per_marker[1:n_environment_metacells, :]
-
-        for skeleton_index in 1:n_skeletons
-            @views destination = log_fraction_per_environment_metacell_per_skeleton[:, skeleton_index]
-            @views source = log_fraction_per_metacell_per_skeleton[:, skeleton_index]
-            destination .= getindex.(Ref(source), indices_of_environment_metacells)
-        end
-        for marker_index in 1:n_markers
-            @views destination = log_fraction_per_environment_metacell_per_marker[:, marker_index]
-            @views source = log_fraction_per_metacell_per_marker[:, marker_index]
-            destination .= getindex.(Ref(source), indices_of_environment_metacells)
-        end
-
         @views is_correlated_with_skeleton_in_environment_per_gene =
             is_correlated_with_skeleton_in_environment_per_gene_per_block[:, block_index]
 
@@ -1904,14 +1838,20 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_environment_per_gene_
             min_gene_correlation_quantile,
             genes_correlation_window,
             indices_of_markers,
-            log_fraction_per_metacell_per_skeleton = log_fraction_per_environment_metacell_per_skeleton,
-            log_fraction_per_metacell_per_marker = log_fraction_per_environment_metacell_per_marker,
+            log_fraction_per_metacell_per_skeleton = view(
+                log_fraction_per_metacell_per_gene,
+                indices_of_environment_metacells,
+                indices_of_skeletons,
+            ),
+            log_fraction_per_metacell_per_marker = view(
+                log_fraction_per_metacell_per_gene,
+                indices_of_environment_metacells,
+                indices_of_markers,
+            ),
             is_correlated_with_skeleton_per_gene = is_correlated_with_skeleton_in_environment_per_gene,
             correlation_per_skeleton_per_marker,
             max_correlation_per_marker = tmp_per_marker,
-            scratch_per_metacell_per_skeleton = scratch_per_environment_metacell_per_skeleton,
-            scratch_per_metacell_per_marker = scratch_per_environment_metacell_per_marker,
-            scratch_per_skeleton,
+            zero_correlation_buffers,
             scratch_per_marker,
             scratch_marker_window,
         )

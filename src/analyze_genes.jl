@@ -390,9 +390,7 @@ function fill_vector_of_is_correlated_with_skeleton_per_gene!(;  # UNTESTED
     is_correlated_with_skeleton_per_gene::AbstractVector{Bool},
     correlation_per_skeleton_per_marker::AbstractMatrix{<:AbstractFloat},
     max_correlation_per_marker::AbstractVector{<:AbstractFloat},
-    scratch_per_metacell_per_skeleton::AbstractMatrix{<:AbstractFloat},
-    scratch_per_metacell_per_marker::AbstractMatrix{<:AbstractFloat},
-    scratch_per_skeleton::AbstractVector{<:AbstractFloat},
+    zero_correlation_buffers::ZeroCorrelationBuffers,
     scratch_per_marker::AbstractVector{<:AbstractFloat},
     scratch_marker_window::AbstractVector{<:AbstractFloat},
 )::Nothing
@@ -400,10 +398,7 @@ function fill_vector_of_is_correlated_with_skeleton_per_gene!(;  # UNTESTED
         log_fraction_per_metacell_per_skeleton,
         log_fraction_per_metacell_per_marker;
         result = correlation_per_skeleton_per_marker,
-        left_scratch_matrix = scratch_per_metacell_per_skeleton,
-        right_scratch_matrix = scratch_per_metacell_per_marker,
-        left_scratch_row = scratch_per_skeleton,
-        right_scratch_row = scratch_per_marker,
+        buffers = zero_correlation_buffers,
     )
     mark_is_correlated_with_skeleton_per_gene!(;
         min_gene_correlation,

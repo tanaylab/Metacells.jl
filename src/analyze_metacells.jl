@@ -756,7 +756,7 @@ in a per-gene-per-gene `matrix_name`.
     overwrite::Bool = false,
 )::Nothing
     indices_of_subset_metacells = if metacells_subset === nothing
-        collect(1:axis_length(daf, "metacell"))
+        1:axis_length(daf, "metacell")
     else
         if metacells_subset isa QueryString
             @assert is_axis_query(metacells_subset)
@@ -765,31 +765,15 @@ in a per-gene-per-gene `matrix_name`.
         end
         findall(metacells_subset)
     end
-    n_subset_metacells = length(indices_of_subset_metacells)
 
     n_genes = axis_length(daf, "gene")
     log_fraction_per_metacell_per_gene = plain_array(get_matrix(daf, "metacell", "gene", "log_linear_fraction"))
     is_marker_per_gene = plain_array(get_vector(daf, "gene", "is_marker"))
     indices_of_markers = findall(is_marker_per_gene)
-    n_marker_genes = length(indices_of_markers)
 
-    log_fraction_per_subset_metacell_per_marker_gene = Matrix{Float32}(undef, n_subset_metacells, n_marker_genes)
-    parallel_loop_wo_rng(
-        1:n_marker_genes;
-        progress = DebugProgress(
-            n_marker_genes,
-            group = :mcs_loops,
-            desc = "log_fraction_per_subset_metacell_per_marker_gene",
-        ),
-    ) do marker_gene_position
-        marker_gene_index = indices_of_markers[marker_gene_position]
-        @views log_fraction_per_subset_metacell =
-            log_fraction_per_subset_metacell_per_marker_gene[:, marker_gene_position]
-        return log_fraction_per_subset_metacell .=
-            log_fraction_per_metacell_per_gene[indices_of_subset_metacells, marker_gene_index]
-    end
-
-    correlation_between_marker_genes = zero_cor_between_matrix_columns(log_fraction_per_subset_metacell_per_marker_gene)
+    correlation_between_marker_genes = zero_cor_between_matrix_columns(
+        view(log_fraction_per_metacell_per_gene, indices_of_subset_metacells, indices_of_markers),
+    )
     correlation_between_genes = embed_dense_matrix_in_sparse_matrix(
         correlation_between_marker_genes;
         rows_indices = indices_of_markers,
