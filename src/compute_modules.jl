@@ -9,7 +9,7 @@ export compute_blocks_modules!
 using Base.Threads
 using Clustering
 using DataAxesFormats
-using Distances
+using LoopVectorization
 using TanayLabUtilities
 using Random
 using SparseArrays
@@ -139,7 +139,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     name_per_gene = axis_vector(daf, "gene")
 
     sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
-    is_lateral_per_gene = plain_array(get_vector(daf, "gene", "is_lateral"))
+    is_lateral_per_gene = plain_array(densify(get_vector(daf, "gene", "is_lateral")))
     is_skeleton_per_gene = plain_array(get_vector(daf, "gene", "is_skeleton"))
     is_in_environment_per_metacell_per_block = plain_array(get_matrix(daf, "metacell", "block", "is_in_environment"))
     is_environment_marker_per_gene_per_block = plain_array(get_matrix(daf, "gene", "block", "is_environment_marker"))
@@ -191,6 +191,8 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     cluster_masks_per_worker =
         ClusterMasks[ClusterMasks(; n_genes = max_n_kmeans_gene_points) for _ in 1:max_worker_id(n_blocks)]
     is_selected_per_gene_per_worker = Vector{Bool}[Vector{Bool}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
+    correlation_per_max_gene_per_worker =
+        undef_vectors_per_worker(Float32, max(max_n_kmeans_gene_points, max_clusters), max_worker_id(n_blocks))
     lateral_cluster_per_gene_per_worker =
         Vector{UInt32}[Vector{UInt32}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
     z_score_per_max_environment_metacell_per_max_gene_per_worker = Matrix{Float32}[
@@ -229,6 +231,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
             kmeans_buffers = kmeans_buffers_per_worker[worker_id],
             cluster_masks = cluster_masks_per_worker[worker_id],
             is_selected_per_gene = is_selected_per_gene_per_worker[worker_id],
+            correlation_per_max_gene = correlation_per_max_gene_per_worker[worker_id],
             lateral_cluster_per_gene = lateral_cluster_per_gene_per_worker[worker_id],
             z_score_per_max_environment_metacell_per_max_gene,
             rng,
@@ -303,6 +306,7 @@ function compute_block_modules!(;  # UNTESTED
     kmeans_buffers::Tuple{KMeansBuffers, KMeansBuffers},
     cluster_masks::ClusterMasks,
     is_selected_per_gene::AbstractVector{Bool},
+    correlation_per_max_gene::AbstractVector{Float32},
     lateral_cluster_per_gene::AbstractVector{UInt32},
     z_score_per_max_environment_metacell_per_max_gene::AbstractMatrix{<:AbstractFloat},
     rng::AbstractRNG,
@@ -325,7 +329,12 @@ function compute_block_modules!(;  # UNTESTED
     z_score_per_environment_metacell_per_lateral_cluster = flame_timed("lateral_clusters") do
         @views is_environment_marker_per_gene = is_environment_marker_per_gene_per_block[:, block_index]
         @assert any(is_environment_marker_per_gene)
-        is_selected_per_gene .= is_environment_marker_per_gene .& is_lateral_per_gene
+        fill_is_selected_per_gene!(
+            is_selected_per_gene,
+            is_environment_marker_per_gene,
+            is_lateral_per_gene;
+            is_lateral = true,
+        )
         indices_of_lateral_environment_markers = findall(is_selected_per_gene)
         n_lateral_environment_marker_genes = length(indices_of_lateral_environment_markers)
         if n_lateral_environment_marker_genes == 0
@@ -334,32 +343,17 @@ function compute_block_modules!(;  # UNTESTED
             return Matrix{Float32}(undef, length(indices_of_environment_metacells), 0)
         end
 
-        @views log_fraction_per_environment_metacell_per_lateral_environment_marker_gene =
-            log_fraction_per_metacell_per_gene[indices_of_environment_metacells, indices_of_lateral_environment_markers]
-
-        mean_log_fraction_per_lateral_environment_marker_gene =
-            vec(mean(log_fraction_per_environment_metacell_per_lateral_environment_marker_gene; dims = 1))  # NOLINT
-        @assert_vector(mean_log_fraction_per_lateral_environment_marker_gene, n_lateral_environment_marker_genes)
-
-        std_log_fraction_per_lateral_environment_marker_gene = vec(
-            std(  # NOLINT
-                log_fraction_per_environment_metacell_per_lateral_environment_marker_gene;
-                mean = transpose(mean_log_fraction_per_lateral_environment_marker_gene),
-                dims = 1,
-            ),
-        )
-        @assert_vector(std_log_fraction_per_lateral_environment_marker_gene, n_lateral_environment_marker_genes)
-
         @views z_score_per_environment_metacell_per_lateral_environment_marker_gene =
             z_score_per_max_environment_metacell_per_max_gene[
                 1:length(indices_of_environment_metacells),
                 1:n_lateral_environment_marker_genes,
             ]
-        z_score_per_environment_metacell_per_lateral_environment_marker_gene .=
-            (
-                log_fraction_per_environment_metacell_per_lateral_environment_marker_gene .-
-                transpose(mean_log_fraction_per_lateral_environment_marker_gene)
-            ) ./ transpose(std_log_fraction_per_lateral_environment_marker_gene)
+        fill_z_score_per_metacell_per_gene!(
+            z_score_per_environment_metacell_per_lateral_environment_marker_gene,
+            log_fraction_per_metacell_per_gene,
+            indices_of_environment_metacells,
+            indices_of_lateral_environment_markers,
+        )
 
         kmeans_results = flame_timed("kmeans_in_rounds") do
             return kmeans_in_rounds(
@@ -384,7 +378,12 @@ function compute_block_modules!(;  # UNTESTED
 
     @views is_correlated_with_skeletons_in_environment_per_gene =
         is_correlated_with_skeletons_in_environment_per_gene_per_block[:, block_index]
-    is_selected_per_gene .= is_correlated_with_skeletons_in_environment_per_gene .& .!is_lateral_per_gene
+    fill_is_selected_per_gene!(
+        is_selected_per_gene,
+        is_correlated_with_skeletons_in_environment_per_gene,
+        is_lateral_per_gene;
+        is_lateral = false,
+    )
     indices_of_local_genes = findall(is_selected_per_gene)
     n_local_genes = length(indices_of_local_genes)
 
@@ -394,24 +393,12 @@ function compute_block_modules!(;  # UNTESTED
         z_score_per_max_environment_metacell_per_max_gene[1:length(indices_of_environment_metacells), 1:n_local_genes]
 
     cluster_index_per_local_gene, z_score_per_environment_metacell_per_cluster = flame_timed("local_clusters") do
-        @views log_fraction_per_environment_metacell_per_local_gene =
-            log_fraction_per_metacell_per_gene[indices_of_environment_metacells, indices_of_local_genes]
-
-        mean_log_fraction_per_local_gene = vec(mean(log_fraction_per_environment_metacell_per_local_gene; dims = 1))  # NOLINT
-        @assert_vector(mean_log_fraction_per_local_gene, n_local_genes)
-
-        std_log_fraction_per_local_gene = vec(
-            std(  # NOLINT
-                log_fraction_per_environment_metacell_per_local_gene;
-                mean = transpose(mean_log_fraction_per_local_gene),
-                dims = 1,
-            ),
+        fill_z_score_per_metacell_per_gene!(
+            z_score_per_environment_metacell_per_local_gene,
+            log_fraction_per_metacell_per_gene,
+            indices_of_environment_metacells,
+            indices_of_local_genes,
         )
-        @assert_vector(std_log_fraction_per_local_gene, n_local_genes)
-
-        z_score_per_environment_metacell_per_local_gene .=
-            (log_fraction_per_environment_metacell_per_local_gene .- transpose(mean_log_fraction_per_local_gene)) ./
-            transpose(std_log_fraction_per_local_gene)
 
         kmeans_results = flame_timed("kmeans_in_rounds") do
             return kmeans_in_rounds(
@@ -458,7 +445,8 @@ function compute_block_modules!(;  # UNTESTED
             if n_lateral_clusters > 0
                 correlation_per_lateral_cluster = zero_cor_between_vector_and_matrix_columns(
                     z_score_per_environment_metacell_of_local_gene,
-                    z_score_per_environment_metacell_per_lateral_cluster,
+                    z_score_per_environment_metacell_per_lateral_cluster;
+                    result = view(correlation_per_max_gene, 1:n_lateral_clusters),
                 )
                 lateral_cluster_index = argmax(correlation_per_lateral_cluster)  # NOJET
                 lateral_correlation = correlation_per_lateral_cluster[lateral_cluster_index]
@@ -529,7 +517,8 @@ function compute_block_modules!(;  # UNTESTED
                 z_score_per_environment_metacell_per_local_gene[:, is_pertinent_in_cluster_per_local_gene]
             correlation_with_cluster_per_pertinent_local_gene = zero_cor_between_vector_and_matrix_columns(
                 z_score_per_environment_metacell_of_cluster,
-                z_score_per_environment_metacell_per_pertinent_local_gene,
+                z_score_per_environment_metacell_per_pertinent_local_gene;
+                result = view(correlation_per_max_gene, 1:n_pertinent_in_cluster_local_genes),
             )
             @assert_vector(correlation_with_cluster_per_pertinent_local_gene, n_pertinent_in_cluster_local_genes)
 
@@ -565,17 +554,11 @@ function compute_block_modules!(;  # UNTESTED
                 anchor_local_position = local_positions_of_skeletons_in_cluster[1]
 
             else
-                z_score_per_environment_metacell_per_skeleton =
-                    @views z_score_per_environment_metacell_per_local_gene[:, local_positions_of_skeletons_in_cluster]
-                distance_from_cluster_per_skeleton = flame_timed("colwise.Euclidean") do
-                    return colwise(
-                        Euclidean(),
-                        z_score_per_environment_metacell_of_cluster,
-                        z_score_per_environment_metacell_per_skeleton,
-                    )
-                end
-                anchor_local_position =
-                    local_positions_of_skeletons_in_cluster[argmin(distance_from_cluster_per_skeleton)]
+                anchor_local_position = local_positions_of_skeletons_in_cluster[closest_column_position(
+                    z_score_per_environment_metacell_of_cluster,
+                    z_score_per_environment_metacell_per_local_gene,
+                    local_positions_of_skeletons_in_cluster,
+                )]
             end
 
             if module_status_per_gene !== nothing
@@ -605,7 +588,8 @@ function compute_block_modules!(;  # UNTESTED
                         z_score_per_environment_metacell_per_local_gene[:, local_gene_index]
                     correlation_per_anchor = zero_cor_between_vector_and_matrix_columns(
                         z_score_per_environment_metacell_of_local_gene,
-                        z_score_per_environment_metacell_per_anchor,
+                        z_score_per_environment_metacell_per_anchor;
+                        result = view(correlation_per_max_gene, 1:length(local_positions_of_anchors)),
                     )
                     @assert_vector(correlation_per_anchor, length(local_positions_of_anchors))
                     anchor_position = argmax(correlation_per_anchor)
@@ -688,6 +672,95 @@ function compute_block_modules!(;  # UNTESTED
     end
 
     return genes_indices_of_anchor_index
+end
+
+# Fill the `z_score_per_metacell_per_gene` with the z-score of the `log_fraction_per_metacell_per_gene` of each of the
+# genes `gene_indices` over the metacells `metacell_indices`, using the sample standard deviation.
+function fill_z_score_per_metacell_per_gene!(
+    z_score_per_metacell_per_gene::AbstractMatrix{Float32},
+    log_fraction_per_metacell_per_gene::AbstractMatrix{<:AbstractFloat},
+    metacell_indices::AbstractVector{<:Integer},
+    gene_indices::AbstractVector{<:Integer},
+)::Nothing
+    n_metacells = length(metacell_indices)
+    @assert size(z_score_per_metacell_per_gene) == (n_metacells, length(gene_indices))
+    @assert eltype(metacell_indices) <: Signed ||
+            size(log_fraction_per_metacell_per_gene, 1) <= typemax(signed(eltype(metacell_indices)))
+    @check_turbo_matrix(z_score_per_metacell_per_gene)
+    @check_turbo_matrix(log_fraction_per_metacell_per_gene)
+    @check_turbo_vector(metacell_indices)
+
+    for (gene_position, gene_index) in enumerate(gene_indices)
+        sum_log_fractions = 0.0
+        @turbo for metacell_position in 1:n_metacells
+            log_fraction = log_fraction_per_metacell_per_gene[metacell_indices[metacell_position], gene_index]
+            z_score_per_metacell_per_gene[metacell_position, gene_position] = Float32(log_fraction)
+            sum_log_fractions += Float64(log_fraction)
+        end
+        mean_log_fraction = sum_log_fractions / n_metacells
+
+        sum_squared_deviations = 0.0
+        @turbo for metacell_position in 1:n_metacells
+            deviation = Float64(z_score_per_metacell_per_gene[metacell_position, gene_position]) - mean_log_fraction
+            sum_squared_deviations += deviation * deviation
+        end
+        std_log_fraction = sqrt(sum_squared_deviations / (n_metacells - 1))
+
+        @turbo for metacell_position in 1:n_metacells
+            z_score_per_metacell_per_gene[metacell_position, gene_position] = Float32(
+                (Float64(z_score_per_metacell_per_gene[metacell_position, gene_position]) - mean_log_fraction) /
+                std_log_fraction,
+            )
+        end
+    end
+
+    return nothing
+end
+
+# The position in `column_indices` of the column of `value_per_row_per_column` at the smallest Euclidean distance from
+# `value_per_row`. Ties go to the first position.
+function closest_column_position(
+    value_per_row::AbstractVector{<:AbstractFloat},
+    value_per_row_per_column::AbstractMatrix{<:AbstractFloat},
+    column_indices::AbstractVector{<:Integer},
+)::Int
+    @check_turbo_vector(value_per_row)
+    @check_turbo_matrix(value_per_row_per_column)
+    closest_position = 0
+    closest_squared_distance = Inf
+    for (position, column_index) in enumerate(column_indices)
+        squared_distance = 0.0
+        @turbo for row_index in eachindex(value_per_row)
+            difference = Float64(value_per_row_per_column[row_index, column_index]) - Float64(value_per_row[row_index])
+            squared_distance += difference * difference
+        end
+        if squared_distance < closest_squared_distance
+            closest_position = position
+            closest_squared_distance = squared_distance
+        end
+    end
+    @assert closest_position > 0
+    return closest_position
+end
+
+# Set `is_selected_per_gene` to the genes in the `is_in_column_per_gene` mask whose lateral flag is `is_lateral`. A
+# sparse mask is read through its stored entries.
+function fill_is_selected_per_gene!(
+    is_selected_per_gene::AbstractVector{Bool},
+    is_in_column_per_gene::Union{AbstractVector{Bool}, BitVector},
+    is_lateral_per_gene::Union{AbstractVector{Bool}, BitVector};
+    is_lateral::Bool,
+)::Nothing
+    if issparse(is_in_column_per_gene)
+        fill!(is_selected_per_gene, false)
+        for (gene_index, is_in_column) in
+            zip(SparseArrays.nonzeroinds(is_in_column_per_gene), nonzeros(is_in_column_per_gene))
+            is_selected_per_gene[gene_index] = is_in_column && is_lateral_per_gene[gene_index] == is_lateral
+        end
+    else
+        is_selected_per_gene .= is_in_column_per_gene .& (is_lateral_per_gene .== is_lateral)
+    end
+    return nothing
 end
 
 end  # module
