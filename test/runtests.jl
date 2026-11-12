@@ -15,6 +15,7 @@ abort_on_first_failure(true)
 
 include("analyze_blocks.jl")
 include("analyze_metacells.jl")
+include("analyze_modules.jl")
 include("anndata_format.jl")
 include("gmara.jl")
 include("pipeline.jl")

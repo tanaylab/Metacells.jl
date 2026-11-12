@@ -14,6 +14,7 @@ export compute_vector_of_n_modules_per_block!
 using Base.Threads
 using DataAxesFormats
 using Distances
+using LinearAlgebra
 using LoopVectorization
 using Random
 using SparseArrays
@@ -26,6 +27,7 @@ using ..Contracts
 using ..Defaults
 
 import Random.default_rng
+import TanayLabUtilities.ParallelLoops.is_stored_in_bits
 
 # Needed because of JET:
 import Metacells.Contracts.block_axis
@@ -55,6 +57,30 @@ import Metacells.Contracts.vector_of_n_neighborhood_cells_per_block
 import Metacells.Contracts.vector_of_std_euclidean_modules_cells_distance_per_metacell
 import Metacells.Contracts.vector_of_total_neighborhood_UMIs_per_block
 import Metacells.Contracts.vector_of_total_UMIs_per_cell
+
+# The number of points whose dot products with all the points of a group are computed by one matrix product.
+const PUNCTUATED_PANEL_WIDTH = 64
+
+# How many times the rounding error of a squared distance a variance of distances must exceed to count as nonzero.
+const PUNCTUATED_VARIANCE_ROUNDING_FACTOR = 1e3
+
+# Reusable buffers for `compute_punctuated_distance_z_score_per_point!`, for groups of up to `max_n_points` points with
+# up to `max_n_dims` dimensions.
+struct PunctuatedDistanceBuffers
+    center_per_dim::Vector{Float64}
+    offset_per_dim_per_point::Vector{Float64}
+    squared_offset_per_point::Vector{Float64}
+    dot_per_point_per_panel_point::Vector{Float64}
+end
+
+function PunctuatedDistanceBuffers(; max_n_dims::Integer, max_n_points::Integer)::PunctuatedDistanceBuffers
+    return PunctuatedDistanceBuffers(
+        Vector{Float64}(undef, max_n_dims),
+        Vector{Float64}(undef, max_n_dims * max_n_points),
+        Vector{Float64}(undef, max_n_points),
+        Vector{Float64}(undef, max_n_points * min(max_n_points, PUNCTUATED_PANEL_WIDTH)),
+    )
+end
 
 """
     function compute_vector_of_n_modules_per_block!(
@@ -269,11 +295,12 @@ $(CONTRACT)
             @check_turbo_matrix(z_score_per_found_module_per_region_cell)
             @check_turbo_vector(mean_cells_z_score_per_found_module)
             @turbo for found_module_position in 1:n_block_modules
-                sum_of_z_scores = 0.0f0
+                sum_of_z_scores = 0.0
                 for position in first_position:last_position
-                    sum_of_z_scores += z_score_per_found_module_per_region_cell[found_module_position, position]
+                    sum_of_z_scores +=
+                        Float64(z_score_per_found_module_per_region_cell[found_module_position, position])
                 end
-                mean_cells_z_score_per_found_module[found_module_position] = sum_of_z_scores / n_metacell_cells
+                mean_cells_z_score_per_found_module[found_module_position] = Float32(sum_of_z_scores / n_metacell_cells)
             end
             mean_cells_z_score_per_module_per_metacell[indices_of_found_modules, metacell_index] .=
                 mean_cells_z_score_per_found_module
@@ -651,7 +678,7 @@ of a query cell relative to its projected metacell.
 The z score of each cell is punctuated, as in the outlier detection of
 [`sharpen_metacells!`](@ref Metacells.SharpenMetacells.sharpen_metacells!). It is the cell's distance from the center of
 the metacell's other cells, compared with the mean and standard deviation of the other cells' distances from that same
-center. It is zero in a metacell of fewer than 3 cells, and infinite for a cell with no metacell.
+center. It is zero in a metacell of fewer than 4 cells, and infinite for a cell with no metacell.
 
 $(CONTRACT)
 """
@@ -673,7 +700,6 @@ $(CONTRACT)
         matrix_of_std_linear_fraction_in_environment_cells_per_module_per_block(RequiredInput),
         vector_of_total_neighborhood_UMIs_per_block(RequiredInput),
         vector_of_n_neighborhood_cells_per_block(RequiredInput),
-        tensor_of_mean_cells_z_score_per_block_per_module_per_metacell(RequiredInput),
         matrix_of_UMIs_per_gene_per_cell(RequiredInput),
         vector_of_total_UMIs_per_cell(RequiredInput),
         vector_of_mean_euclidean_modules_cells_distance_per_metacell(CreatedOutput),
@@ -693,7 +719,6 @@ $(CONTRACT)
     n_blocks = axis_length(daf, "block")
     n_modules = axis_length(daf, "module")
     n_genes = axis_length(daf, "gene")
-    name_per_block = axis_vector(daf, "block")
 
     block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
     metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
@@ -713,6 +738,13 @@ $(CONTRACT)
     n_cells_per_block = length.(cell_indices_per_block)
     max_n_block_cells = maximum(n_cells_per_block)
     max_n_block_modules = maximum(n_modules_per_block)
+    n_cells_per_metacell = zeros(Int, n_metacells)
+    for metacell_index in metacell_index_per_cell
+        if metacell_index > 0
+            n_cells_per_metacell[metacell_index] += 1
+        end
+    end
+    max_n_metacell_cells = maximum(n_cells_per_metacell)
 
     mean_distance_per_metacell = zeros(Float32, n_metacells)
     std_distance_per_metacell = zeros(Float32, n_metacells)
@@ -721,8 +753,10 @@ $(CONTRACT)
     n_workers = max_worker_id(n_blocks)
     z_score_per_max_module_per_max_block_cell_per_worker =
         Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
-    distance_per_max_block_cell_per_worker =
-        Vector{Float32}[Vector{Float32}(undef, max_n_block_cells) for _ in 1:n_workers]
+    punctuated_distance_buffers_per_worker = PunctuatedDistanceBuffers[
+        PunctuatedDistanceBuffers(; max_n_dims = max_n_block_modules, max_n_points = max_n_metacell_cells) for
+        _ in 1:n_workers
+    ]
     is_found_per_module_per_worker = BitVector[BitVector(undef, n_modules) for _ in 1:n_workers]
 
     # Channel pool of per-block-cell Float32 accumulators for `compute_z_score_per_found_module_per_region_cell!`'s
@@ -775,13 +809,10 @@ $(CONTRACT)
             n_modules,
         )
         @assert n_block_modules == sum(is_found_per_module)
-        indices_of_found_modules = findall(is_found_per_module)
 
-        block_name = name_per_block[block_index]
-        mean_cells_z_score_per_module_per_metacell =
-            plain_array(get_matrix(daf, "module", "metacell", "$(block_name)_mean_cells_z_score"))
-
-        distance_per_block_cell = distance_per_max_block_cell_per_worker[worker_id]
+        # The center of a metacell's cells is its mean cells z-score in the block (see
+        # `compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!`), so the distances are from it.
+        punctuated_distance_buffers = punctuated_distance_buffers_per_worker[worker_id]
         metacell_index_per_block_cell = metacell_index_per_cell[indices_of_block_cells]
         first_position = 1
         while first_position <= n_block_cells
@@ -791,31 +822,29 @@ $(CONTRACT)
                 last_position += 1
             end
 
-            mean_cells_z_score_per_found_module =
-                densify(mean_cells_z_score_per_module_per_metacell[indices_of_found_modules, metacell_index])
-            @check_turbo_matrix(z_score_per_found_module_per_block_cell)
-            @check_turbo_vector(mean_cells_z_score_per_found_module)
-            @check_turbo_vector(distance_per_block_cell)
-            @turbo for position in first_position:last_position
-                squared_distance = 0.0f0
-                for found_module_position in 1:n_block_modules
-                    delta =
-                        z_score_per_found_module_per_block_cell[found_module_position, position] -
-                        mean_cells_z_score_per_found_module[found_module_position]
-                    squared_distance += delta * delta
-                end
-                distance_per_block_cell[position] = sqrt(squared_distance)
-            end
-
-            @views distance_per_metacell_cell = distance_per_block_cell[first_position:last_position]
-            mean_distance = mean(distance_per_metacell_cell)  # NOLINT
-            std_distance = std(distance_per_metacell_cell)  # NOLINT
-            mean_distance_per_metacell[metacell_index] = mean_distance
-            std_distance_per_metacell[metacell_index] = std_distance
-            compute_punctuated_distance_z_score_per_point!(
-                view(z_score_per_cell, indices_of_block_cells[first_position:last_position]),
-                view(z_score_per_found_module_per_block_cell, :, first_position:last_position),
+            squared_distance_per_metacell_cell = compute_punctuated_distance_z_score_per_point!(
+                view(z_score_per_cell, view(indices_of_block_cells, first_position:last_position)),
+                z_score_per_found_module_per_block_cell,
+                first_position:last_position;
+                buffers = punctuated_distance_buffers,
             )
+
+            n_metacell_cells = last_position - first_position + 1
+            sum_distances = 0.0
+            sum_squared_distances = 0.0
+            @check_turbo_vector(squared_distance_per_metacell_cell)
+            @turbo for metacell_cell_position in 1:n_metacell_cells
+                squared_distance = squared_distance_per_metacell_cell[metacell_cell_position]
+                sum_distances += sqrt(squared_distance)
+                sum_squared_distances += squared_distance
+            end
+            mean_distance = sum_distances / n_metacell_cells
+            mean_distance_per_metacell[metacell_index] = mean_distance
+            std_distance_per_metacell[metacell_index] = if n_metacell_cells > 1
+                sqrt(max((sum_squared_distances - sum_distances * mean_distance) / (n_metacell_cells - 1), 0.0))
+            else
+                NaN
+            end
 
             first_position = last_position + 1
         end
@@ -999,7 +1028,6 @@ $(CONTRACT)
     @assert 0 <= normalized_UMIs_quantile <= 1
     @assert min_module_UMIs >= 0
 
-    n_cells = axis_length(daf, "cell")
     n_genes = axis_length(daf, "gene")
     n_metacells = axis_length(daf, "metacell")
     n_modules = axis_length(daf, "module")
@@ -1017,9 +1045,9 @@ $(CONTRACT)
     max_cells_dispersion_per_per_metacell = zeros(Float32, n_metacells)
     cells_dispersion_per_module_per_metacell = zeros(Float32, n_modules, n_metacells)
 
+    cell_indices_per_metacell = collect_group_members(metacell_index_per_cell; n_groups = n_metacells)
+
     n_workers = max_worker_id(n_metacells)
-    indices_of_metacell_max_cells_per_worker =
-        Vector{Int}[Vector{Int}(undef, max_n_metacell_cells) for _ in 1:n_workers]
     total_UMIs_per_max_metacell_cell_per_worker =
         Vector{Float32}[Vector{Float32}(undef, max_n_metacell_cells) for _ in 1:n_workers]
     normalized_factor_per_max_metacell_cell_per_worker =
@@ -1052,17 +1080,11 @@ $(CONTRACT)
         weights = n_cells_per_metacell,
     ) do metacell_index
         worker_id = current_worker_id(metacell_index, n_metacells)
-        indices_of_metacell_max_cells = indices_of_metacell_max_cells_per_worker[worker_id]
         total_UMIs_per_max_metacell_cell = total_UMIs_per_max_metacell_cell_per_worker[worker_id]
         normalized_factor_per_max_metacell_cell = normalized_factor_per_max_metacell_cell_per_worker[worker_id]
 
-        n_metacell_cells = 0
-        for cell_index in 1:n_cells
-            if metacell_index_per_cell[cell_index] == metacell_index
-                n_metacell_cells += 1
-                indices_of_metacell_max_cells[n_metacell_cells] = cell_index
-            end
-        end
+        indices_of_metacell_cells = cell_indices_per_metacell[metacell_index]
+        n_metacell_cells = length(indices_of_metacell_cells)
         @assert n_metacell_cells == n_cells_per_metacell[metacell_index]
 
         if n_metacell_cells == 1
@@ -1071,7 +1093,6 @@ $(CONTRACT)
 
         block_index = block_index_per_metacell[metacell_index]
 
-        @views indices_of_metacell_cells = indices_of_metacell_max_cells[1:n_metacell_cells]
         @views is_found_per_module = is_found_per_module_per_block[:, block_index]
         @views cells_dispersion_per_module = cells_dispersion_per_module_per_metacell[:, metacell_index]
 
@@ -1100,7 +1121,8 @@ $(CONTRACT)
         overwrite,
     )
     @debug (
-        "Mean max cells dispersion per metacell per found module: $(mean(max_cells_dispersion_per_per_metacell))"  # NOLINT
+        "Mean max cells dispersion per metacell per found module: " *
+        "$(mean(Float64, max_cells_dispersion_per_per_metacell))"
     ) _group = :mcs_results
 
     return nothing
@@ -1203,6 +1225,9 @@ function compute_z_score_per_found_module_per_region_cell!(;  # UNTESTED
     n_region_cells = length(indices_of_region_cells)
     found_module_indices = findall(is_found_per_module)
     n_found_modules = length(found_module_indices)
+    @assert !is_stored_in_bits(total_UMIs_per_cell) "the gathered total_UMIs_per_cell can't be stored in bits"
+    @assert eltype(indices_of_region_cells) <: Signed ||
+            length(total_UMIs_per_cell) <= typemax(signed(eltype(indices_of_region_cells)))
 
     # `sum_sparse_columns_per_group!` needs the cells sorted by index, while the region cells may be in any order.
     region_position_per_sorted_position = sortperm(indices_of_region_cells)
@@ -1263,55 +1288,118 @@ function compute_z_score_per_found_module_per_region_cell!(;  # UNTESTED
 end
 
 # Fill `z_score_per_point` with the punctuated z score of the distance of each point of a group from the group's center,
-# in the space of the dimensions of `value_per_dim_per_point`. Both are exactly punctuated: a point's distance is from
-# the center of the group's other points, and it is compared with the mean and standard deviation of the other points'
-# distances from that same center. A group of fewer than 3 points, or whose other points are all at the same distance,
-# gives a z score of 0.
+# in the space of the dimensions (rows) of `value_per_dim_per_column`. The points are the columns `column_per_point`.
+# Both are exactly punctuated: a point's distance is from the center of the group's other points, and it is compared
+# with the mean and standard deviation of the other points' distances from that same center. A group of fewer than 4
+# points gives a z score of 0, since a point's 2 other points are always at the same distance from their center. A
+# point whose other points are all at the same distance (up to rounding) also gives a z score of 0. Return the squared
+# distance of each point from the center of all the points, which is valid until the next call with the same `buffers`.
 #
 # Removing point `i` from a group of `n` points moves the center by `-(xᵢ - c) / (n - 1)`, so point `i`'s distance from
 # it is `n / (n - 1)` times its distance from `c`, and another point `j`'s squared distance from it is
 # `dⱼ² + 2 (xⱼ - c)·(xᵢ - c) / (n - 1) + dᵢ² / (n - 1)²`. The dot products are the Gram matrix of the offsets from `c`,
-# so the whole group takes `O(n² × n_dims)`.
-function compute_punctuated_distance_z_score_per_point!(  # UNTESTED
+# computed a panel of columns at a time, so the whole group takes `O(n² × n_dims)`. This sum cancels: a squared distance
+# that should be zero is left with a rounding error of up to about `ε` times the largest squared offset. So a variance
+# of the distances below `PUNCTUATED_VARIANCE_ROUNDING_FACTOR` times that is taken as zero.
+function compute_punctuated_distance_z_score_per_point!(
     z_score_per_point::AbstractVector{<:AbstractFloat},
-    value_per_dim_per_point::AbstractMatrix{<:AbstractFloat},
-)::Nothing
-    n_points = size(value_per_dim_per_point, 2)
+    value_per_dim_per_column::AbstractMatrix{<:AbstractFloat},
+    column_per_point::AbstractVector{<:Integer};
+    buffers::PunctuatedDistanceBuffers,
+)::AbstractVector{Float64}
+    n_dims = size(value_per_dim_per_column, 1)
+    n_points = length(column_per_point)
     @assert length(z_score_per_point) == n_points
-    z_score_per_point .= 0
-    if n_points < 3
-        return nothing
+
+    @views center_per_dim = buffers.center_per_dim[1:n_dims]
+    offset_per_dim_per_point = reshape(view(buffers.offset_per_dim_per_point, 1:(n_dims * n_points)), n_dims, n_points)
+    @views squared_offset_per_point = buffers.squared_offset_per_point[1:n_points]
+    @check_turbo_matrix(value_per_dim_per_column)
+    @check_turbo_vector(center_per_dim)
+    @check_turbo_matrix(offset_per_dim_per_point)
+    @check_turbo_vector(squared_offset_per_point)
+
+    fill!(center_per_dim, 0.0)
+    for point_index in 1:n_points
+        column_index = column_per_point[point_index]
+        @turbo for dim_index in 1:n_dims
+            value = Float64(value_per_dim_per_column[dim_index, column_index])
+            offset_per_dim_per_point[dim_index, point_index] = value
+            center_per_dim[dim_index] += value
+        end
+    end
+    center_per_dim ./= n_points
+
+    @turbo for point_index in 1:n_points
+        squared_offset = 0.0
+        for dim_index in 1:n_dims
+            offset = offset_per_dim_per_point[dim_index, point_index] - center_per_dim[dim_index]
+            offset_per_dim_per_point[dim_index, point_index] = offset
+            squared_offset += offset * offset
+        end
+        squared_offset_per_point[point_index] = squared_offset
     end
 
-    offset_per_dim_per_point = Float32.(value_per_dim_per_point)
-    offset_per_dim_per_point .-= mean(offset_per_dim_per_point; dims = 2)  # NOLINT
-    dot_per_point_per_point = transpose(offset_per_dim_per_point) * offset_per_dim_per_point
-    shift_scale = 1.0 / (n_points - 1)
-
-    for point_index in 1:n_points
-        own_squared_distance = dot_per_point_per_point[point_index, point_index]
-        sum_distances = 0.0
-        sum_squared_distances = 0.0
-        @inbounds for other_point_index in 1:n_points
-            if other_point_index != point_index
-                squared_distance =
-                    dot_per_point_per_point[other_point_index, other_point_index] +
-                    2 * shift_scale * dot_per_point_per_point[other_point_index, point_index] +
-                    shift_scale * shift_scale * own_squared_distance
-                distance = sqrt(max(squared_distance, 0.0))
-                sum_distances += distance
-                sum_squared_distances += distance * distance
+    z_score_per_point .= 0
+    if n_points >= 4
+        variance_floor = PUNCTUATED_VARIANCE_ROUNDING_FACTOR * eps(Float64) * maximum(squared_offset_per_point)
+        for first_point_index in 1:PUNCTUATED_PANEL_WIDTH:n_points
+            last_point_index = min(first_point_index + PUNCTUATED_PANEL_WIDTH - 1, n_points)
+            n_panel_points = last_point_index - first_point_index + 1
+            dot_per_point_per_panel_point = reshape(
+                view(buffers.dot_per_point_per_panel_point, 1:(n_points * n_panel_points)),
+                n_points,
+                n_panel_points,
+            )
+            mul!(
+                dot_per_point_per_panel_point,
+                transpose(offset_per_dim_per_point),
+                view(offset_per_dim_per_point, :, first_point_index:last_point_index),
+            )
+            for panel_point_index in 1:n_panel_points
+                @views dot_per_point = dot_per_point_per_panel_point[:, panel_point_index]
+                point_index = first_point_index + panel_point_index - 1
+                z_score_per_point[point_index] =
+                    punctuated_distance_z_score(squared_offset_per_point, dot_per_point, point_index, variance_floor)
             end
         end
-        mean_distance = sum_distances / (n_points - 1)
-        variance = (sum_squared_distances - sum_distances * mean_distance) / (n_points - 2)
-        if variance > 0
-            own_distance = n_points * shift_scale * sqrt(own_squared_distance)
-            z_score_per_point[point_index] = (own_distance - mean_distance) / sqrt(variance)
-        end
     end
 
-    return nothing
+    return squared_offset_per_point
+end
+
+# The punctuated z score of the point `point_index`, given the squared distance of each point from the center of all the
+# points, and the dot product of each point's offset from that center with the offset of the point `point_index`. A
+# variance of the other points' distances up to the `variance_floor` gives a z score of 0.
+function punctuated_distance_z_score(
+    squared_offset_per_point::AbstractVector{Float64},
+    dot_per_point::AbstractVector{Float64},
+    point_index::Int,
+    variance_floor::Float64,
+)::Float64
+    n_points = length(squared_offset_per_point)
+    shift_scale = 1.0 / (n_points - 1)
+    own_squared_distance = squared_offset_per_point[point_index]
+    sum_distances = 0.0
+    sum_squared_distances = 0.0
+    @check_turbo_vector(squared_offset_per_point)
+    @check_turbo_vector(dot_per_point)
+    @turbo for other_point_index in 1:n_points
+        squared_distance =
+            squared_offset_per_point[other_point_index] +
+            2 * shift_scale * dot_per_point[other_point_index] +
+            shift_scale * shift_scale * own_squared_distance
+        distance = ifelse(other_point_index == point_index, 0.0, sqrt(max(squared_distance, 0.0)))
+        sum_distances += distance
+        sum_squared_distances += distance * distance
+    end
+    mean_distance = sum_distances / (n_points - 1)
+    variance = (sum_squared_distances - sum_distances * mean_distance) / (n_points - 2)
+    if variance <= variance_floor
+        return 0.0
+    end
+    own_distance = n_points * shift_scale * sqrt(own_squared_distance)
+    return (own_distance - mean_distance) / sqrt(variance)
 end
 
 end  # module

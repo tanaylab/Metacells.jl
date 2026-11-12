@@ -495,7 +495,7 @@
 <a href="sharpen_metacells.html#Metacells.SharpenMetacells.sharpen_metacells!">
 <code>sharpen_metacells!
 </code>
-</a>. It is the cell&#39;s distance from the center of the metacell&#39;s other cells, compared with the mean and standard deviation of the other cells&#39; distances from that same center. It is zero in a metacell of fewer than 3 cells, and infinite for a cell with no metacell.
+</a>. It is the cell&#39;s distance from the center of the metacell&#39;s other cells, compared with the mean and standard deviation of the other cells&#39; distances from that same center. It is zero in a metacell of fewer than 4 cells, and infinite for a cell with no metacell.
 </p>
 <p>
 <strong>Inputs
@@ -588,16 +588,6 @@
 <p>
 <strong>gene, cell @ UMIs
 </strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of UMIs collected for each gene for each cell.
-</p>
-<p>
-<strong>Tensors
-</strong>
-</p>
-<p>
-<strong>block; module, metacell @ mean
-<em>cells
-</em>z_score
-</strong>::Union{Float32, Float64} (required): The mean of the z-scores of the cells of each metacell, for each block&#39;s found modules.
 </p>
 <p>
 <strong>Outputs

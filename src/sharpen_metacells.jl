@@ -2190,20 +2190,37 @@ function compute_is_modules_z_score_outlier_per_cell(;  # UNTESTED
     n_cells::Integer,
 )::Vector{Bool}
     is_modules_z_score_outlier_per_cell = zeros(Bool, n_cells)
+    n_sharp_metacells = length(cells_of_sharp_metacells)
     n_cells_per_sharp_metacell = length.(cells_of_sharp_metacells)
 
+    max_n_found_modules = maximum(size.(z_score_per_found_module_per_block_cell_per_block, 1); init = 0)
+    max_n_metacell_cells = maximum(n_cells_per_sharp_metacell; init = 0)
+    n_workers = max_worker_id(n_sharp_metacells)
+    punctuated_distance_buffers_per_worker = AnalyzeModules.PunctuatedDistanceBuffers[
+        AnalyzeModules.PunctuatedDistanceBuffers(;
+            max_n_dims = max_n_found_modules,
+            max_n_points = max_n_metacell_cells,
+        ) for _ in 1:n_workers
+    ]
+    modules_z_score_per_max_metacell_cell_per_worker =
+        undef_vectors_per_worker(Float32, max_n_metacell_cells, n_workers)
+
     parallel_loop_wo_rng(
-        eachindex(cells_of_sharp_metacells);
+        1:n_sharp_metacells;
         weights = n_cells_per_sharp_metacell .^ 2,
         name = "is_modules_z_score_outlier_per_cell",
     ) do sharp_metacell_index
+        worker_id = current_worker_id(sharp_metacell_index, n_sharp_metacells)
         cell_indices = cells_of_sharp_metacells[sharp_metacell_index]
         z_score_per_found_module_per_block_cell =
             z_score_per_found_module_per_block_cell_per_block[block_index_per_sharp_metacell[sharp_metacell_index]]
-        modules_z_score_per_metacell_cell = Vector{Float32}(undef, length(cell_indices))
+        @views modules_z_score_per_metacell_cell =
+            modules_z_score_per_max_metacell_cell_per_worker[worker_id][1:length(cell_indices)]
         compute_punctuated_distance_z_score_per_point!(
             modules_z_score_per_metacell_cell,
-            z_score_per_found_module_per_block_cell[:, block_position_per_cell[cell_indices]],
+            z_score_per_found_module_per_block_cell,
+            view(block_position_per_cell, cell_indices);
+            buffers = punctuated_distance_buffers_per_worker[worker_id],
         )
         for (metacell_cell_position, cell_index) in enumerate(cell_indices)
             if modules_z_score_per_metacell_cell[metacell_cell_position] > max_modules_z_score
