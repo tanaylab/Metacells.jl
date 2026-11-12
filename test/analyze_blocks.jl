@@ -125,6 +125,34 @@ function expected_is_marker_per_gene(
 end
 
 nested_test("analyze_blocks") do
+    nested_test("sums past 32 bits") do
+        daf = MemoryDaf(; name = "sums!")
+        add_axis!(daf, "gene", ["G1"])
+        add_axis!(daf, "metacell", ["M1", "M2"])
+        add_axis!(daf, "block", ["B1", "B2"])
+        set_vector!(daf, "metacell", "block", ["B1", "B1"])
+        set_vector!(daf, "metacell", "total_UMIs", UInt32[3_000_000_000, 3_000_000_000])
+        set_vector!(daf, "block", "total_UMIs", UInt32[3_000_000_000, 3_000_000_000])
+        set_matrix!(daf, "gene", "metacell", "UMIs", UInt32[3_000_000_000 3_000_000_000])
+        set_matrix!(daf, "block", "block", "is_in_neighborhood", trues(2, 2))
+        set_matrix!(daf, "metacell", "block", "is_in_environment", trues(2, 2))
+
+        nested_test("UMIs per gene per block") do
+            compute_matrix_of_UMIs_per_gene_per_block!(daf)
+            @test get_matrix(daf, "gene", "block", "UMIs") == [6_000_000_000 0]
+        end
+
+        nested_test("total neighborhood UMIs") do
+            compute_vector_of_total_neighborhood_UMIs_per_block!(daf)
+            @test get_vector(daf, "block", "total_neighborhood_UMIs") == [6_000_000_000, 6_000_000_000]
+        end
+
+        nested_test("total environment UMIs") do
+            compute_vector_of_total_environment_UMIs_per_block!(daf)
+            @test get_vector(daf, "block", "total_environment_UMIs") == [6_000_000_000, 6_000_000_000]
+        end
+    end
+
     nested_test("markers") do
         for is_sparse in (true, false), min_marker_quantile in (0.1, 0)
             parameters = (;

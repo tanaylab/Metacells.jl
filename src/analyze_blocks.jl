@@ -198,11 +198,8 @@ $(CONTRACT)
         vector_of_block_per_metacell(RequiredInput),
         matrix_of_UMIs_per_gene_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_UMIs_per_gene_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
-    UMIs_per_gene_per_block = daf["@ gene @ metacell :: UMIs |/ block =@ >| Sum type UInt32 || 0"].array
+) function compute_matrix_of_UMIs_per_gene_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
+    UMIs_per_gene_per_block = daf["@ gene @ metacell :: UMIs |/ block =@ >| Sum type UInt64 || 0"].array
     set_matrix!(daf, "gene", "block", "UMIs", bestify(UMIs_per_gene_per_block); overwrite)
     return nothing
 end
@@ -370,9 +367,14 @@ $(CONTRACT)
 
     n_skeletons, n_metacells = size(log_linear_fraction_per_skeleton_per_metacell)
     n_blocks = axis_length(daf, "block")
+    metacell_indices_per_block = collect_group_members(block_index_per_metacell; n_groups = n_blocks)
     rms_distance_per_metacell_per_block = Matrix{Float32}(undef, n_metacells, n_blocks)
+    centroid_per_skeleton_per_worker = undef_vectors_per_worker(Float64, n_skeletons, max_worker_id(n_blocks))
     @check_turbo_matrix(log_linear_fraction_per_skeleton_per_metacell)
     @check_turbo_matrix(rms_distance_per_metacell_per_block)
+    for centroid_per_skeleton in centroid_per_skeleton_per_worker
+        @check_turbo_vector(centroid_per_skeleton)
+    end
 
     parallel_loop_wo_rng(
         1:n_blocks;
@@ -383,28 +385,40 @@ $(CONTRACT)
             desc = "rms_euclidean_skeleton_fold_distance_per_metacell_per_block",
         ),
     ) do block_index
-        block_metacell_indices = findall(==(block_index), block_index_per_metacell)
-        centroid_per_skeleton =
-            vec(sum(view(log_linear_fraction_per_skeleton_per_metacell, :, block_metacell_indices); dims = 2))
-        centroid_per_skeleton ./= length(block_metacell_indices)
-        @check_turbo_vector(centroid_per_skeleton)
-
-        @turbo for metacell_index in 1:n_metacells
-            squared_distance = 0.0f0
-            for skeleton_index in 1:n_skeletons
-                difference =
-                    log_linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index] -
-                    centroid_per_skeleton[skeleton_index]
-                squared_distance += difference * difference
+        block_metacell_indices = metacell_indices_per_block[block_index]
+        centroid_per_skeleton = centroid_per_skeleton_per_worker[current_worker_id(block_index, n_blocks)]
+        fill!(centroid_per_skeleton, 0.0)
+        for metacell_index in block_metacell_indices
+            @turbo for skeleton_index in 1:n_skeletons
+                centroid_per_skeleton[skeleton_index] +=
+                    Float64(log_linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index])
             end
-            rms_distance_per_metacell_per_block[metacell_index, block_index] = squared_distance
         end
+        centroid_per_skeleton ./= length(block_metacell_indices)
 
         # The mean squared distance from the block's metacells is the squared distance from their centroid plus their
         # mean squared distance from it.
-        @views rms_distance_per_metacell = rms_distance_per_metacell_per_block[:, block_index]
-        block_variance = sum(rms_distance_per_metacell[block_metacell_indices]) / length(block_metacell_indices)
-        rms_distance_per_metacell .= sqrt.(rms_distance_per_metacell .+ block_variance)
+        block_variance = 0.0
+        for metacell_index in block_metacell_indices
+            block_variance += squared_distance_from_centroid(
+                log_linear_fraction_per_skeleton_per_metacell,
+                metacell_index,
+                centroid_per_skeleton,
+            )
+        end
+        block_variance /= length(block_metacell_indices)
+
+        @turbo for metacell_index in 1:n_metacells
+            squared_distance = 0.0
+            for skeleton_index in 1:n_skeletons
+                difference =
+                    Float64(log_linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index]) -
+                    centroid_per_skeleton[skeleton_index]
+                squared_distance += difference * difference
+            end
+            rms_distance_per_metacell_per_block[metacell_index, block_index] =
+                Float32(sqrt(squared_distance + block_variance))
+        end
         return nothing
     end
 
@@ -417,6 +431,22 @@ $(CONTRACT)
         overwrite,
     )
     return nothing
+end
+
+# The squared Euclidean distance between a column of `value_per_row_per_column` and the `centroid_per_row`.
+function squared_distance_from_centroid(  # UNTESTED
+    value_per_row_per_column::AbstractMatrix{<:AbstractFloat},
+    column_index::Integer,
+    centroid_per_row::AbstractVector{Float64},
+)::Float64
+    @check_turbo_matrix(value_per_row_per_column)
+    @check_turbo_vector(centroid_per_row)
+    squared_distance = 0.0
+    @turbo for row_index in eachindex(centroid_per_row)
+        difference = Float64(value_per_row_per_column[row_index, column_index]) - centroid_per_row[row_index]
+        squared_distance += difference * difference
+    end
+    return squared_distance
 end
 
 """
@@ -524,10 +554,11 @@ cell has few UMIs of each gene, so such a floor would ignore most of them. Inste
         daf["@ block @ gene [ is_marker & ! is_lateral ] :: linear_fraction"].array
     shifted_log_linear_fraction_per_block_per_pertinent_marker =
         log2.(1 .+ plain_array(densify(linear_fraction_per_block_per_pertinent_marker)) ./ gene_fraction_regularization)
-    squared_norm_per_block = vec(sum(abs2, shifted_log_linear_fraction_per_block_per_pertinent_marker; dims = 2))
+    squared_norm_per_block =
+        vec(sum(value -> Float64(value)^2, shifted_log_linear_fraction_per_block_per_pertinent_marker; dims = 2))
     n_blocks = length(squared_norm_per_block)
 
-    score_per_block_per_worker = Vector{Float32}[Vector{Float32}(undef, n_blocks) for _ in 1:max_worker_id(n_cells)]
+    score_per_block_per_worker = undef_vectors_per_worker(Float64, n_blocks, max_worker_id(n_cells))
     @check_turbo_matrix(shifted_log_linear_fraction_per_block_per_pertinent_marker)
     for score_per_block in score_per_block_per_worker
         @check_turbo_vector(score_per_block)
@@ -546,12 +577,16 @@ cell has few UMIs of each gene, so such a floor would ignore most of them. Inste
         pertinent_marker_position_per_stored = SparseArrays.nonzeroinds(UMIs_per_pertinent_marker)
         UMIs_per_stored = nonzeros(UMIs_per_pertinent_marker)
         @inbounds for stored_index in eachindex(UMIs_per_stored)
-            twice_shifted_log_linear_fraction = 2 * log2(1 + UMIs_per_stored[stored_index] * scale)
+            twice_shifted_log_linear_fraction = Float64(2 * log2(1 + UMIs_per_stored[stored_index] * scale))
             pertinent_marker_position = pertinent_marker_position_per_stored[stored_index]
             @turbo for block_index in 1:n_blocks
                 score_per_block[block_index] -=
-                    twice_shifted_log_linear_fraction *
-                    shifted_log_linear_fraction_per_block_per_pertinent_marker[block_index, pertinent_marker_position]
+                    twice_shifted_log_linear_fraction * Float64(
+                        shifted_log_linear_fraction_per_block_per_pertinent_marker[
+                            block_index,
+                            pertinent_marker_position,
+                        ],
+                    )
             end
         end
         closest_block_index_per_cell[cell_index] = argmin(score_per_block)
@@ -852,6 +887,7 @@ $(CONTRACT)
         vector_property = "n_metacells",
         matrix_property = "n_neighborhood_metacells",
         result_name = "metacells",
+        result_type = UInt32,
     )
     return nothing
 end
@@ -883,6 +919,7 @@ $(CONTRACT)
         vector_property = "n_cells",
         matrix_property = "n_neighborhood_cells",
         result_name = "cells",
+        result_type = UInt32,
     )
     return nothing
 end
@@ -904,26 +941,25 @@ $(CONTRACT)
         matrix_of_is_in_neighborhood_per_block_per_block(RequiredInput),
         vector_of_total_neighborhood_UMIs_per_block(CreatedOutput),
     ],
-) function compute_vector_of_total_neighborhood_UMIs_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_total_neighborhood_UMIs_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     compute_vector_of_neighborhood_something_per_block(
         daf;
         overwrite,
         vector_property = "total_UMIs",
         matrix_property = "total_neighborhood_UMIs",
         result_name = "total UMIs",
+        result_type = UInt64,
     )
     return nothing
 end
 
-function compute_vector_of_neighborhood_something_per_block(  # UNTESTED
+function compute_vector_of_neighborhood_something_per_block(
     daf::DafWriter;
     overwrite::Bool = false,
     vector_property::AbstractString,
     matrix_property::AbstractString,
     result_name::AbstractString,
+    result_type::Type{<:Unsigned},
 )::Nothing
     n_blocks = axis_length(daf, "block")
 
@@ -931,19 +967,33 @@ function compute_vector_of_neighborhood_something_per_block(  # UNTESTED
     is_in_neighborhood_per_other_block_per_base_block =
         plain_array(get_matrix(daf, "block", "block", "is_in_neighborhood"))
 
-    neighborhood_value_per_block = Vector{UInt32}(undef, n_blocks)
+    neighborhood_value_per_block = Vector{result_type}(undef, n_blocks)
     parallel_loop_wo_rng(
         1:n_blocks;
         progress = DebugProgress(n_blocks; group = :mcs_loops, desc = "$(matrix_property)_per_block"),
     ) do block_index
         @views is_in_neighborhood_per_other_block = is_in_neighborhood_per_other_block_per_base_block[:, block_index]
-        neighborhood_value_per_block[block_index] = dot(is_in_neighborhood_per_other_block, value_per_block)
+        neighborhood_value_per_block[block_index] =
+            masked_sum(result_type, is_in_neighborhood_per_other_block, value_per_block)
         return nothing
     end
 
     set_vector!(daf, "block", matrix_property, neighborhood_value_per_block; overwrite)
     @debug "Mean $(result_name) in neighborhood: $(mean(neighborhood_value_per_block))" _group = :mcs_results  # NOLINT
     return nothing
+end
+
+# The sum of the `values` where `is_included` is true, accumulated in `result_type`.
+function masked_sum(
+    ::Type{R},
+    is_included::AbstractVector{Bool},
+    values::AbstractVector{<:Integer},
+)::R where {R <: Unsigned}
+    total = zero(R)
+    @inbounds for index in eachindex(is_included, values)
+        total += ifelse(is_included[index], R(values[index]), zero(R))
+    end
+    return total
 end
 
 """
@@ -999,6 +1049,7 @@ $(CONTRACT)
         vector_property = "n_cells",
         result_property = "n_environment_cells",
         result_name = "cells",
+        result_type = UInt32,
     )
     return nothing
 end
@@ -1020,39 +1071,39 @@ $(CONTRACT)
         matrix_of_is_in_environment_per_metacell_per_block(RequiredInput),
         vector_of_total_environment_UMIs_per_block(CreatedOutput),
     ],
-) function compute_vector_of_total_environment_UMIs_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_total_environment_UMIs_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     compute_vector_of_environment_something_per_block(
         daf;
         overwrite,
         vector_property = "total_UMIs",
         result_property = "total_environment_UMIs",
         result_name = "total UMIs",
+        result_type = UInt64,
     )
     return nothing
 end
 
-function compute_vector_of_environment_something_per_block(  # UNTESTED
+function compute_vector_of_environment_something_per_block(
     daf::DafWriter;
     overwrite::Bool = false,
     vector_property::AbstractString,
     result_property::AbstractString,
     result_name::AbstractString,
+    result_type::Type{<:Unsigned},
 )::Nothing
     n_blocks = axis_length(daf, "block")
 
     value_per_metacell = plain_array(get_vector(daf, "metacell", vector_property))
     is_in_environment_per_metacell_per_block = plain_array(get_matrix(daf, "metacell", "block", "is_in_environment"))
 
-    environment_value_per_block = Vector{UInt32}(undef, n_blocks)
+    environment_value_per_block = Vector{result_type}(undef, n_blocks)
     parallel_loop_wo_rng(
         1:n_blocks;
         progress = DebugProgress(n_blocks; group = :mcs_loops, desc = "$(result_property)_per_block"),
     ) do block_index
         @views is_in_environment_per_metacell = is_in_environment_per_metacell_per_block[:, block_index]
-        environment_value_per_block[block_index] = dot(is_in_environment_per_metacell, value_per_metacell)
+        environment_value_per_block[block_index] =
+            masked_sum(result_type, is_in_environment_per_metacell, value_per_metacell)
         return nothing
     end
 
@@ -2136,44 +2187,33 @@ function log_base_neighborhood_correlation_means(;  # UNTESTED
     is_in_bin_per_gene::Maybe{Union{AbstractVector{Bool}, BitVector}},
     metacells_qualifier::AbstractString,
 )::Nothing
-    n_base_blocks = axis_length(base_daf, "block")
-    n_genes = axis_length(base_daf, "gene")
-    is_lateral_per_gene = plain_array(get_vector(base_daf, "gene", "is_lateral"))
+    is_pertinent_per_gene = Vector{Bool}(.!densify(get_vector(base_daf, "gene", "is_lateral").array))
     is_base_neighborhood_marker_per_gene_per_base_block =
-        plain_array(get_matrix(base_daf, "gene", "block", "is_neighborhood_marker"))
+        get_matrix(base_daf, "gene", "block", "is_neighborhood_marker")
 
-    function mean_over_relevant(mask_per_gene::Union{AbstractVector{Bool}, BitVector})::Vector{Float32}  # UNTESTED
-        mean_per_base_block = fill(NaN32, n_base_blocks)
-        is_relevant_per_gene = BitVector(undef, n_genes)
-        for base_block_index in 1:n_base_blocks
-            if n_participating_cells_per_base_block[base_block_index] < 2
-                continue
-            end
-            @views is_marker_per_gene = is_base_neighborhood_marker_per_gene_per_base_block[:, base_block_index]
-            @. is_relevant_per_gene = is_marker_per_gene & !is_lateral_per_gene & mask_per_gene
-            if !any(is_relevant_per_gene)
-                continue
-            end
-            @views correlation_per_gene = correlation_per_gene_per_base_block[:, base_block_index]
-            mean_per_base_block[base_block_index] = mean(correlation_per_gene[is_relevant_per_gene])  # NOLINT
-        end
-        return mean_per_base_block
+    function mean_over_relevant(is_relevant_per_gene::AbstractVector{Bool})::Vector{Float32}  # UNTESTED
+        return mean_relevant_correlation_per_participating_base_block(;
+            correlation_per_gene_per_base_block,
+            n_participating_cells_per_base_block,
+            is_marker_per_gene_per_base_block = is_base_neighborhood_marker_per_gene_per_base_block,
+            is_relevant_per_gene,
+        )
     end
 
     function log_mean(mean_per_base_block::AbstractVector{<:AbstractFloat})::Float64  # UNTESTED
         valid_mean_per_base_block = filter(!isnan, mean_per_base_block)
-        return isempty(valid_mean_per_base_block) ? NaN : mean(valid_mean_per_base_block)  # NOLINT
+        return isempty(valid_mean_per_base_block) ? NaN : mean(Float64, valid_mean_per_base_block)
     end
 
     if is_in_bin_per_gene === nothing
-        all_mean_per_base_block = mean_over_relevant(trues(n_genes))
+        all_mean_per_base_block = mean_over_relevant(is_pertinent_per_gene)
         @debug (
             "Mean correlation of base neighborhood pertinent marker genes between base neighborhood cells and their " *
             "$(metacells_qualifier) metacells: $(log_mean(all_mean_per_base_block))"
         ) _group = :mcs_results
     else
-        in_bin_mean_per_base_block = mean_over_relevant(is_in_bin_per_gene)
-        out_bin_mean_per_base_block = mean_over_relevant(.!is_in_bin_per_gene)
+        in_bin_mean_per_base_block = mean_over_relevant(is_pertinent_per_gene .& is_in_bin_per_gene)
+        out_bin_mean_per_base_block = mean_over_relevant(is_pertinent_per_gene .& .!is_in_bin_per_gene)
         @debug (
             "Mean correlation of base neighborhood bin pertinent marker genes between base neighborhood cells and " *
             "their $(metacells_qualifier) metacells: $(log_mean(in_bin_mean_per_base_block))"
@@ -2184,6 +2224,38 @@ function log_base_neighborhood_correlation_means(;  # UNTESTED
         ) _group = :mcs_results
     end
     return nothing
+end
+
+# The mean correlation per base block of its markers which are relevant. A base block with fewer than two participating
+# cells, or with no such genes, is `NaN`.
+function mean_relevant_correlation_per_participating_base_block(;  # UNTESTED
+    correlation_per_gene_per_base_block::AbstractMatrix{<:AbstractFloat},
+    n_participating_cells_per_base_block::AbstractVector{<:Integer},
+    is_marker_per_gene_per_base_block::AbstractMatrix{Bool},
+    is_relevant_per_gene::AbstractVector{Bool},
+)::Vector{Float32}
+    n_genes, n_base_blocks = size(correlation_per_gene_per_base_block)
+    marker_reader = only(new_column_reader_per_worker(is_marker_per_gene_per_base_block; n_positions = 1))
+    is_marker_per_gene = Vector{Bool}(undef, n_genes)
+    mean_per_base_block = fill(NaN32, n_base_blocks)
+    for base_block_index in 1:n_base_blocks
+        if n_participating_cells_per_base_block[base_block_index] < 2
+            continue
+        end
+        fill_dense_column!(is_marker_per_gene, read_column(marker_reader, base_block_index))
+        sum_correlation = 0.0
+        n_relevant_genes = 0
+        @inbounds for gene_index in 1:n_genes
+            if is_marker_per_gene[gene_index] && is_relevant_per_gene[gene_index]
+                sum_correlation += correlation_per_gene_per_base_block[gene_index, base_block_index]
+                n_relevant_genes += 1
+            end
+        end
+        if n_relevant_genes > 0
+            mean_per_base_block[base_block_index] = Float32(sum_correlation / n_relevant_genes)
+        end
+    end
+    return mean_per_base_block
 end
 
 """
@@ -2399,7 +2471,8 @@ $(CONTRACT2)
     )
 
     valid_mean_per_base_block = filter(!=(0), mean_correlation_per_base_block)
-    mean_correlation_over_base_blocks = isempty(valid_mean_per_base_block) ? 0 : mean(valid_mean_per_base_block)  # NOLINT
+    mean_correlation_over_base_blocks =
+        isempty(valid_mean_per_base_block) ? 0 : mean(Float64, valid_mean_per_base_block)
     @debug (
         "Mean correlation of base neighborhood environment marker genes between base neighborhood cells and their " *
         "punctuated metacells: $(mean_correlation_over_base_blocks)"
