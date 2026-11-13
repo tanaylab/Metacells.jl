@@ -1963,7 +1963,7 @@ end
 # outlier, or zero otherwise. The fold is absolute. It counts only if the actual plus the expected UMIs are at least
 # `outlier_min_significant_UMIs`. A counted fold flags the cell if it exceeds `min_outlier_fold` for a native module
 # instance (of the block of the cell's metacell), or `min_foreign_outlier_fold` for a foreign one.
-@inline function outlier_fold(;  # UNTESTED
+@inline function outlier_fold(;
     actual_UMIs::Real,
     expected_UMIs::Real,
     is_native::Bool,
