@@ -116,21 +116,36 @@ $(CONTRACT)
         )
         clusters = hclust(distances_between_metacells; linkage = :complete)
         seed_block_index_per_metacell = cutree(clusters; h = max_block_span)
-        mean_log_linear_fraction_per_skeleton_per_block = reduce(
-            hcat,
-            Vector{Float32}[
-                vec(mean(view(log_linear_fraction_per_skeleton_per_metacell, :, metacell_indices); dims = 2)) for  # NOLINT
-                metacell_indices in collect_group_members(seed_block_index_per_metacell)
-            ],
+        metacell_indices_per_seed_block = collect_group_members(seed_block_index_per_metacell)
+        mean_log_linear_fraction_per_skeleton_per_block = Matrix{Float32}(
+            undef,
+            size(log_linear_fraction_per_skeleton_per_metacell, 1),
+            length(metacell_indices_per_seed_block),
         )
+        for (seed_block_index, metacell_indices) in enumerate(metacell_indices_per_seed_block)
+            @views mean_log_linear_fraction_per_skeleton_per_block[:, seed_block_index] .=
+                vec(sum(Float64, log_linear_fraction_per_skeleton_per_metacell[:, metacell_indices]; dims = 2)) ./
+                length(metacell_indices)
+        end
     else
         seed_metacell_index_per_block = initseeds(:kmpp, log_linear_fraction_per_skeleton_per_metacell, n_blocks; rng)
         mean_log_linear_fraction_per_skeleton_per_block =
             log_linear_fraction_per_skeleton_per_metacell[:, seed_metacell_index_per_block]
     end
 
+    n_skeletons, n_metacells = size(log_linear_fraction_per_skeleton_per_metacell)
+    kmeans_buffers = KMeansBuffers{Float32}(;
+        n_dims = n_skeletons,
+        max_k = size(mean_log_linear_fraction_per_skeleton_per_block, 2),
+        n_points = n_metacells,
+    )
     block_index_per_metacell = assignments(
-        kmeans!(log_linear_fraction_per_skeleton_per_metacell, mean_log_linear_fraction_per_skeleton_per_block; rng),
+        kmeans_in_buffers!(
+            log_linear_fraction_per_skeleton_per_metacell,
+            mean_log_linear_fraction_per_skeleton_per_block;
+            buffers = kmeans_buffers,
+            rng,
+        ),
     )
     n_blocks = compact_groups!(block_index_per_metacell)
     metacell_indices_per_block = collect_group_members(block_index_per_metacell)
@@ -226,7 +241,7 @@ end
 
 # The low and high log of the confidence interval of the linear fraction of each skeleton gene in each metacell. See
 # `compute_metacells_blocks!` for the meaning of the parameters.
-function compute_confidence_intervals(;  # UNTESTED
+function compute_confidence_intervals(;
     linear_fraction_per_skeleton_per_metacell::AbstractMatrix{<:AbstractFloat},
     total_UMIs_per_metacell::AbstractVector{<:Real},
     gene_fraction_regularization::AbstractFloat,
@@ -234,81 +249,34 @@ function compute_confidence_intervals(;  # UNTESTED
     min_confidence_UMIs::Real,
 )::ConfidenceIntervals
     confidence_stds = Float32(quantile(Normal(), fold_confidence))
+    fraction_regularization = Float32(gene_fraction_regularization)
+    confidence_UMIs_floor = Float32(min_confidence_UMIs)
 
-    confidence_linear_fractions_per_skeleton_per_metacells =
-        Matrix{Float32}(undef, size(linear_fraction_per_skeleton_per_metacell))
-    @check_turbo_matrix(confidence_linear_fractions_per_skeleton_per_metacells)
-    @check_turbo_matrix(linear_fraction_per_skeleton_per_metacell)
-    @check_turbo_vector(total_UMIs_per_metacell)
     n_skeletons, n_metacells = size(linear_fraction_per_skeleton_per_metacell)
-    parallel_loop_wo_rng(
-        1:n_metacells;
-        name = "confidence_linear_fractions_per_skeleton_per_metacell",
-        progress = DebugProgress(
-            n_metacells;
-            group = :mcs_loops,
-            desc = "confidence_linear_fractions_per_skeleton_per_metacell",
-        ),
-    ) do metacell_index
-        @turbo for skeleton_index in 1:n_skeletons
-            confidence_linear_fractions_per_skeleton_per_metacells[skeleton_index, metacell_index] =
-                confidence_stds * max(
-                    sqrt(
-                        linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index] *
-                        total_UMIs_per_metacell[metacell_index],
-                    ),
-                    min_confidence_UMIs,
-                ) / total_UMIs_per_metacell[metacell_index]
-        end
-        return nothing
-    end
-
-    low_log_linear_fraction_per_skeleton_per_metacell =
-        Matrix{Float32}(undef, size(linear_fraction_per_skeleton_per_metacell))
+    low_log_linear_fraction_per_skeleton_per_metacell = Matrix{Float32}(undef, n_skeletons, n_metacells)
+    high_log_linear_fraction_per_skeleton_per_metacell = Matrix{Float32}(undef, n_skeletons, n_metacells)
+    @check_turbo_matrix(linear_fraction_per_skeleton_per_metacell)
     @check_turbo_matrix(low_log_linear_fraction_per_skeleton_per_metacell)
-    @check_turbo_matrix(linear_fraction_per_skeleton_per_metacell)
-    @check_turbo_matrix(confidence_linear_fractions_per_skeleton_per_metacells)
-    parallel_loop_wo_rng(
-        1:n_metacells;
-        name = "low_log_linear_fraction_per_skeleton_per_metacell",
-        progress = DebugProgress(
-            n_metacells;
-            group = :mcs_loops,
-            desc = "low_log_linear_fraction_per_skeleton_per_metacell",
-        ),
-    ) do metacell_index
-        @turbo for skeleton_index in 1:n_skeletons
-            low_log_linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index] = log2(
-                max(
-                    linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index] -
-                    confidence_linear_fractions_per_skeleton_per_metacells[skeleton_index, metacell_index],
-                    0.0f0,
-                ) + gene_fraction_regularization,
-            )
-        end
-        return nothing
-    end
-
-    high_log_linear_fraction_per_skeleton_per_metacell =
-        Matrix{Float32}(undef, size(linear_fraction_per_skeleton_per_metacell))
     @check_turbo_matrix(high_log_linear_fraction_per_skeleton_per_metacell)
-    @check_turbo_matrix(linear_fraction_per_skeleton_per_metacell)
-    @check_turbo_matrix(confidence_linear_fractions_per_skeleton_per_metacells)
     parallel_loop_wo_rng(
         1:n_metacells;
-        name = "high_log_linear_fraction_per_skeleton_per_metacell",
+        name = "confidence_intervals_per_skeleton_per_metacell",
         progress = DebugProgress(
             n_metacells;
             group = :mcs_loops,
-            desc = "high_log_linear_fraction_per_skeleton_per_metacell",
+            desc = "confidence_intervals_per_skeleton_per_metacell",
         ),
     ) do metacell_index
+        # Converted here, since `@turbo` converts a 64-bit integer to `Float32` wrongly from 2^32.
+        total_UMIs = Float32(total_UMIs_per_metacell[metacell_index])
         @turbo for skeleton_index in 1:n_skeletons
-            high_log_linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index] = log2(
-                linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index] +
-                confidence_linear_fractions_per_skeleton_per_metacells[skeleton_index, metacell_index] +
-                gene_fraction_regularization,
-            )
+            linear_fraction = linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index]
+            confidence_linear_fraction =
+                confidence_stds * max(sqrt(linear_fraction * total_UMIs), confidence_UMIs_floor) / total_UMIs
+            low_log_linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index] =
+                log2(max(linear_fraction - confidence_linear_fraction, 0.0f0) + fraction_regularization)
+            high_log_linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index] =
+                log2(linear_fraction + confidence_linear_fraction + fraction_regularization)
         end
         return nothing
     end

@@ -846,20 +846,18 @@ function compute_prior_position_per_metacell(;  # UNTESTED
 
     metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
 
-    sum_x_per_metacell = zeros(Float32, n_metacells)
-    sum_y_per_metacell = zeros(Float32, n_metacells)
+    sum_x_per_metacell = zeros(Float64, n_metacells)
+    sum_y_per_metacell = zeros(Float64, n_metacells)
     n_positioned_cells_per_metacell = zeros(Int, n_metacells)
-
-    for cell_index in eachindex(metacell_index_per_cell)
-        metacell_index = metacell_index_per_cell[cell_index]
-        prev_metacell_index = prev_metacell_index_per_cell[cell_index]
-        if metacell_index == 0 || prev_metacell_index == 0
-            continue
-        end
-        sum_x_per_metacell[metacell_index] += umap_x_per_prev_metacell[prev_metacell_index]
-        sum_y_per_metacell[metacell_index] += umap_y_per_prev_metacell[prev_metacell_index]
-        n_positioned_cells_per_metacell[metacell_index] += 1
-    end
+    sum_prev_positions_per_metacell!(;
+        sum_x_per_metacell,
+        sum_y_per_metacell,
+        n_positioned_cells_per_metacell,
+        metacell_index_per_cell,
+        prev_metacell_index_per_cell,
+        umap_x_per_prev_metacell,
+        umap_y_per_prev_metacell,
+    )
 
     n_unpositioned_metacells = count(==(0), n_positioned_cells_per_metacell)
     if n_unpositioned_metacells > 0
@@ -871,13 +869,37 @@ function compute_prior_position_per_metacell(;  # UNTESTED
         n_cells = n_positioned_cells_per_metacell[metacell_index]
         if n_cells > 0
             position_per_metacell[metacell_index] =
-                [sum_x_per_metacell[metacell_index] / n_cells, sum_y_per_metacell[metacell_index] / n_cells]
+                Float32[sum_x_per_metacell[metacell_index] / n_cells, sum_y_per_metacell[metacell_index] / n_cells]
         else
             position_per_metacell[metacell_index] = Float32[randn(rng) / 10000, randn(rng) / 10000]
         end
     end
 
     return position_per_metacell
+end
+
+# Add the previous position of each cell's previous metacell into the sums of its metacell, and count the cells with
+# both a metacell and a previous metacell.
+function sum_prev_positions_per_metacell!(;  # UNTESTED
+    sum_x_per_metacell::AbstractVector{Float64},
+    sum_y_per_metacell::AbstractVector{Float64},
+    n_positioned_cells_per_metacell::AbstractVector{<:Integer},
+    metacell_index_per_cell::AbstractVector{<:Integer},
+    prev_metacell_index_per_cell::AbstractVector{<:Integer},
+    umap_x_per_prev_metacell::AbstractVector{<:AbstractFloat},
+    umap_y_per_prev_metacell::AbstractVector{<:AbstractFloat},
+)::Nothing
+    for cell_index in eachindex(metacell_index_per_cell)
+        metacell_index = metacell_index_per_cell[cell_index]
+        prev_metacell_index = prev_metacell_index_per_cell[cell_index]
+        if metacell_index == 0 || prev_metacell_index == 0
+            continue
+        end
+        sum_x_per_metacell[metacell_index] += umap_x_per_prev_metacell[prev_metacell_index]
+        sum_y_per_metacell[metacell_index] += umap_y_per_prev_metacell[prev_metacell_index]
+        n_positioned_cells_per_metacell[metacell_index] += 1
+    end
+    return nothing
 end
 
 # The `n_neighbors` nearest neighbors of each metacell of `daf`, taken from the stored

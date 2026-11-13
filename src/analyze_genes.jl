@@ -507,7 +507,7 @@ $(CONTRACT)
         plain_array(densify(daf["@ metacell @ gene [ is_marker ] :: log_linear_fraction"]))
     @assert_matrix(log_fraction_per_metacell_per_marker, n_metacells, n_markers, Columns)
 
-    UMIs_per_metacell_per_marker = Matrix{Float32}(plain_array(densify(daf["@ metacell @ gene [ is_marker ] :: UMIs"])))
+    UMIs_per_metacell_per_marker = plain_array(densify(daf["@ metacell @ gene [ is_marker ] :: UMIs"]))
     @assert_matrix(UMIs_per_metacell_per_marker, n_metacells, n_markers, Columns)
 
     total_UMIs_per_metacell = Vector{Float32}(get_vector(daf, "metacell", "total_UMIs").array)
@@ -517,7 +517,7 @@ $(CONTRACT)
     @assert_vector(median_log_fraction_per_marker, n_markers)
     median_fraction_per_marker = 2 .^ median_log_fraction_per_marker .- gene_fraction_regularization
 
-    min_significant_gene_UMIs = Float32(min_significant_gene_UMIs)
+    min_significant_UMIs = Float32(min_significant_gene_UMIs)
     abs_fold_per_metacell_per_marker = Matrix{Float32}(undef, size(log_fraction_per_metacell_per_marker))
     @check_turbo_matrix(abs_fold_per_metacell_per_marker)
     @check_turbo_matrix(log_fraction_per_metacell_per_marker)
@@ -532,9 +532,9 @@ $(CONTRACT)
     ) do marker_index
         @turbo for metacell_index in 1:n_metacells
             abs_fold_per_metacell_per_marker[metacell_index, marker_index] = ifelse(
-                UMIs_per_metacell_per_marker[metacell_index, marker_index] +
+                Float32(UMIs_per_metacell_per_marker[metacell_index, marker_index]) +
                 median_fraction_per_marker[marker_index] * total_UMIs_per_metacell[metacell_index] >=
-                min_significant_gene_UMIs,
+                min_significant_UMIs,
                 abs(
                     log_fraction_per_metacell_per_marker[metacell_index, marker_index] -
                     median_log_fraction_per_marker[marker_index],
@@ -563,7 +563,7 @@ Given some `score_per_variable_per_observation` matrix, return a vector of the r
 
  1. Rank the variables for each observation (1 having the highest score).
  2. For each variable, give it a priority which is a tuple of (1) the minimal rank it has in all observations (2) the
-    maximal score it has in observations where it has that rank (negated).
+    mean score it has in observations where it has that rank (negated).
  3. Sort the variables according to this priority.
 
 This heuristic is useful for focusing on the "most significant" variables in a data set. It is used by
@@ -571,43 +571,80 @@ This heuristic is useful for focusing on the "most significant" variables in a d
 
 # TODO: Move to `TanayLabUtilities`?
 """
-function rank_variables(score_per_variable_per_observation::AbstractMatrix{<:AbstractFloat})::AbstractVector{<:Integer}  # UNTESTED
+function rank_variables(score_per_variable_per_observation::AbstractMatrix{<:AbstractFloat})::AbstractVector{<:Integer}
     @assert_matrix(score_per_variable_per_observation, Columns)
     n_variables, n_observations = size(score_per_variable_per_observation)
+    if n_variables <= typemax(UInt16)
+        rank_per_variable_per_observation = Matrix{UInt16}(undef, n_variables, n_observations)
+    else
+        rank_per_variable_per_observation = Matrix{UInt32}(undef, n_variables, n_observations)  # UNTESTED
+    end
+    return rank_variables_into!(rank_per_variable_per_observation, score_per_variable_per_observation)
+end
 
-    rank_per_variable_per_observation = Matrix{Int}(undef, n_variables, n_observations)
+# The number of variables whose minimal ranks are collected together, by one pass over the observations.
+const RANK_VARIABLES_CHUNK_SIZE = 256
+
+# Implement `rank_variables`, using the `rank_per_variable_per_observation` as a buffer.
+function rank_variables_into!(
+    rank_per_variable_per_observation::AbstractMatrix{<:Unsigned},
+    score_per_variable_per_observation::AbstractMatrix{<:AbstractFloat},
+)::Vector{Int}
+    n_variables, n_observations = size(score_per_variable_per_observation)
+
+    order_per_variable_per_worker = undef_vectors_per_worker(Int, n_variables, max_worker_id(n_observations))
     parallel_loop_wo_rng(
         1:n_observations;
         name = "rank_per_variable_per_observation",
         progress = DebugProgress(n_observations; group = :mcs_loops, desc = "rank_per_variable_per_observation"),
     ) do observation_index
-        @views rank_per_variable_per_observation[:, observation_index] .=
-            invperm(sortperm(vec(score_per_variable_per_observation[:, observation_index]); rev = true))
+        order_per_variable = order_per_variable_per_worker[current_worker_id(observation_index, n_observations)]
+        sortperm!(order_per_variable, view(score_per_variable_per_observation, :, observation_index); rev = true)
+        for (rank, variable_index) in enumerate(order_per_variable)
+            rank_per_variable_per_observation[variable_index, observation_index] = rank
+        end
         return nothing
     end
-    @assert_matrix(rank_per_variable_per_observation, n_variables, n_observations, Columns)
 
+    # Each chunk of variables reads its part of each observation's column, so the matrices are read in their layout.
     min_rank_per_variable = Vector{Int}(undef, n_variables)
-    maximal_score_per_variable = Vector{Float32}(undef, n_variables)
+    sum_scores_at_min_rank_per_variable = Vector{Float64}(undef, n_variables)
+    n_observations_at_min_rank_per_variable = Vector{Int}(undef, n_variables)
+    n_chunks = cld(n_variables, RANK_VARIABLES_CHUNK_SIZE)
     parallel_loop_wo_rng(
-        1:n_variables;
-        name = "min_rank_and_maximal_score_per_variable",
-        progress = DebugProgress(n_variables; group = :mcs_loops, desc = "min_rank_and_maximal_score_per_variable"),
-    ) do variable_index
-        @views min_rank_per_variable[variable_index] = minimum(rank_per_variable_per_observation[variable_index, :])
-        @views maximal_score_per_observation = score_per_variable_per_observation[
-            variable_index,
-            rank_per_variable_per_observation[variable_index, :] .== min_rank_per_variable[variable_index],
-        ]
-        maximal_score_per_variable[variable_index] = mean(maximal_score_per_observation)  # NOLINT
+        1:n_chunks;
+        name = "min_rank_and_mean_score_per_variable",
+        progress = DebugProgress(n_chunks; group = :mcs_loops, desc = "min_rank_and_mean_score_per_variable"),
+    ) do chunk_index
+        first_variable_index = (chunk_index - 1) * RANK_VARIABLES_CHUNK_SIZE + 1
+        last_variable_index = min(first_variable_index + RANK_VARIABLES_CHUNK_SIZE - 1, n_variables)
+        min_rank_per_variable[first_variable_index:last_variable_index] .= typemax(Int)
+        @inbounds for observation_index in 1:n_observations
+            for variable_index in first_variable_index:last_variable_index
+                rank = rank_per_variable_per_observation[variable_index, observation_index]
+                if rank < min_rank_per_variable[variable_index]
+                    min_rank_per_variable[variable_index] = rank
+                    sum_scores_at_min_rank_per_variable[variable_index] =
+                        score_per_variable_per_observation[variable_index, observation_index]
+                    n_observations_at_min_rank_per_variable[variable_index] = 1
+                elseif rank == min_rank_per_variable[variable_index]
+                    sum_scores_at_min_rank_per_variable[variable_index] +=
+                        score_per_variable_per_observation[variable_index, observation_index]
+                    n_observations_at_min_rank_per_variable[variable_index] += 1
+                end
+            end
+        end
         return nothing
     end
-    @assert_vector(min_rank_per_variable, n_variables)
 
-    priority_per_variable = collect(zip(min_rank_per_variable, -maximal_score_per_variable))
-    rank_per_variable = invperm(sortperm(priority_per_variable))
-    @assert_vector(rank_per_variable, n_variables)
-    return rank_per_variable
+    priority_per_variable = Tuple{Int, Float64}[
+        (
+            min_rank_per_variable[variable_index],
+            -sum_scores_at_min_rank_per_variable[variable_index] /
+            n_observations_at_min_rank_per_variable[variable_index],
+        ) for variable_index in 1:n_variables
+    ]
+    return invperm(sortperm(priority_per_variable))
 end
 
 """
