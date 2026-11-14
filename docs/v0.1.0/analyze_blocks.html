@@ -2114,6 +2114,10 @@
 </strong>
 </p>
 <p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
 <strong>metacell
 </strong> (required): Minimal-sized groups of cells for robust point estimates.
 </p>
@@ -2360,7 +2364,7 @@
 <code class="language-julia hljs">compute_vector_of_block_closest_by_pertinent_markers_per_cell!(
     daf::DafWriter;
     gene_fraction_regularization::AbstractFloat = ```0.0001```,
-    overwrite::Bool = false
+    overwrite::Bool = ```false```,
 )::Nothing
 </code>
 </pre>
@@ -2377,6 +2381,68 @@
 </code>. A single cell has few UMIs of each gene, so such a floor would ignore most of them. Instead, the high 
 <code>gene_fraction_regularization
 </code> reduces the effect of genes with few UMIs.
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>gene
+</strong> (required): Sequenced genes.
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>block
+</strong> (required): Distinct groups of metacells with &quot;very close&quot; cell state.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ total_UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of all the non-excluded genes in each cell.
+</p>
+<p>
+<strong>gene @ is_lateral
+</strong>::Bool (required): A mask of genes that are lateral to the biological behaviors of interest.
+</p>
+<p>
+<strong>gene @ is_marker
+</strong>::Bool (required): A mask of genes that distinguish between cell states.
+</p>
+<p>
+<strong>Matrices
+</strong>
+</p>
+<p>
+<strong>gene, cell @ UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of UMIs collected for each gene for each cell.
+</p>
+<p>
+<strong>gene, block @ linear_fraction
+</strong>::Union{Float32, Float64} (required): The linear fraction of the UMIs of each non-excluded gene out of the total UMIs in each block.
+</p>
+<p>
+<strong>Outputs
+</strong>
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ block.closest
+<em>by
+</em>pertinent_markers
+</strong>::AbstractString (created): The block each cell is closest to considering only the non-lateral marker genes.
 </p>
 </div>
 </section>
@@ -2698,8 +2764,10 @@
 </code>
 </pre>
 <p>Compute and set 
-<code>[matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block
-</code>](@ref). This will also copy 
+<a href="contracts.html#Metacells.Contracts.matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block">
+<code>matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block
+</code>
+</a>. This will also copy 
 <a href="contracts.html#Metacells.Contracts.base_block_axis">
 <code>base_block_axis
 </code>
@@ -3019,8 +3087,10 @@
 </code>
 </pre>
 <p>Compute and set 
-<code>[matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block
-</code>](@ref). This is the projected-metacells counterpart of 
+<a href="contracts.html#Metacells.Contracts.matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block">
+<code>matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block
+</code>
+</a>. This is the projected-metacells counterpart of 
 <a href="analyze_blocks.html#Metacells.AnalyzeBlocks.compute_matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block!">
 <code>compute_matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block!
 </code>
@@ -3210,8 +3280,10 @@
 </code>
 </pre>
 <p>Compute and set 
-<code>[matrix_of_correlation_between_base_neighborhood_cells_and_projected_punctuated_metacells_per_gene_per_base_block
-</code>](@ref). This is the projected counterpart of 
+<a href="contracts.html#Metacells.Contracts.matrix_of_correlation_between_base_neighborhood_cells_and_projected_punctuated_metacells_per_gene_per_base_block">
+<code>matrix_of_correlation_between_base_neighborhood_cells_and_projected_punctuated_metacells_per_gene_per_base_block
+</code>
+</a>. This is the projected counterpart of 
 <a href="analyze_blocks.html#Metacells.AnalyzeBlocks.compute_matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block!">
 <code>compute_matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block!
 </code>

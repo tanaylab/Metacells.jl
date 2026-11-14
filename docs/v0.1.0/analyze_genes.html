@@ -576,7 +576,7 @@
 <section>
 <div>
 <pre>
-<code class="language-julia hljs">function compute_is_skeleton_per_gene_vector!(
+<code class="language-julia hljs">function compute_vector_of_is_skeleton_per_gene!(
     daf::DafWriter;
     overwrite::Bool = ```false```,
 )::Nothing
@@ -586,7 +586,7 @@
 <a href="contracts.html#Metacells.Contracts.vector_of_is_skeleton_per_gene">
 <code>vector_of_is_skeleton_per_gene
 </code>
-</a>. We just pick the genes that are regulators, and are not excluded, lateral or forbidden.
+</a>. We just pick the genes that are regulators and markers, and are not excluded, lateral or forbidden.
 </p>
 <p>
 <strong>Inputs

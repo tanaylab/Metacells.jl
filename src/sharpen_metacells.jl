@@ -4277,10 +4277,10 @@ The `daf_per_round` are the repositories of the earlier rounds (rounds 0 to N-1)
 consecutive pair of rounds we read both the [`matrix_of_n_cells_per_prev_block_type_per_block_type`](@ref) and the
 [`matrix_of_n_cells_per_prev_metacell_type_per_metacell_type`](@ref) (the type flow from the previous round, by block
 type and by metacell type) from the later round's repository, that is, from every repository except the first (round 0
-has no previous round). Each matrix is normalized by its total number of cells, so that the finer by-metacell flow,
-which has many more edges, does not dominate the by-block flow. We minimize the combined (averaged) crossings of both
-using random-restart hill climbing (`restarts` restarts, since the problem is NP-hard) and write the resulting order
-into `output_daf`, which is typically the prev repository shared by all the rounds, so that they all see the same order.
+has no previous round). Both matrices of a transition count the same cells, so they contribute crossings at the same
+scale. We minimize the total crossings of both using random-restart hill climbing (`restarts` restarts, since the
+problem is NP-hard) and write the resulting order into `output_daf`, which is typically the prev repository shared by
+all the rounds, so that they all see the same order.
 
 # Rounds
 

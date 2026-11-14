@@ -456,8 +456,8 @@ function provisional_block_index_of_query_cell(  # UNTESTED
     return argmin(score_per_block)
 end
 
-# The z-scores of the query cell in the found modules of a block. These are the z-scores
-# `compute_z_score_per_found_module_per_region_cell!` computes, for a single cell.
+# The z-scores of the query cell in the found modules of a block. This is the formula of
+# `compute_z_score_per_found_module_per_region_cell!`, for a single cell, with the fraction computed in `Float64`.
 function compute_z_score_per_found_module_of_query_cell!(  # UNTESTED
     projection_atlas::ProjectionAtlas;
     block_index::Integer,

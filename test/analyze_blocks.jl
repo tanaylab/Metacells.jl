@@ -148,6 +148,28 @@ function expected_is_marker_per_gene(
 end
 
 nested_test("analyze_blocks") do
+    nested_test("types") do
+        daf = MemoryDaf(; name = "types!")
+        add_axis!(daf, "cell", ["C$(cell_index)" for cell_index in 1:6])
+        add_axis!(daf, "metacell", ["M1", "M2", "M3"])
+        add_axis!(daf, "block", ["B1", "B2"])
+        set_vector!(daf, "cell", "metacell", ["M1", "M1", "M1", "M2", "M3", ""])
+        set_vector!(daf, "metacell", "block", ["B1", "B1", "B2"])
+
+        nested_test("type_per_block_by_cells") do
+            # B1's cells are mostly of type T, though its metacells are one of each type.
+            set_vector!(daf, "metacell", "type", ["T", "U", "U"])
+            compute_vector_of_type_per_block_by_cells!(daf)
+            @test get_vector(daf, "block", "type").array == ["T", "U"]
+        end
+
+        nested_test("type_per_cell_by_blocks") do
+            set_vector!(daf, "block", "type", ["X", "Y"])
+            compute_vector_of_type_per_cell_by_blocks!(daf)
+            @test get_vector(daf, "cell", "type").array == ["X", "X", "X", "X", "Y", ""]
+        end
+    end
+
     nested_test("rms distances leave the skeleton fractions query unchanged") do
         daf = dense_skeleton_fractions_daf()
         linear_fraction_per_skeleton_per_metacell = Matrix(get_query(daf, SKELETON_FRACTIONS_QUERY).array)

@@ -972,7 +972,7 @@
 <a href="contracts.html#Metacells.Contracts.matrix_of_n_cells_per_prev_metacell_type_per_metacell_type">
 <code>matrix_of_n_cells_per_prev_metacell_type_per_metacell_type
 </code>
-</a> (the type flow from the previous round, by block type and by metacell type) from the later round&#39;s repository, that is, from every repository except the first (round 0 has no previous round). Each matrix is normalized by its total number of cells, so that the finer by-metacell flow, which has many more edges, does not dominate the by-block flow. We minimize the combined (averaged) crossings of both using random-restart hill climbing (
+</a> (the type flow from the previous round, by block type and by metacell type) from the later round&#39;s repository, that is, from every repository except the first (round 0 has no previous round). Both matrices of a transition count the same cells, so they contribute crossings at the same scale. We minimize the total crossings of both using random-restart hill climbing (
 <code>restarts
 </code> restarts, since the problem is NP-hard) and write the resulting order into 
 <code>output_daf

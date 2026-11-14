@@ -504,7 +504,7 @@ end
     compute_vector_of_block_closest_by_pertinent_markers_per_cell!(
         daf::DafWriter;
         gene_fraction_regularization::AbstractFloat = $(DEFAULT.gene_fraction_regularization),
-        overwrite::Bool = false
+        overwrite::Bool = $(DEFAULT.overwrite),
     )::Nothing
 
 Compute and set [`vector_of_block_closest_by_pertinent_markers_per_cell`](@ref). This is the block with the minimal
@@ -514,6 +514,8 @@ block, adding the `gene_fraction_regularization`.
 Unlike other fold factors, this does not require each gene to be based on at least `MIN_SIGNIFICANT_GENE_UMIS`. A single
 cell has few UMIs of each gene, so such a floor would ignore most of them. Instead, the high
 `gene_fraction_regularization` reduces the effect of genes with few UMIs.
+
+$(CONTRACT)
 """
 @logged :mcs_ops @computation Contract(;
     axes = [gene_axis(RequiredInput), cell_axis(RequiredInput), block_axis(RequiredInput)],
@@ -2264,7 +2266,7 @@ end
     )::Nothing
 
 Compute and set
-`[matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block`](@ref). This
+[`matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block`](@ref). This
 will also copy [`base_block_axis`](@ref) from the `base_daf` into the `other_daf` if needed.
 
 # Other
@@ -2925,7 +2927,7 @@ end
     )::Nothing
 
 Compute and set
-`[matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block`](@ref). This is
+[`matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block`](@ref). This is
 the projected-metacells counterpart of
 [`compute_matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block!`](@ref):
 each cell is correlated against the metacell it was projected onto (never a member of, so the metacell is not
@@ -3062,7 +3064,7 @@ end
     )::Nothing
 
 Compute and set
-`[matrix_of_correlation_between_base_neighborhood_cells_and_projected_punctuated_metacells_per_gene_per_base_block`](@ref).
+[`matrix_of_correlation_between_base_neighborhood_cells_and_projected_punctuated_metacells_per_gene_per_base_block`](@ref).
 This is the projected counterpart of
 [`compute_matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block!`](@ref)
 that punctuates (leaves out the cell's own UMIs) only where the cell is a member of the metacell it was projected onto
@@ -3322,11 +3324,8 @@ $(CONTRACT)
         vector_of_type_per_metacell(RequiredInput),
         vector_of_type_per_block(CreatedOutput),
     ],
-) function compute_vector_of_type_per_block_by_cells!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
-    type_per_block = daf["@ cell : metacell ?? : type / block =@ >> Mode"].array
+) function compute_vector_of_type_per_block_by_cells!(daf::DafWriter; overwrite::Bool = false)::Nothing
+    type_per_block = daf["@ cell [ metacell != '' ] : metacell : type / metacell : block =@ >> Mode"].array
     set_vector!(daf, "block", "type", type_per_block; overwrite)
     return nothing
 end
@@ -3343,17 +3342,14 @@ This method is used when blocks are annotated with types (which is typically a s
 $(CONTRACT)
 """
 @logged :mcs_ops @computation Contract(;
-    axes = [metacell_axis(RequiredInput), block_axis(RequiredInput)],
+    axes = [cell_axis(RequiredInput), metacell_axis(RequiredInput), block_axis(RequiredInput)],
     data = [
         vector_of_metacell_per_cell(RequiredInput),
         vector_of_block_per_metacell(RequiredInput),
         vector_of_type_per_block(RequiredInput),
         vector_of_type_per_cell(CreatedOutput),
     ],
-) function compute_vector_of_type_per_cell_by_blocks!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_type_per_cell_by_blocks!(daf::DafWriter; overwrite::Bool = false)::Nothing
     type_per_cell = daf["@ cell : metacell ?? '' : block : type"].array
     set_vector!(daf, "cell", "type", type_per_cell; overwrite)
     return nothing

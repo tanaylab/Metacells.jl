@@ -738,13 +738,13 @@ $(CONTRACT)
 end
 
 """
-    function compute_is_skeleton_per_gene_vector!(
+    function compute_vector_of_is_skeleton_per_gene!(
         daf::DafWriter;
         overwrite::Bool = $(DEFAULT.overwrite),
     )::Nothing
 
-Compute and set [`vector_of_is_skeleton_per_gene`](@ref). We just pick the genes that are regulators, and are not
-excluded, lateral or forbidden.
+Compute and set [`vector_of_is_skeleton_per_gene`](@ref). We just pick the genes that are regulators and markers, and
+are not excluded, lateral or forbidden.
 
 $(CONTRACT)
 """
@@ -773,10 +773,8 @@ $(CONTRACT)
 
     set_vector!(daf, "gene", "is_skeleton", is_skeleton_per_gene; overwrite)
 
-    name_per_gene = axis_vector(daf, "gene")
-    @debug (
-        "Skeletons: $(length(is_skeleton_per_gene))" * " [ $(join(sort(name_per_gene[is_skeleton_per_gene]), ", ")) ]"
-    ) _group = :mcs_results
+    name_per_skeleton = sort(axis_vector(daf, "gene")[is_skeleton_per_gene])
+    @debug "Skeletons: $(length(name_per_skeleton)) [ $(join(name_per_skeleton, ", ")) ]" _group = :mcs_results
 
     @assert any(is_skeleton_per_gene)
     return nothing
@@ -1076,7 +1074,7 @@ end
 # For a base-neighborhood correlation matrix (gene X base_block), the per-marker mean change from the round-0 `base_daf`
 # and the fraction of the base blocks in which the gene significantly improved (by at least `0.05`) or degraded, over
 # the base blocks where the gene is scored (has a non-zero correlation) at round 0.
-function correlation_change_per_marker(  # UNTESTED
+function correlation_change_per_marker(
     daf::DafReader,
     base_daf::DafReader,
     property_name::AbstractString,
@@ -1176,7 +1174,7 @@ $(CONTRACT2)
             RequiredInput,
         ),
     ],
-) function compute_skeleton_report(; daf::DafReader, base_daf::Maybe{DafReader} = nothing)::DataFrame  # UNTESTED
+) function compute_skeleton_report(; daf::DafReader, base_daf::Maybe{DafReader} = nothing)::DataFrame
     is_marker_per_gene = plain_array(get_vector(daf, "gene", "is_marker"))
     indices_of_markers = findall(is_marker_per_gene)
     n_markers = length(indices_of_markers)
@@ -1193,7 +1191,7 @@ $(CONTRACT2)
         Matrix{Float32}(correlation_per_gene_per_gene[indices_of_markers, indices_of_skeletons])
 
     # Assign each marker to the skeleton it is most correlated with (excluding itself when it is a skeleton), and note
-    # whether it is lateral.
+    # whether it is lateral. A marker with no other skeleton is assigned to none (position 0), and isn't counted.
     top_skeleton_per_marker = Vector{Int}(undef, n_markers)
     is_lateral_per_marker = Vector{Bool}(undef, n_markers)
     for marker_position in 1:n_markers
@@ -1228,6 +1226,9 @@ $(CONTRACT2)
     pertinent_count_per_skeleton = zeros(Int, n_skeletons)
     for marker_position in 1:n_markers
         skeleton = top_skeleton_per_marker[marker_position]
+        if skeleton == 0
+            continue
+        end
         if is_lateral_per_marker[marker_position]
             lateral_count_per_skeleton[skeleton] += 1
         else
@@ -1263,7 +1264,7 @@ $(CONTRACT2)
 end
 
 # The per-skeleton sum of a per-marker value over the markers of a category (grouped by their most-correlated skeleton).
-function sum_per_skeleton(  # UNTESTED
+function sum_per_skeleton(
     top_skeleton_per_marker::AbstractVector{<:Integer},
     is_in_category_per_marker::AbstractVector{Bool},
     value_per_marker::AbstractVector{<:Real},
@@ -1272,15 +1273,16 @@ function sum_per_skeleton(  # UNTESTED
     n_markers = length(top_skeleton_per_marker)
     sums_per_skeleton = zeros(Float32, n_skeletons)
     for marker_position in 1:n_markers
-        if is_in_category_per_marker[marker_position]
-            sums_per_skeleton[top_skeleton_per_marker[marker_position]] += value_per_marker[marker_position]
+        skeleton = top_skeleton_per_marker[marker_position]
+        if skeleton > 0 && is_in_category_per_marker[marker_position]
+            sums_per_skeleton[skeleton] += value_per_marker[marker_position]
         end
     end
     return sums_per_skeleton
 end
 
 # The mean per skeleton (the sum divided by the count, or zero where the count is zero).
-function mean_per_skeleton(  # UNTESTED
+function mean_per_skeleton(
     sum_per_skeleton::AbstractVector{<:Real},
     count_per_skeleton::AbstractVector{<:Integer},
 )::Vector{Float32}
@@ -1293,7 +1295,7 @@ end
 
 # Add a `lat_<name>`, `lat_<name>_r` (the lateral value's ratio out of the lateral-plus-pertinent total), `pert_<name>`
 # trio of columns to the report.
-function add_skeleton_trio!(  # UNTESTED
+function add_skeleton_trio!(
     data_frame::DataFrame,
     name::AbstractString,
     lateral_per_skeleton::AbstractVector{<:Real},
