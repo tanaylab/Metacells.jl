@@ -1,3 +1,26 @@
+# Six metacells in two blocks, with their linear fractions stored as a dense `Float32` metacell × gene matrix, so the
+# query of the skeletons' fractions is a plain matrix, which `densify` returns itself.
+function dense_skeleton_fractions_daf()::MemoryDaf
+    daf = MemoryDaf(; name = "skeleton!")
+    add_axis!(daf, "gene", ["G1", "G2", "G3"])
+    add_axis!(daf, "metacell", ["M$(metacell_index)" for metacell_index in 1:6])
+    add_axis!(daf, "block", ["B1", "B2"])
+    set_vector!(daf, "gene", "is_skeleton", [true, true, false])
+    set_vector!(daf, "metacell", "block", ["B1", "B2", "B1", "B2", "B1", "B2"])
+    linear_fraction_per_gene_per_metacell = Float32[
+        0.10 0.20 0.11 0.21 0.12 0.22
+        0.30 0.05 0.31 0.06 0.32 0.07
+        0.60 0.75 0.58 0.73 0.56 0.71
+    ]
+    set_matrix!(daf, "metacell", "gene", "linear_fraction", flipped(linear_fraction_per_gene_per_metacell))
+    UMIs_per_gene_per_metacell = UInt32.(round.(linear_fraction_per_gene_per_metacell .* 1000))
+    set_matrix!(daf, "gene", "metacell", "UMIs", UMIs_per_gene_per_metacell)
+    set_vector!(daf, "metacell", "total_UMIs", vec(sum(UMIs_per_gene_per_metacell; dims = 1)))
+    return daf
+end
+
+const SKELETON_FRACTIONS_QUERY = "@ gene [ is_skeleton ] @ metacell :: linear_fraction"
+
 function markers_daf(; is_sparse::Bool)::MemoryDaf
     rng = MersenneTwister(123456)
     n_genes = 40
@@ -125,6 +148,13 @@ function expected_is_marker_per_gene(
 end
 
 nested_test("analyze_blocks") do
+    nested_test("rms distances leave the skeleton fractions query unchanged") do
+        daf = dense_skeleton_fractions_daf()
+        linear_fraction_per_skeleton_per_metacell = Matrix(get_query(daf, SKELETON_FRACTIONS_QUERY).array)
+        compute_matrix_of_rms_euclidean_skeleton_fold_distance_per_metacell_per_block!(daf)
+        @test get_query(daf, SKELETON_FRACTIONS_QUERY).array == linear_fraction_per_skeleton_per_metacell
+    end
+
     nested_test("sums past 32 bits") do
         daf = MemoryDaf(; name = "sums!")
         add_axis!(daf, "gene", ["G1"])

@@ -60,6 +60,7 @@ import ..AnalyzeCells.fill_dense_column!
 import ..AnalyzeCells.sparse_cell_reference_correlation_per_gene_per_group!
 import ..AnalyzeGenes.compute_is_marker_per_region_per_gene
 import ..AnalyzeGenes.fill_vector_of_is_correlated_with_skeleton_per_gene!
+import ..AnalyzeMetacells.new_log_linear_fraction_per_skeleton_per_metacell
 
 # Needed because of JET:
 import Metacells.Contracts.base_block_axis
@@ -352,17 +353,13 @@ $(CONTRACT)
         vector_of_block_per_metacell(RequiredInput),
         matrix_of_rms_euclidean_skeleton_fold_distance_per_metacell_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_rms_euclidean_skeleton_fold_distance_per_metacell_per_block!(  # UNTESTED
+) function compute_matrix_of_rms_euclidean_skeleton_fold_distance_per_metacell_per_block!(
     daf::DafWriter;
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
 )::Nothing
-    gene_fraction_regularization = Float32(gene_fraction_regularization)
-    # The query reads the skeleton columns and flips them into a new matrix, which is then modified in place.
     log_linear_fraction_per_skeleton_per_metacell =
-        densify(daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"].array; eltype = Float32)
-    log_linear_fraction_per_skeleton_per_metacell .=
-        log2.(log_linear_fraction_per_skeleton_per_metacell .+ gene_fraction_regularization)
+        new_log_linear_fraction_per_skeleton_per_metacell(daf; gene_fraction_regularization)
     block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
 
     n_skeletons, n_metacells = size(log_linear_fraction_per_skeleton_per_metacell)
@@ -434,7 +431,7 @@ $(CONTRACT)
 end
 
 # The squared Euclidean distance between a column of `value_per_row_per_column` and the `centroid_per_row`.
-function squared_distance_from_centroid(  # UNTESTED
+function squared_distance_from_centroid(
     value_per_row_per_column::AbstractMatrix{<:AbstractFloat},
     column_index::Integer,
     centroid_per_row::AbstractVector{Float64},

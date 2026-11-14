@@ -21,6 +21,8 @@ using ..AnalyzeMetacells
 using ..Contracts
 using ..Defaults
 
+import ..AnalyzeMetacells.new_log_linear_fraction_per_skeleton_per_metacell
+
 import Random.default_rng
 
 # Needed because of JET:
@@ -84,7 +86,7 @@ $(CONTRACT)
         vector_of_total_UMIs_per_metacell(RequiredInput),
         vector_of_block_per_metacell(CreatedOutput),
     ],
-) function compute_metacells_blocks!(  # UNTESTED
+) function compute_metacells_blocks!(
     daf::DafWriter;
     n_blocks::Maybe{Integer} = nothing,
     max_block_span::Real = function_default(compute_vector_of_is_marker_per_gene!, :min_marker_gene_range_fold),
@@ -101,10 +103,10 @@ $(CONTRACT)
     @assert 0 < max_fold_confidence < 1
     max_fold_gene_fraction_regularization = Float32(max_fold_gene_fraction_regularization)
 
-    log_linear_fraction_per_skeleton_per_metacell =
-        densify(daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"].array; eltype = Float32)
-    log_linear_fraction_per_skeleton_per_metacell .=
-        log2.(log_linear_fraction_per_skeleton_per_metacell .+ GENE_FRACTION_REGULARIZATION_FOR_CELLS)
+    log_linear_fraction_per_skeleton_per_metacell = new_log_linear_fraction_per_skeleton_per_metacell(
+        daf;
+        gene_fraction_regularization = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
+    )
 
     if n_blocks === nothing
         distances_between_metacells = compute_max_skeleton_fold_distance_between_metacells(
@@ -161,7 +163,7 @@ end
 
 # The maximal confident fold distance of any significant skeleton gene between each pair of metacells. See
 # `compute_metacells_blocks!` for the meaning of the parameters.
-function compute_max_skeleton_fold_distance_between_metacells(  # UNTESTED
+function compute_max_skeleton_fold_distance_between_metacells(
     daf::DafReader;
     gene_fraction_regularization::AbstractFloat,
     min_significant_gene_UMIs::Integer,

@@ -109,6 +109,13 @@ function expected_correlation_per_gene(
 end
 
 nested_test("analyze_metacells") do
+    nested_test("knn distances leave the skeleton fractions query unchanged") do
+        daf = dense_skeleton_fractions_daf()
+        linear_fraction_per_skeleton_per_metacell = Matrix(get_query(daf, SKELETON_FRACTIONS_QUERY).array)
+        compute_matrix_of_knn_euclidean_skeleton_fold_distance_per_metacell_per_metacell!(daf; n_neighbors = 2)
+        @test get_query(daf, SKELETON_FRACTIONS_QUERY).array == linear_fraction_per_skeleton_per_metacell
+    end
+
     nested_test("correlation_between_cells_and_metacells") do
         gene_fraction_regularization = 1e-4
         for is_sparse in (true, false)

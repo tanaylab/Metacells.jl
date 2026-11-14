@@ -255,7 +255,7 @@ end
 
 # The `n_neighbors` nearest other points (columns) of each point, by Euclidean distance. The edges of each point are
 # consecutive in the result, `n_neighbors` per point, sorted by the neighbor index.
-function nearest_neighbors_per_point(  # UNTESTED
+function nearest_neighbors_per_point(
     point_per_dimension_per_point::AbstractMatrix{T},
     n_neighbors::Integer,
 )::Tuple{Vector{Int}, Vector{T}} where {T <: AbstractFloat}
@@ -281,6 +281,24 @@ function nearest_neighbors_per_point(  # UNTESTED
     end
 
     return (neighbor_index_per_edge, distance_per_edge)
+end
+
+# A new matrix of the log (base 2) of the linear fraction of each skeleton gene in each metacell, adding the
+# `gene_fraction_regularization` to deal with zero fractions. It never shares memory with the `daf`, so the caller may
+# modify it.
+function new_log_linear_fraction_per_skeleton_per_metacell(
+    daf::DafReader;
+    gene_fraction_regularization::AbstractFloat,
+)::Matrix{Float32}
+    log_linear_fraction_per_skeleton_per_metacell = densify(  # NOJET
+        daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"].array;
+        eltype = Float32,
+        copy = true,
+    )
+    regularization = Float32(gene_fraction_regularization)
+    log_linear_fraction_per_skeleton_per_metacell .=
+        log2.(log_linear_fraction_per_skeleton_per_metacell .+ regularization)
+    return log_linear_fraction_per_skeleton_per_metacell
 end
 
 """
@@ -310,7 +328,7 @@ $(CONTRACT)
         matrix_of_linear_fraction_per_gene_per_metacell(RequiredInput),
         matrix_of_knn_euclidean_skeleton_fold_distance_per_metacell_per_metacell(CreatedOutput),
     ],
-) function compute_matrix_of_knn_euclidean_skeleton_fold_distance_per_metacell_per_metacell!(  # UNTESTED
+) function compute_matrix_of_knn_euclidean_skeleton_fold_distance_per_metacell_per_metacell!(
     daf::DafWriter;
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     n_neighbors::Integer = 15,
@@ -318,11 +336,8 @@ $(CONTRACT)
 )::Nothing
     n_metacells = axis_length(daf, "metacell")
     @assert 0 < n_neighbors < n_metacells
-    gene_fraction_regularization = Float32(gene_fraction_regularization)
     log_linear_fraction_per_skeleton_per_metacell =
-        densify(daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"].array; eltype = Float32)
-    log_linear_fraction_per_skeleton_per_metacell .=
-        log2.(log_linear_fraction_per_skeleton_per_metacell .+ gene_fraction_regularization)
+        new_log_linear_fraction_per_skeleton_per_metacell(daf; gene_fraction_regularization)
     neighbor_index_per_edge, distance_per_edge =
         nearest_neighbors_per_point(log_linear_fraction_per_skeleton_per_metacell, n_neighbors)
     @assert all(distance_per_edge .> 0)
@@ -842,7 +857,7 @@ function compute_prior_position_per_metacell(;  # UNTESTED
 
     umap_x_per_prev_metacell = plain_array(get_vector(prev_daf, "metacell", "umap_x"))
     umap_y_per_prev_metacell = plain_array(get_vector(prev_daf, "metacell", "umap_y"))
-    prev_metacell_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : index").array  # NOJET
+    prev_metacell_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : index").array
 
     metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
 

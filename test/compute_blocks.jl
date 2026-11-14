@@ -1,6 +1,17 @@
 import Metacells.ComputeBlocks.compute_confidence_intervals
 
 nested_test("compute_blocks") do
+    nested_test("blocks leave the skeleton fractions query unchanged") do
+        for n_blocks in (nothing, 2)
+            nested_test("$(n_blocks === nothing ? "hclust" : "n_blocks")") do
+                daf = dense_skeleton_fractions_daf()
+                linear_fraction_per_skeleton_per_metacell = Matrix(get_query(daf, SKELETON_FRACTIONS_QUERY).array)
+                compute_metacells_blocks!(daf; n_blocks, rng = MersenneTwister(123), overwrite = true)
+                @test get_query(daf, SKELETON_FRACTIONS_QUERY).array == linear_fraction_per_skeleton_per_metacell
+            end
+        end
+    end
+
     nested_test("compute_confidence_intervals with totals past 32 bits") do
         linear_fraction_per_skeleton_per_metacell = Float32[0.25 0.5; 0.001 0.0]
         total_UMIs_per_metacell = UInt64[6_000_000_000, 1_000]
