@@ -390,8 +390,11 @@ $(CONTRACT2)
     rng::AbstractRNG = default_rng(),
     overwrite::Bool = false,
 )::Nothing
-    @assert min_cells_in_metacell >= 2
+    @assert min_cells_in_metacell >= 4
     @assert max_cells_in_metacell >= 2 * min_cells_in_metacell
+    @assert gene_fraction_regularization > 0
+    @assert std_UMIs_regularization > 0
+    @assert outlier_UMIs_regularization > 0
     @assert 0 < target_cell_total_UMIs_quantile < 1
     @assert min_metacell_total_UMIs > 0
     @assert min_migration_likelihood > 0
@@ -1886,6 +1889,8 @@ function compute_outlier_certificates(;  # UNTESTED
     # Reduce the per-worker candidates to the per-cell maximal fold. Only fold-exceeding candidates exist, so every cell
     # that appears is an outlier, recording the certificate of the module instance that flagged it most strongly. Equal
     # folds go to the lowest module instance, so the certificate does not depend on which thread found which candidate.
+    # The `-Inf32` only seeds each cell's maximum (approved), and is never stored; a cell with no candidate keeps its
+    # "none" module index 0.
     max_fold_per_cell = fill(-Inf32, n_cells)
     total_found_module_index_per_cell = zeros(Int, n_cells)
     for candidates in candidates_per_worker
@@ -3479,7 +3484,7 @@ function relocate_dissolved_points!(;
         end
 
         nearest_cluster_index = 0
-        nearest_distance = Inf
+        nearest_distance = Inf  # Only seeds the minimum (approved); the assert below checks a cluster was found.
         for cluster_index in 1:n_clusters
             if is_dissolved_per_cluster[cluster_index] || n_center_points_per_cluster[cluster_index] == 0
                 continue

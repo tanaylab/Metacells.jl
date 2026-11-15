@@ -943,7 +943,7 @@ is_gmara_lateral_per_gene .&amp; .!get_vector(daf, &quot;gene&quot;, &quot;is_la
 </pre>
 <p>A mask of cells that are excluded from consideration. This can be due to any number of reasons - doublets, too low a number of UMIs, to high a percentage of excluded gene UMIs, etc. Excluded cells are not grouped into metacells etc., so they are ignored in all properties that sum UMIs per group (e.g., 
 <code>total_UMIs
-</code> per metacell).
+</code> per metacell). A cell with no UMIs in the non-excluded genes must be excluded.
 </p>
 <p>This vector is created in a supervised way based on biological and technical considerations.
 </p>
@@ -3573,7 +3573,9 @@ is_gmara_lateral_per_gene .&amp; .!get_vector(daf, &quot;gene&quot;, &quot;is_la
 )::Pair{VectorKey, DataSpecification}
 </code>
 </pre>
-<p>The z score of the distance between each query cell and its projected atlas metacell modules. If this is low, then it is likely that the cell is actually a good match for the metacell.
+<p>The z score of the distance between each query cell and its projected atlas metacell modules. If this is low, then it is likely that the cell is actually a good match for the metacell. A cell that wasn&#39;t projected (one with an empty 
+<code>projected_metacell
+</code>) has an infinite z score.
 </p>
 <p>This vector is populated by 
 <a href="project_cells.html#Metacells.ProjectCells.compute_cells_projection!">

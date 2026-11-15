@@ -212,7 +212,7 @@
 <code class="language-julia hljs">compute_cells_projection!(;
     query_daf::DafWriter,
     atlas_daf::DafReader,
-    gene_fraction_regularization::Real = ```0.0001```,
+    gene_fraction_regularization::AbstractFloat = ```0.0001```,
     std_UMIs_regularization::AbstractFloat = ```2.0```,
     overwrite::Bool = ```false```,
 )::Nothing

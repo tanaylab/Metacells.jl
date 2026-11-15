@@ -94,6 +94,7 @@ $(CONTRACT)
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_METACELLS,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     n_genes = axis_length(daf, "gene")
     n_metacells = axis_length(daf, "metacell")
     is_marker_per_region_per_gene = compute_is_marker_per_region_per_gene(
@@ -266,6 +267,8 @@ function is_region_marker_gene(;
     min_significant_gene_UMIs::Integer,
     gene_fraction_regularization::Float32,
 )::Bool where {F <: AbstractFloat, L <: AbstractFloat}
+    # The `typemin` and the `-Inf32` below only seed maximums (approved); `minimal_log_linear_fraction` asserts the
+    # region isn't empty, so both are replaced.
     maximal_fraction = typemin(F)
     for (region_position, metacell_index) in enumerate(indices_of_region_metacells)
         maximal_fraction = max(maximal_fraction, linear_fraction_per_metacell[metacell_index])
@@ -296,11 +299,13 @@ function minimal_log_linear_fraction(
     log_linear_fraction_per_metacell::AbstractVector{L},
     min_marker_quantile::Real,
 )::L where {L <: AbstractFloat}
+    @assert !isempty(log_linear_fraction_per_metacell)
     if min_marker_quantile == 0
-        minimal_log_linear_fraction = typemax(L)
+        minimal_log_linear_fraction = typemax(L)  # Only seeds the minimum (approved).
         for log_linear_fraction in log_linear_fraction_per_metacell
             minimal_log_linear_fraction = min(minimal_log_linear_fraction, log_linear_fraction)
         end
+        @assert minimal_log_linear_fraction < typemax(L)
         return minimal_log_linear_fraction
     else
         return L(sparse_quantile!(log_linear_fraction_per_metacell, min_marker_quantile))
@@ -1049,7 +1054,7 @@ function most_correlated_gene_in_set_per_marker(  # UNTESTED
     top_correlation_per_marker = Vector{Float32}(undef, n_markers)
     parallel_loop_wo_rng(1:n_markers; name = "most_correlated_gene_in_set_per_marker") do marker_position
         best_position = 0
-        best_correlation = -Inf32
+        best_correlation = -Inf32  # Only seeds the maximum (approved); "none" is `best_position == 0`.
         for set_position in set_marker_positions
             if set_position != marker_position
                 correlation = correlation_per_marker_per_marker[marker_position, set_position]
@@ -1198,7 +1203,7 @@ $(CONTRACT2)
         marker_gene_index = indices_of_markers[marker_position]
         is_lateral_per_marker[marker_position] = is_lateral_per_gene[marker_gene_index]
         best_skeleton_position = 0
-        best_correlation = -Inf32
+        best_correlation = -Inf32  # Only seeds the maximum (approved); "none" is `best_skeleton_position == 0`.
         for skeleton_position in 1:n_skeletons
             if indices_of_skeletons[skeleton_position] == marker_gene_index
                 continue

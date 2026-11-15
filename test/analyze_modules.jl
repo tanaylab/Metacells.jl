@@ -73,13 +73,21 @@ nested_test("analyze_modules") do
         end
 
         nested_test("identical other points") do
-            # The last point's other points are identical, so their distances from their center are all zero.
+            # The last point's other points are identical, so their distances from their center are all zero. Their
+            # variance is floored at its rounding error, so the last point, which is away from them, is far from them.
             value_per_dim_per_column = Float32[1 1 1 1 1 2; 1 1 1 1 1 3]
             z_score_per_point = Vector{Float32}(undef, 6)
             compute_punctuated_distance_z_score_per_point!(z_score_per_point, value_per_dim_per_column, 1:6; buffers)
             expected_z_score_per_point = expected_punctuated_z_score_per_point(value_per_dim_per_column)
             @test maximum(abs.(z_score_per_point[1:5] .- expected_z_score_per_point[1:5])) < 1e-4
-            @test z_score_per_point[6] == 0
+            @test 1e5 < z_score_per_point[6] < floatmax(Float32)
+        end
+
+        nested_test("identical points") do
+            value_per_dim_per_column = Float32[1 1 1 1 1; 2 2 2 2 2]
+            z_score_per_point = Vector{Float32}(undef, 5)
+            compute_punctuated_distance_z_score_per_point!(z_score_per_point, value_per_dim_per_column, 1:5; buffers)
+            @test z_score_per_point == [0, 0, 0, 0, 0]
         end
     end
 end

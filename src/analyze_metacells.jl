@@ -205,7 +205,7 @@ $(CONTRACT)
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_METACELLS,
     overwrite::Bool = false,
 )::Nothing
-    @assert gene_fraction_regularization >= 0
+    @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "linear_fraction")
     empty_dense_matrix!(
@@ -335,6 +335,7 @@ $(CONTRACT)
     overwrite::Bool = false,
 )::Nothing
     n_metacells = axis_length(daf, "metacell")
+    @assert gene_fraction_regularization > 0
     @assert 0 < n_neighbors < n_metacells
     log_linear_fraction_per_skeleton_per_metacell =
         new_log_linear_fraction_per_skeleton_per_metacell(daf; gene_fraction_regularization)
@@ -388,6 +389,7 @@ $(CONTRACT)
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     n_genes = axis_length(daf, "gene")
 
@@ -554,6 +556,7 @@ $(CONTRACT)
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     n_genes = axis_length(daf, "gene")
 

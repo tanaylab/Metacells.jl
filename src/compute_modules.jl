@@ -727,7 +727,7 @@ function closest_column_position(
     @check_turbo_vector(value_per_row)
     @check_turbo_matrix(value_per_row_per_column)
     closest_position = 0
-    closest_squared_distance = Inf
+    closest_squared_distance = Inf  # Only seeds the minimum (approved); the assert below checks a column was found.
     for (position, column_index) in enumerate(column_indices)
         squared_distance = 0.0
         @turbo for row_index in eachindex(value_per_row)

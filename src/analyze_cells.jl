@@ -22,6 +22,7 @@ import Metacells.Contracts.cell_axis
 import Metacells.Contracts.gene_axis
 import Metacells.Contracts.matrix_of_UMIs_per_gene_per_cell
 import Metacells.Contracts.vector_of_is_base_outlier_per_cell
+import Metacells.Contracts.vector_of_is_excluded_per_cell
 import Metacells.Contracts.vector_of_is_excluded_per_gene
 import Metacells.Contracts.vector_of_metacell_per_cell
 import Metacells.Contracts.vector_of_total_UMIs_per_cell
@@ -40,6 +41,7 @@ $(CONTRACT)
     axes = [cell_axis(RequiredInput), gene_axis(RequiredInput)],
     data = [
         vector_of_is_excluded_per_gene(RequiredInput),
+        vector_of_is_excluded_per_cell(OptionalInput),
         matrix_of_UMIs_per_gene_per_cell(RequiredInput),
         vector_of_total_UMIs_per_cell(CreatedOutput),
     ],
@@ -48,6 +50,11 @@ $(CONTRACT)
     overwrite::Bool = false,
 )::Nothing
     total_UMIs_per_cell = daf["@ cell @ gene [ ! is_excluded ] :: UMIs >| Sum type UInt32"].array
+    is_excluded_per_cell = get_vector(daf, "cell", "is_excluded"; default = false).array
+    @assert all(
+        cell_index -> is_excluded_per_cell[cell_index] || total_UMIs_per_cell[cell_index] > 0,
+        eachindex(total_UMIs_per_cell),
+    ) "a non-excluded cell has no UMIs"
     set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell; overwrite)
     @debug "Mean (included) UMIs per cell: $(mean(total_UMIs_per_cell))" _group = :mcs_results  # NOLINT
     return nothing

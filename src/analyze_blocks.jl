@@ -293,6 +293,7 @@ $(CONTRACT)
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_METACELLS,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     fraction_per_gene_per_block = get_matrix(daf, "gene", "block", "linear_fraction")
     n_blocks = size(fraction_per_gene_per_block, 2)
@@ -358,6 +359,7 @@ $(CONTRACT)
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     log_linear_fraction_per_skeleton_per_metacell =
         new_log_linear_fraction_per_skeleton_per_metacell(daf; gene_fraction_regularization)
     block_index_per_metacell = get_query(daf, "@ metacell : block : index").array
@@ -532,6 +534,7 @@ $(CONTRACT)
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     n_cells = axis_length(daf, "cell")
 
@@ -781,6 +784,7 @@ $(CONTRACT)
             priority_per_other_block[block_index] =
                 (-confusion_fraction_per_other_block[block_index], Float32(fold_distance_per_other_block[block_index]))
         end
+        # A sort key only (approved): it orders the base block first, and is never stored.
         priority_per_other_block[base_block_index] = (-Inf32, -Inf32)
         sortperm!(ordered_block_indices, priority_per_other_block)
 
@@ -1148,6 +1152,7 @@ We only consider genes which are markers in the overall population. We then appl
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_METACELLS,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     n_blocks = axis_length(daf, "block")
 
     is_in_neighborhood_per_other_block_per_base_block =
@@ -1217,6 +1222,7 @@ We only consider genes which are markers in the overall population. We then appl
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_METACELLS,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     n_blocks = axis_length(daf, "block")
 
     is_in_environment_per_metacell_per_block = plain_array(get_matrix(daf, "metacell", "block", "is_in_environment"))
@@ -1963,6 +1969,7 @@ $(CONTRACT)
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     n_genes = axis_length(daf, "gene")
     n_blocks = axis_length(daf, "block")
@@ -2323,6 +2330,7 @@ $(CONTRACT2)
     bin::Maybe{Integer} = nothing,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
 
     @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(other_daf, "gene"))
@@ -2987,6 +2995,7 @@ $(CONTRACT2)
     bin::Maybe{Integer} = nothing,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
 
     @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(other_daf, "gene"))
@@ -3126,6 +3135,7 @@ $(CONTRACT2)
     bin::Maybe{Integer} = nothing,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
 
     @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(other_daf, "gene"))

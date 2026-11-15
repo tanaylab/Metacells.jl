@@ -27,6 +27,7 @@ import Metacells.AnalyzeCells.cell_group_membership_from_block_neighborhoods
 import Metacells.AnalyzeCells.fill_dense_column!
 import Metacells.AnalyzeCells.sparse_cell_reference_correlation_per_gene_per_group!
 import Metacells.AnalyzeModules.compute_std_fraction_regularization_per_block
+import Metacells.AnalyzeModules.floored_distance_variance
 import Metacells.SharpenMetacells.collect_total_found_modules
 
 # Needed because of JET:
@@ -70,7 +71,7 @@ import Metacells.Contracts.vector_of_total_UMIs_per_metacell
     compute_cells_projection!(;
         query_daf::DafWriter,
         atlas_daf::DafReader,
-        gene_fraction_regularization::Real = $(DEFAULT.gene_fraction_regularization),
+        gene_fraction_regularization::AbstractFloat = $(DEFAULT.gene_fraction_regularization),
         std_UMIs_regularization::AbstractFloat = $(DEFAULT.std_UMIs_regularization),
         overwrite::Bool = $(DEFAULT.overwrite),
     )::Nothing
@@ -149,13 +150,15 @@ $(CONTRACT2)
 ) function compute_cells_projection!(;  # UNTESTED
     query_daf::DafWriter,
     atlas_daf::DafReader,
-    gene_fraction_regularization::Real = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
+    gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     std_UMIs_regularization::AbstractFloat = function_default(
         compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!,
         :std_UMIs_regularization,
     ),
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
+    @assert std_UMIs_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     query_gene_index_per_atlas_pertinent_marker, query_gene_index_per_atlas_gene =
         map_query_atlas_genes(; query_daf, atlas_daf)
@@ -176,6 +179,7 @@ $(CONTRACT2)
     n_query_cells = length(is_excluded_per_query_cell)
     indices_of_included_query_cells = findall(.!is_excluded_per_query_cell)
     projected_metacell_index_per_query_cell = zeros(UInt32, n_query_cells)
+    # An unprojected cell keeps the `Inf` (approved, and documented in the contract).
     projected_modules_z_score_per_query_cell = fill(Inf32, n_query_cells)
 
     n_blocks = length(projection_atlas.squared_norm_per_block)
@@ -224,9 +228,20 @@ $(CONTRACT2)
         )
 
         projected_metacell_index_per_query_cell[query_cell_index] = metacell_index
-        projected_modules_z_score_per_query_cell[query_cell_index] =
-            (distance - projection_atlas.mean_euclidean_modules_cells_distance_per_metacell[metacell_index]) /
-            projection_atlas.std_euclidean_modules_cells_distance_per_metacell[metacell_index]
+        # The metacell's std is also floored at the rounding error of the query cell's own distance.
+        std_distance = sqrt(
+            floored_distance_variance(
+                Float64(projection_atlas.std_euclidean_modules_cells_distance_per_metacell[metacell_index])^2,
+                distance * distance,
+            ),
+        )
+        if std_distance == 0
+            projected_modules_z_score_per_query_cell[query_cell_index] = 0  # Identical to all the metacell's cells.
+        else
+            projected_modules_z_score_per_query_cell[query_cell_index] =
+                (distance - projection_atlas.mean_euclidean_modules_cells_distance_per_metacell[metacell_index]) /
+                std_distance
+        end
         return nothing
     end
 
@@ -557,6 +572,8 @@ function projected_metacell_of_query_cell(  # UNTESTED
             squared_distance_per_block_candidate_metacell[candidate_position] = squared_distance
         end
 
+        # The `Inf`s only seed the minimums (approved). The assert below checks an own metacell was found, which is also
+        # a candidate, so both positions are set.
         nearest_position = 0
         nearest_squared_distance = Inf
         nearest_own_position = 0
@@ -997,6 +1014,7 @@ $(CONTRACT2)
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
 )::Nothing
+    @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     n_genes_in_atlas = axis_length(atlas_daf, "gene")
     n_genes_in_query = axis_length(query_daf, "gene")
@@ -1146,7 +1164,7 @@ $(CONTRACT2)
     overwrite::Bool = false,
     bin::Maybe{Integer} = nothing,
 )::Nothing
-    @assert 0 <= gene_fraction_regularization <= 1
+    @assert 0 < gene_fraction_regularization <= 1
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     @assert min_neighborhood_query_cells > 1
 

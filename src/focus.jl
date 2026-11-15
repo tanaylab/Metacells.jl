@@ -147,6 +147,8 @@ $(CONTRACT2)
     @assert 0 < n_neighbors
     @assert 0 <= min_marker_quantile < 1
     @assert marker_min_significant_gene_UMIs >= 0
+    @assert gene_fraction_regularization > 0
+    @assert max_fold_gene_fraction_regularization > 0
     @assert marker_gene_fraction_regularization > 0
 
     is_skeleton_per_gene = Vector{Bool}(get_vector(full_daf, "gene", "is_skeleton").array)

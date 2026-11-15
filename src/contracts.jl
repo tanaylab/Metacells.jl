@@ -507,7 +507,8 @@ end
 
 A mask of cells that are excluded from consideration. This can be due to any number of reasons - doublets, too low a
 number of UMIs, to high a percentage of excluded gene UMIs, etc. Excluded cells are not grouped into metacells etc., so
-they are ignored in all properties that sum UMIs per group (e.g., `total_UMIs` per metacell).
+they are ignored in all properties that sum UMIs per group (e.g., `total_UMIs` per metacell). A cell with no UMIs in
+the non-excluded genes must be excluded.
 
 This vector is created in a supervised way based on biological and technical considerations.
 """
@@ -2023,7 +2024,8 @@ end
     )::Pair{VectorKey, DataSpecification}
 
 The z score of the distance between each query cell and its projected atlas metacell modules. If this is low, then it is
-likely that the cell is actually a good match for the metacell.
+likely that the cell is actually a good match for the metacell. A cell that wasn't projected (one with an empty
+`projected_metacell`) has an infinite z score.
 
 This vector is populated by [`compute_cells_projection!`](@ref Metacells.ProjectCells.compute_cells_projection!).
 """

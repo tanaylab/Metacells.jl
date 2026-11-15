@@ -98,7 +98,7 @@ $(CONTRACT)
     rng::AbstractRNG = default_rng(),
     overwrite::Bool = false,
 )::Nothing
-    @assert max_fold_gene_fraction_regularization >= 0
+    @assert max_fold_gene_fraction_regularization > 0
     @assert max_fold_min_significant_gene_UMIs >= 0
     @assert 0 < max_fold_confidence < 1
     max_fold_gene_fraction_regularization = Float32(max_fold_gene_fraction_regularization)

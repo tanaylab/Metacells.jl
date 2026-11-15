@@ -64,6 +64,14 @@ const PUNCTUATED_PANEL_WIDTH = 64
 # How many times the rounding error of a squared distance a variance of distances must exceed to count as nonzero.
 const PUNCTUATED_VARIANCE_ROUNDING_FACTOR = 1e3
 
+# A `variance` of distances, floored at their rounding error (`PUNCTUATED_VARIANCE_ROUNDING_FACTOR` times `ε` times the
+# `max_squared_distance`, which includes the distance of the point being scored). A z score divided by its square root
+# is then about 0 for a difference that is only rounding, and large but finite for a real one. It is zero only if all
+# the distances are zero, that is, all the points are identical.
+function floored_distance_variance(variance::Real, max_squared_distance::Real)::Float64
+    return max(Float64(variance), PUNCTUATED_VARIANCE_ROUNDING_FACTOR * eps(Float64) * Float64(max_squared_distance))
+end
+
 # Reusable buffers for `compute_punctuated_distance_z_score_per_point!`, for groups of up to `max_n_points` points with
 # up to `max_n_dims` dimensions.
 struct PunctuatedDistanceBuffers
@@ -193,6 +201,7 @@ $(CONTRACT)
     std_UMIs_regularization::AbstractFloat = 2.0,
     overwrite::Bool = false,
 )::Nothing
+    @assert std_UMIs_regularization > 0
     n_metacells = axis_length(daf, "metacell")
     n_blocks = axis_length(daf, "block")
     n_modules = axis_length(daf, "module")
@@ -714,6 +723,7 @@ $(CONTRACT)
     ),
     overwrite::Bool = false,
 )::Nothing
+    @assert std_UMIs_regularization > 0
     n_cells = axis_length(daf, "cell")
     n_metacells = axis_length(daf, "metacell")
     n_blocks = axis_length(daf, "block")
@@ -748,6 +758,7 @@ $(CONTRACT)
 
     mean_distance_per_metacell = zeros(Float32, n_metacells)
     std_distance_per_metacell = zeros(Float32, n_metacells)
+    # A cell with no metacell keeps the `Inf` (approved, and documented in the contract).
     z_score_per_cell = fill(Inf32, n_cells)
 
     n_workers = max_worker_id(n_blocks)
@@ -841,8 +852,12 @@ $(CONTRACT)
             end
             mean_distance = sum_distances / n_metacell_cells
             mean_distance_per_metacell[metacell_index] = mean_distance
-            std_distance_per_metacell[metacell_index] =
-                sqrt(max((sum_squared_distances - sum_distances * mean_distance) / (n_metacell_cells - 1), 0.0))
+            std_distance_per_metacell[metacell_index] = sqrt(
+                floored_distance_variance(
+                    (sum_squared_distances - sum_distances * mean_distance) / (n_metacell_cells - 1),
+                    maximum(squared_distance_per_metacell_cell),
+                ),
+            )
 
             first_position = last_position + 1
         end
@@ -1144,6 +1159,7 @@ function compute_std_fraction_regularization_per_block(  # UNTESTED
     std_UMIs_regularization::AbstractFloat,
 )::Vector{Float32}
     total_neighborhood_UMIs_per_block = plain_array(get_vector(daf, "block", "total_neighborhood_UMIs"))
+    @assert all(>(0), total_neighborhood_UMIs_per_block)
     n_neighborhood_cells_per_block = plain_array(get_vector(daf, "block", "n_neighborhood_cells"))
     return Float32.(std_UMIs_regularization .* n_neighborhood_cells_per_block ./ total_neighborhood_UMIs_per_block)
 end
@@ -1289,16 +1305,17 @@ end
 # in the space of the dimensions (rows) of `value_per_dim_per_column`. The points are the columns `column_per_point`.
 # Both are exactly punctuated: a point's distance is from the center of the group's other points, and it is compared
 # with the mean and standard deviation of the other points' distances from that same center. A group of fewer than 4
-# points gives a z score of 0, since a point's 2 other points are always at the same distance from their center. A
-# point whose other points are all at the same distance (up to rounding) also gives a z score of 0. Return the squared
-# distance of each point from the center of all the points, which is valid until the next call with the same `buffers`.
+# points gives a z score of 0, since a point's 2 other points are always at the same distance from their center. The
+# variance of the other points' distances is floored at its rounding error (see `floored_distance_variance`). Return the
+# squared distance of each point from the center of all the points, which is valid until the next call with the same
+# `buffers`.
 #
 # Removing point `i` from a group of `n` points moves the center by `-(xᵢ - c) / (n - 1)`, so point `i`'s distance from
 # it is `n / (n - 1)` times its distance from `c`, and another point `j`'s squared distance from it is
 # `dⱼ² + 2 (xⱼ - c)·(xᵢ - c) / (n - 1) + dᵢ² / (n - 1)²`. The dot products are the Gram matrix of the offsets from `c`,
 # computed a panel of columns at a time, so the whole group takes `O(n² × n_dims)`. This sum cancels: a squared distance
-# that should be zero is left with a rounding error of up to about `ε` times the largest squared offset. So a variance
-# of the distances below `PUNCTUATED_VARIANCE_ROUNDING_FACTOR` times that is taken as zero.
+# that should be zero is left with a rounding error of up to about `ε` times the largest squared offset, which is why
+# the variance is floored at `PUNCTUATED_VARIANCE_ROUNDING_FACTOR` times that.
 function compute_punctuated_distance_z_score_per_point!(
     z_score_per_point::AbstractVector{<:AbstractFloat},
     value_per_dim_per_column::AbstractMatrix{<:AbstractFloat},
@@ -1340,7 +1357,7 @@ function compute_punctuated_distance_z_score_per_point!(
 
     z_score_per_point .= 0
     if n_points >= 4
-        variance_floor = PUNCTUATED_VARIANCE_ROUNDING_FACTOR * eps(Float64) * maximum(squared_offset_per_point)
+        max_squared_offset = maximum(squared_offset_per_point)
         for first_point_index in 1:PUNCTUATED_PANEL_WIDTH:n_points
             last_point_index = min(first_point_index + PUNCTUATED_PANEL_WIDTH - 1, n_points)
             n_panel_points = last_point_index - first_point_index + 1
@@ -1357,8 +1374,12 @@ function compute_punctuated_distance_z_score_per_point!(
             for panel_point_index in 1:n_panel_points
                 @views dot_per_point = dot_per_point_per_panel_point[:, panel_point_index]
                 point_index = first_point_index + panel_point_index - 1
-                z_score_per_point[point_index] =
-                    punctuated_distance_z_score(squared_offset_per_point, dot_per_point, point_index, variance_floor)
+                z_score_per_point[point_index] = punctuated_distance_z_score(
+                    squared_offset_per_point,
+                    dot_per_point,
+                    point_index,
+                    max_squared_offset,
+                )
             end
         end
     end
@@ -1367,13 +1388,14 @@ function compute_punctuated_distance_z_score_per_point!(
 end
 
 # The punctuated z score of the point `point_index`, given the squared distance of each point from the center of all the
-# points, and the dot product of each point's offset from that center with the offset of the point `point_index`. A
-# variance of the other points' distances up to the `variance_floor` gives a z score of 0.
+# points, and the dot product of each point's offset from that center with the offset of the point `point_index`. The
+# variance of the other points' distances is floored by `floored_distance_variance` at the `max_squared_offset`'s
+# rounding error.
 function punctuated_distance_z_score(
     squared_offset_per_point::AbstractVector{Float64},
     dot_per_point::AbstractVector{Float64},
     point_index::Int,
-    variance_floor::Float64,
+    max_squared_offset::Float64,
 )::Float64
     n_points = length(squared_offset_per_point)
     shift_scale = 1.0 / (n_points - 1)
@@ -1392,9 +1414,12 @@ function punctuated_distance_z_score(
         sum_squared_distances += distance * distance
     end
     mean_distance = sum_distances / (n_points - 1)
-    variance = (sum_squared_distances - sum_distances * mean_distance) / (n_points - 2)
-    if variance <= variance_floor
-        return 0.0
+    variance = floored_distance_variance(
+        (sum_squared_distances - sum_distances * mean_distance) / (n_points - 2),
+        max_squared_offset,
+    )
+    if variance == 0
+        return 0.0  # All the points are identical.
     end
     own_distance = n_points * shift_scale * sqrt(own_squared_distance)
     return (own_distance - mean_distance) / sqrt(variance)
