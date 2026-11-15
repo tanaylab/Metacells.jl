@@ -51,25 +51,17 @@ nested_test("analyze_modules") do
             ) < 1e-9
         end
 
-        nested_test("two points") do
-            value_per_dim_per_column = Float32[0 3; 0 4]
-            z_score_per_point = Vector{Float32}(undef, 2)
-            squared_distance_per_point = compute_punctuated_distance_z_score_per_point!(
-                z_score_per_point,
-                value_per_dim_per_column,
-                1:2;
-                buffers,
-            )
-            @test z_score_per_point == [0, 0]
-            @test squared_distance_per_point == [6.25, 6.25]
-        end
-
         nested_test("three points") do
-            # Each point's two other points are at the same distance from their own center.
+            # Each point's two other points are at the same distance from their own center, so a metacell has at least 4
+            # cells.
             value_per_dim_per_column = Float32[0 3 7; 0 4 1]
             z_score_per_point = Vector{Float32}(undef, 3)
-            compute_punctuated_distance_z_score_per_point!(z_score_per_point, value_per_dim_per_column, 1:3; buffers)
-            @test z_score_per_point == [0, 0, 0]
+            @test_throws AssertionError compute_punctuated_distance_z_score_per_point!(
+                z_score_per_point,
+                value_per_dim_per_column,
+                1:3;
+                buffers,
+            )
         end
 
         nested_test("identical other points") do

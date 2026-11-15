@@ -428,6 +428,7 @@ function own_block_punctuated_correlation_per_gene_per_block!(  # UNTESTED
             cell_log_fraction =
                 log2(cell_UMIs / cell_total_UMIs + gene_fraction_regularization) - background_log_fraction
             if is_punctuated_per_cell === nothing || is_punctuated_per_cell[cell_index]
+                @assert total_UMIs_per_metacell[metacell_index] > cell_total_UMIs  # The metacell has other cells.
                 metacell_log_fraction =
                     log2(
                         (metacell_UMIs - cell_UMIs) / (total_UMIs_per_metacell[metacell_index] - cell_total_UMIs) +

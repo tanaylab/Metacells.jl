@@ -1304,11 +1304,11 @@ end
 # Fill `z_score_per_point` with the punctuated z score of the distance of each point of a group from the group's center,
 # in the space of the dimensions (rows) of `value_per_dim_per_column`. The points are the columns `column_per_point`.
 # Both are exactly punctuated: a point's distance is from the center of the group's other points, and it is compared
-# with the mean and standard deviation of the other points' distances from that same center. A group of fewer than 4
-# points gives a z score of 0, since a point's 2 other points are always at the same distance from their center. The
-# variance of the other points' distances is floored at its rounding error (see `floored_distance_variance`). Return the
-# squared distance of each point from the center of all the points, which is valid until the next call with the same
-# `buffers`.
+# with the mean and standard deviation of the other points' distances from that same center. A group has at least 4
+# points (a metacell has at least `min_cells_in_metacell` cells), since a point's 2 other points are always at the same
+# distance from their center. The variance of the other points' distances is floored at its rounding error (see
+# `floored_distance_variance`). Return the squared distance of each point from the center of all the points, which is
+# valid until the next call with the same `buffers`.
 #
 # Removing point `i` from a group of `n` points moves the center by `-(xᵢ - c) / (n - 1)`, so point `i`'s distance from
 # it is `n / (n - 1)` times its distance from `c`, and another point `j`'s squared distance from it is
@@ -1325,6 +1325,7 @@ function compute_punctuated_distance_z_score_per_point!(
     n_dims = size(value_per_dim_per_column, 1)
     n_points = length(column_per_point)
     @assert length(z_score_per_point) == n_points
+    @assert n_points >= 4
 
     @views center_per_dim = buffers.center_per_dim[1:n_dims]
     offset_per_dim_per_point = reshape(view(buffers.offset_per_dim_per_point, 1:(n_dims * n_points)), n_dims, n_points)
@@ -1355,32 +1356,25 @@ function compute_punctuated_distance_z_score_per_point!(
         squared_offset_per_point[point_index] = squared_offset
     end
 
-    z_score_per_point .= 0
-    if n_points >= 4
-        max_squared_offset = maximum(squared_offset_per_point)
-        for first_point_index in 1:PUNCTUATED_PANEL_WIDTH:n_points
-            last_point_index = min(first_point_index + PUNCTUATED_PANEL_WIDTH - 1, n_points)
-            n_panel_points = last_point_index - first_point_index + 1
-            dot_per_point_per_panel_point = reshape(
-                view(buffers.dot_per_point_per_panel_point, 1:(n_points * n_panel_points)),
-                n_points,
-                n_panel_points,
-            )
-            mul!(
-                dot_per_point_per_panel_point,
-                transpose(offset_per_dim_per_point),
-                view(offset_per_dim_per_point, :, first_point_index:last_point_index),
-            )
-            for panel_point_index in 1:n_panel_points
-                @views dot_per_point = dot_per_point_per_panel_point[:, panel_point_index]
-                point_index = first_point_index + panel_point_index - 1
-                z_score_per_point[point_index] = punctuated_distance_z_score(
-                    squared_offset_per_point,
-                    dot_per_point,
-                    point_index,
-                    max_squared_offset,
-                )
-            end
+    max_squared_offset = maximum(squared_offset_per_point)
+    for first_point_index in 1:PUNCTUATED_PANEL_WIDTH:n_points
+        last_point_index = min(first_point_index + PUNCTUATED_PANEL_WIDTH - 1, n_points)
+        n_panel_points = last_point_index - first_point_index + 1
+        dot_per_point_per_panel_point = reshape(
+            view(buffers.dot_per_point_per_panel_point, 1:(n_points * n_panel_points)),
+            n_points,
+            n_panel_points,
+        )
+        mul!(
+            dot_per_point_per_panel_point,
+            transpose(offset_per_dim_per_point),
+            view(offset_per_dim_per_point, :, first_point_index:last_point_index),
+        )
+        for panel_point_index in 1:n_panel_points
+            @views dot_per_point = dot_per_point_per_panel_point[:, panel_point_index]
+            point_index = first_point_index + panel_point_index - 1
+            z_score_per_point[point_index] =
+                punctuated_distance_z_score(squared_offset_per_point, dot_per_point, point_index, max_squared_offset)
         end
     end
 

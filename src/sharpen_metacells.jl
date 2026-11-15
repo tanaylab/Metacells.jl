@@ -1696,24 +1696,22 @@ function compute_outlier_certificates(;  # UNTESTED
     actual_UMIs_per_cell = zeros(UInt32, n_cells)
 
     # Per-cell metacell membership (0 = ungrouped) and per-metacell total UMIs, both read-only inside the parallel loop.
-    # The single cell of a single-cell metacell has no punctuated baseline to compare against, so it is left ungrouped -
-    # it can never be an outlier.
+    # A metacell has at least `min_cells_in_metacell` cells, so each cell has a punctuated baseline to compare against.
     metacell_index_per_cell = zeros(Int32, n_cells)
     metacell_total_UMIs_per_metacell = zeros(UInt64, n_sharp_metacells)
-    # Each grouped metacell's cells and their total UMIs, in ascending order of the total UMIs. The expected UMIs of a
-    # cell with no UMIs of a module grow with its total UMIs, so a binary search finds the ones that may be outliers.
+    # Each metacell's cells and their total UMIs, in ascending order of the total UMIs. The expected UMIs of a cell with
+    # no UMIs of a module grow with its total UMIs, so a binary search finds the ones that may be outliers.
     sorted_cell_indices_per_metacell = Vector{Int}[Int[] for _ in 1:n_sharp_metacells]
     sorted_total_UMIs_per_metacell = Vector{Int}[Int[] for _ in 1:n_sharp_metacells]
     for (sharp_metacell_index, cell_indices) in enumerate(cells_of_sharp_metacells)
-        if length(cell_indices) > 1
-            for cell_index in cell_indices
-                metacell_index_per_cell[cell_index] = sharp_metacell_index
-                metacell_total_UMIs_per_metacell[sharp_metacell_index] += total_UMIs_per_cell[cell_index]
-            end
-            sorted_cell_indices = sort(cell_indices; by = cell_index -> total_UMIs_per_cell[cell_index])
-            sorted_cell_indices_per_metacell[sharp_metacell_index] = sorted_cell_indices
-            sorted_total_UMIs_per_metacell[sharp_metacell_index] = total_UMIs_per_cell[sorted_cell_indices]
+        @assert length(cell_indices) > 1
+        for cell_index in cell_indices
+            metacell_index_per_cell[cell_index] = sharp_metacell_index
+            metacell_total_UMIs_per_metacell[sharp_metacell_index] += total_UMIs_per_cell[cell_index]
         end
+        sorted_cell_indices = sort(cell_indices; by = cell_index -> total_UMIs_per_cell[cell_index])
+        sorted_cell_indices_per_metacell[sharp_metacell_index] = sorted_cell_indices
+        sorted_total_UMIs_per_metacell[sharp_metacell_index] = total_UMIs_per_cell[sorted_cell_indices]
     end
 
     prev_total_modules = collect_total_found_modules(;

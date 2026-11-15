@@ -413,6 +413,7 @@ $(CONTRACT)
 
     total_punctuated_metacell_UMIs_per_grouped_cell =
         total_UMIs_per_metacell[metacell_index_per_grouped_cell] .- total_UMIs_per_grouped_cell
+    @assert all(>(0), total_punctuated_metacell_UMIs_per_grouped_cell)  # Each metacell has other cells.
 
     correlation_between_cells_and_punctuated_metacells_per_gene = zeros(Float32, n_genes)
 
@@ -590,6 +591,7 @@ $(CONTRACT)
     total_projected_metacell_UMIs_per_grouped_cell =
         total_UMIs_per_metacell[projected_metacell_index_per_grouped_cell] .-
         total_UMIs_per_grouped_cell .* is_punctuated_per_grouped_cell
+    @assert all(>(0), total_projected_metacell_UMIs_per_grouped_cell)  # Each metacell has other cells.
 
     correlation_between_cells_and_projected_punctuated_metacells_per_gene = zeros(Float32, n_genes)
 
