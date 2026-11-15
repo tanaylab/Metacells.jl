@@ -390,7 +390,7 @@ $(CONTRACT2)
     rng::AbstractRNG = default_rng(),
     overwrite::Bool = false,
 )::Nothing
-    @assert min_cells_in_metacell >= 1
+    @assert min_cells_in_metacell >= 2
     @assert max_cells_in_metacell >= 2 * min_cells_in_metacell
     @assert 0 < target_cell_total_UMIs_quantile < 1
     @assert min_metacell_total_UMIs > 0

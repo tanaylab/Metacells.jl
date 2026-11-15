@@ -830,6 +830,7 @@ $(CONTRACT)
             )
 
             n_metacell_cells = last_position - first_position + 1
+            @assert n_metacell_cells > 1
             sum_distances = 0.0
             sum_squared_distances = 0.0
             @check_turbo_vector(squared_distance_per_metacell_cell)
@@ -840,11 +841,8 @@ $(CONTRACT)
             end
             mean_distance = sum_distances / n_metacell_cells
             mean_distance_per_metacell[metacell_index] = mean_distance
-            std_distance_per_metacell[metacell_index] = if n_metacell_cells > 1
+            std_distance_per_metacell[metacell_index] =
                 sqrt(max((sum_squared_distances - sum_distances * mean_distance) / (n_metacell_cells - 1), 0.0))
-            else
-                NaN
-            end
 
             first_position = last_position + 1
         end

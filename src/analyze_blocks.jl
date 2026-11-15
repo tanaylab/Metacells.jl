@@ -3214,68 +3214,6 @@ $(CONTRACT2)
     return nothing
 end
 
-# Log the mean, over each base block's neighborhood, of the correlation between cells and the metacells they were
-# projected onto, of each gene's expression. This is the projected-metacells counterpart of the punctuated
-# `compute_matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block!`:
-# since the cells were never members of the metacells, the metacell expression is not punctuated. Unlike that
-# computation this only logs the means and writes no matrix. The `base_daf` provides the blocks, neighborhoods and
-# marker genes; the `query_daf` the cells and their projected metacell; the `atlas_daf` the metacell expression. All
-# three share the gene axis; the `query_daf` cells may be a subset of the `base_daf` cells (mapped to their base block
-# by name), and cells with no projected metacell do not participate.
-function log_projected_base_neighborhood_correlation_means(;  # UNTESTED
-    base_daf::DafReader,
-    query_daf::DafReader,
-    atlas_daf::DafReader,
-    bin::Maybe{Integer} = nothing,
-    gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
-)::Nothing
-    @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(query_daf, "gene"))
-    @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(atlas_daf, "gene"))
-
-    base_block_index_per_cell = base_block_index_per_other_cell(base_daf, query_daf)
-
-    projected_metacell_name_per_cell = plain_array(get_vector(query_daf, "cell", "projected_metacell"))
-    atlas_metacell_index_per_cell =
-        axis_indices(atlas_daf, "metacell", projected_metacell_name_per_cell; allow_empty = true, allow_missing = true)
-
-    total_UMIs_per_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
-    sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(query_daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
-    total_UMIs_per_atlas_metacell = plain_array(get_vector(atlas_daf, "metacell", "total_UMIs"))
-    UMIs_per_atlas_metacell_per_gene = get_matrix(atlas_daf, "metacell", "gene", "UMIs")
-
-    if bin === nothing
-        is_in_bin_per_gene = nothing
-    else
-        # The gene `bin` is a cross-validation property of the model (`atlas_daf`); it is not part of any contract.
-        is_in_bin_per_gene = plain_array(get_vector(atlas_daf, "gene", "bin")) .== bin
-        @assert any(is_in_bin_per_gene)
-        @assert !all(is_in_bin_per_gene)
-    end
-
-    correlation_per_gene_per_base_block, n_participating_cells_per_base_block =
-        correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_base_block(;
-            base_daf,
-            metacell_index_per_cell = atlas_metacell_index_per_cell,
-            total_UMIs_per_cell,
-            sparse_UMIs_per_cell_per_gene,
-            total_UMIs_per_metacell = total_UMIs_per_atlas_metacell,
-            UMIs_per_metacell_per_gene = UMIs_per_atlas_metacell_per_gene,
-            punctuate = false,
-            gene_fraction_regularization,
-            base_block_index_per_cell,
-        )
-
-    log_base_neighborhood_correlation_means(;
-        base_daf,
-        correlation_per_gene_per_base_block,
-        n_participating_cells_per_base_block,
-        is_in_bin_per_gene,
-        metacells_qualifier = "projected",
-    )
-
-    return nothing
-end
-
 """
     compute_vector_of_type_per_block_by_metacells!(
         daf::DafWriter;
