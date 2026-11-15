@@ -300,7 +300,11 @@
 <code>max_modules_z_score
 </code>. This is the distance of the cell from its metacell&#39;s center, in the module z-score space of its block, compared with the mean and standard deviation of the distances of the metacell&#39;s other cells. It is punctuated too: the center is that of the metacell&#39;s other cells. A cell flagged only by its modules z score has no module certificate (the previous round&#39;s block and module that flagged it are empty, and its expected and actual UMIs are zero). Ejecting the outliers can drop a metacell below 
 <code>min_cells_in_metacell
-</code>; we dissolve such a metacell, relocate all its cells to the nearest surviving metacell of its block (by the same module z-score distance used above), and detect the outliers again - so a cell forced into a metacell it does not fit is caught. This repeats until no metacell is dissolved. A block&#39;s last metacell is never dissolved, so every outlier&#39;s certificate names a metacell that survives.
+</code>; we dissolve such a metacell, relocate all its cells to the nearest surviving metacell of its block (by the same module z-score distance used above), and detect the outliers again - so a cell forced into a metacell it does not fit is caught. This repeats until no metacell is dissolved. When all the metacells of a block would be dissolved, the largest gets one chance to absorb the others&#39; cells; a block&#39;s single metacell below 
+<code>min_cells_in_metacell
+</code> is dissolved, leaving the block&#39;s cells with no metacell. So every final metacell has at least 
+<code>min_cells_in_metacell
+</code> cells, and every outlier&#39;s certificate names a metacell that survives.
 </li>
 <li>The final clusters are the sharp metacells. We name them using the 
 <code>prefix

@@ -296,8 +296,10 @@ manifold, compute a `sharp_daf` metacells repository, which hopefully more faith
     outliers can drop a metacell below `min_cells_in_metacell`; we dissolve such a metacell, relocate all its cells to
     the nearest surviving metacell of its block (by the same module z-score distance used above), and detect the
     outliers again - so a cell forced into a metacell it does not fit is caught. This repeats until no metacell is
-    dissolved. A block's last metacell is never dissolved, so every outlier's certificate names a metacell that
-    survives.
+    dissolved. When all the metacells of a block would be dissolved, the largest gets one chance to absorb the others'
+    cells; a block's single metacell below `min_cells_in_metacell` is dissolved, leaving the block's cells with no
+    metacell. So every final metacell has at least `min_cells_in_metacell` cells, and every outlier's certificate names
+    a metacell that survives.
  5. The final clusters are the sharp metacells. We name them using the `prefix`. The prefixes
     [`sharpening_rounds`](@ref Metacells.Pipeline.sharpening_rounds) gives each round are one way to choose it.
 
@@ -1656,8 +1658,7 @@ end
 # `min_outlier_fold` for a module instance of the metacell's block, or `min_foreign_outlier_fold` for a module instance
 # of any other block. A flagged cell is an outlier, with the certificate of the flagging module instance that most
 # deviates. So is a cell in `is_modules_z_score_outlier_per_cell`, which has no module certificate unless a module also
-# flagged it. A metacell is never emptied - every outlier names the metacell it was ejected from, so if all the cells of
-# a metacell are outliers, none of them is.
+# flagged it. A metacell whose cells are all outliers keeps none of them, so it is dissolved.
 #
 # The loop is parallel over module instances. `sparse_UMIs_per_cell_per_gene` is a CSC matrix whose columns are genes,
 # so each instance walks the nonzeros of its module's gene columns (the cells that actually express it). A cell with no
@@ -1925,21 +1926,6 @@ function compute_outlier_certificates(;  # UNTESTED
         end
     end
 
-    # Every outlier names the metacell it was ejected from, so a metacell must keep at least one cell. If all the cells
-    # of a metacell are outliers, none of them is.
-    for cell_indices in cells_of_sharp_metacells
-        if all(cell_index -> is_outlier_per_cell[cell_index], cell_indices)
-            for cell_index in cell_indices
-                is_outlier_per_cell[cell_index] = false
-                in_metacell_index_per_cell[cell_index] = 0
-                by_prev_block_name_per_cell[cell_index] = ""
-                by_prev_module_name_per_cell[cell_index] = ""
-                expected_UMIs_per_cell[cell_index] = 0
-                actual_UMIs_per_cell[cell_index] = 0
-            end
-        end
-    end
-
     n_outlier_cells = sum(is_outlier_per_cell)
     n_grouped_cells = sum(length(cell_indices) for cell_indices in cells_of_sharp_metacells; init = 0)
     n_fold_only_outlier_cells =
@@ -1996,8 +1982,9 @@ end
 
 # Eject the outlier cells from the sharp metacells. Ejecting the outliers can drop a metacell below
 # `min_cells_in_metacell` cells; such a metacell is dissolved, all its cells (outliers included) are relocated to the
-# nearest surviving metacell of its block, and the outliers are detected again - so a cell relocated into a metacell it
-# does not fit is caught. This repeats until no metacell is dissolved. Mutates `cells_of_sharp_metacells` (and the
+# nearest surviving metacell of its block (or are left with no metacell if none survives), and the outliers are detected
+# again - so a cell relocated into a metacell it does not fit is caught. This repeats until no metacell is dissolved.
+# Mutates `cells_of_sharp_metacells` (and the
 # parallel `block_index_per_sharp_metacell`) into the final metacells, and returns the certificates of the cells ejected
 # from them.
 function eject_outliers!(;  # UNTESTED
@@ -2241,7 +2228,7 @@ end
 # The metacells to dissolve: those left with fewer than `min_cells_in_metacell` cells once their outliers are ejected. A
 # block's last metacell is never dissolved - there would be nowhere to relocate its cells to - so if all the metacells
 # of a block would be dissolved, the one that keeps the most cells survives to absorb the rest.
-function pick_dissolved_metacells(;  # UNTESTED
+function pick_dissolved_metacells(;
     cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
     block_index_per_sharp_metacell::AbstractVector{<:Integer},
     is_outlier_per_cell::Union{AbstractVector{Bool}, BitVector},
@@ -2258,8 +2245,10 @@ function pick_dissolved_metacells(;  # UNTESTED
         push!(sharp_metacell_indices_per_block[block_index], sharp_metacell_index)
     end
 
+    # When all the metacells of a block are dissolved, the largest gets one chance to absorb the others' cells. A
+    # block's single metacell has nothing to absorb, so it is dissolved, and the block is left with no metacells.
     for sharp_metacell_indices in sharp_metacell_indices_per_block
-        if !isempty(sharp_metacell_indices) &&
+        if length(sharp_metacell_indices) > 1 &&
            all(sharp_metacell_index -> is_dissolved_per_sharp_metacell[sharp_metacell_index], sharp_metacell_indices)
             surviving_sharp_metacell_index =
                 sharp_metacell_indices[argmax(n_kept_cells_per_sharp_metacell[sharp_metacell_indices])]
@@ -2324,6 +2313,11 @@ function relocate_dissolved_metacell_cells!(;
         # The block's metacells, as clusters of its cells - `relocate_dissolved_points!` works in the block's local
         # numbering, so map back to the global metacell indices when writing the results.
         sharp_metacell_indices = sharp_metacell_indices_per_block[block_index]
+        if all(sharp_metacell_index -> is_dissolved_per_sharp_metacell[sharp_metacell_index], sharp_metacell_indices)
+            sharp_metacell_index_per_cell[block_cell_indices] .= 0  # No metacell survived to take the block's cells.
+            return nothing
+        end
+
         local_index_per_sharp_metacell = Dict(
             sharp_metacell_index => local_index for
             (local_index, sharp_metacell_index) in enumerate(sharp_metacell_indices)

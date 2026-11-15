@@ -1,5 +1,6 @@
 import Metacells.SharpenMetacells.compute_baseline_metacell_aggregates
 import Metacells.SharpenMetacells.LocalClusters
+import Metacells.SharpenMetacells.pick_dissolved_metacells
 import Metacells.SharpenMetacells.relocate_dissolved_metacell_cells!
 import Metacells.SharpenMetacells.relocate_dissolved_points!
 import Metacells.SharpenMetacells.UMIs_per_pertinent_marker_per_block_cell
@@ -52,6 +53,37 @@ nested_test("sharpen_metacells") do
         )
         @test cells_of_sharp_metacells == [[1, 2, 6], [3, 4, 5]]
         @test block_index_per_sharp_metacell == [1, 1]
+    end
+
+    nested_test("relocate_dissolved_metacell_cells with no survivor") do
+        cells_of_sharp_metacells = Vector{Int}[[1, 2], [3, 4]]
+        block_index_per_sharp_metacell = [1, 2]
+        relocate_dissolved_metacell_cells!(;
+            cells_of_sharp_metacells,
+            block_index_per_sharp_metacell,
+            is_dissolved_per_sharp_metacell = BitVector([false, true]),
+            is_outlier_per_cell = falses(4),
+            block_cell_indices_per_block = [[1, 2], [3, 4]],
+            z_score_per_found_module_per_block_cell_per_block = [Float32[0 1], Float32[5 6]],
+            n_cells = 4,
+            n_blocks = 2,
+        )
+        @test cells_of_sharp_metacells == [[1, 2]]
+        @test block_index_per_sharp_metacell == [1]
+    end
+
+    nested_test("pick_dissolved_metacells") do
+        # Block 1 keeps its large metacell. Block 2's single metacell is too small. Block 3's metacells are all too
+        # small, so its largest gets a chance.
+        cells_of_sharp_metacells = Vector{Int}[1:5, 6:7, 8:10, 11:12, 13:15]
+        is_dissolved_per_sharp_metacell = pick_dissolved_metacells(;
+            cells_of_sharp_metacells,
+            block_index_per_sharp_metacell = [1, 1, 2, 3, 3],
+            is_outlier_per_cell = falses(15),
+            min_cells_in_metacell = 4,
+            n_blocks = 3,
+        )
+        @test is_dissolved_per_sharp_metacell == [false, true, true, true, false]
     end
 
     nested_test("UMIs_per_pertinent_marker_per_block_cell") do
