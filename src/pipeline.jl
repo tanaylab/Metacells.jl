@@ -206,12 +206,14 @@ end
         metacells_daf::DafWriter,
         metacell_per_cell::AbstractVector{<:AbstractString},
         empty_metacells::Maybe{EmptyImplicit} = nothing,
+        min_cells_in_metacell::Integer = $(DEFAULT.min_cells_in_metacell),
         overwrite::Bool = $(DEFAULT.overwrite),
     )::Nothing
 
 Bring in the base metacells the sharpening pipeline starts with. The cells are expected to have been imported already,
 but their assignment to metacells is supplied explicitly. It is filtered through `empty_metacells` to allow for values
-like `Outliers` to be safely converted to the empty string before being applied.
+like `Outliers` to be safely converted to the empty string before being applied. The cells of a metacell with fewer than
+`min_cells_in_metacell` cells (see [`sharpen_metacells!`](@ref)) are left with no metacell.
 
 # Cells
 
@@ -229,18 +231,46 @@ $(CONTRACT2)
         data = [vector_of_metacell_per_cell(GuaranteedOutput)],
     ) |> function_contract(compute_vector_of_is_base_outlier_per_cell!, 2),
     "metacells_daf",
-) function import_base_metacells!(;  # UNTESTED
+) function import_base_metacells!(;
     cells_daf::DafWriter,
     metacells_daf::DafWriter,
     metacell_per_cell::AbstractVector{<:AbstractString},
     empty_metacells::Maybe{EmptyImplicit} = nothing,
+    min_cells_in_metacell::Integer = function_default(sharpen_metacells!, :min_cells_in_metacell),
     overwrite::Bool = false,
 )::Nothing
+    @assert min_cells_in_metacell >= 4
     set_vector!(metacells_daf, "cell", "metacell", metacell_per_cell; overwrite)
     if empty_metacells !== nothing
         unify_empty_vector_values!(metacells_daf; axis = "cell", property = "metacell", empty_values = empty_metacells)
     end
+    ungroup_small_metacells!(metacells_daf; min_cells_in_metacell)
     compute_vector_of_is_base_outlier_per_cell!(; cells_daf, metacells_daf, overwrite)
+    return nothing
+end
+
+# Leave the cells of each metacell with fewer than `min_cells_in_metacell` cells with no metacell. The vector is only
+# written again if there is such a metacell.
+function ungroup_small_metacells!(daf::DafWriter; min_cells_in_metacell::Integer)::Nothing
+    metacell_per_cell = get_vector(daf, "cell", "metacell").array
+    n_cells_per_metacell = Dict{AbstractString, Int}()
+    for metacell in metacell_per_cell
+        if metacell != ""
+            n_cells_per_metacell[metacell] = get(n_cells_per_metacell, metacell, 0) + 1
+        end
+    end
+    small_metacells =
+        Set{AbstractString}(metacell for (metacell, n_cells) in n_cells_per_metacell if n_cells < min_cells_in_metacell)
+    if !isempty(small_metacells)
+        set_vector!(
+            daf,
+            "cell",
+            "metacell",
+            String[metacell in small_metacells ? "" : metacell for metacell in metacell_per_cell];
+            overwrite = true,
+        )
+        @debug "Ungrouped small metacells: $(length(small_metacells))" _group = :mcs_results
+    end
     return nothing
 end
 

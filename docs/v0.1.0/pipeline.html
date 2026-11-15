@@ -266,6 +266,7 @@
     metacells_daf::DafWriter,
     metacell_per_cell::AbstractVector{&lt;:AbstractString},
     empty_metacells::Maybe{EmptyImplicit} = nothing,
+    min_cells_in_metacell::Integer = ```12```,
     overwrite::Bool = ```false```,
 )::Nothing
 </code>
@@ -274,7 +275,13 @@
 <code>empty_metacells
 </code> to allow for values like 
 <code>Outliers
-</code> to be safely converted to the empty string before being applied.
+</code> to be safely converted to the empty string before being applied. The cells of a metacell with fewer than 
+<code>min_cells_in_metacell
+</code> cells (see 
+<a href="sharpen_metacells.html#Metacells.SharpenMetacells.sharpen_metacells!">
+<code>sharpen_metacells!
+</code>
+</a>) are left with no metacell.
 </p>
 <p>
 <strong>Cells
