@@ -167,17 +167,20 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
         vec(sum(is_correlated_with_skeletons_in_environment_per_gene_per_block .& .!is_lateral_per_gene; dims = 1))
     max_n_kmeans_gene_points =
         max(maximum(n_lateral_environment_marker_genes_per_block), maximum(n_local_genes_per_block))
+    # Each block's k-means runs serially, so the buffers prune the assignments.
     kmeans_buffers_per_worker = Tuple{KMeansBuffers{Float32}, KMeansBuffers{Float32}}[
         (
             KMeansBuffers{Float32}(;
                 n_dims = max_n_environment_metacells,
                 max_k = max_clusters,
                 n_points = max_n_kmeans_gene_points,
+                pruning = true,
             ),
             KMeansBuffers{Float32}(;
                 n_dims = max_n_environment_metacells,
                 max_k = max_clusters,
                 n_points = max_n_kmeans_gene_points,
+                pruning = true,
             ),
         ) for _ in 1:max_worker_id(n_blocks)
     ]

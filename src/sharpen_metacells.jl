@@ -518,7 +518,7 @@ $(CONTRACT2)
     # Channel pool of `KMeansBuffers` for `kmeans_in_rounds`'s nested parallel rounds, shared across
     # `compute_preferred_block_index_per_cell_per_block` and `compute_local_clusters` (which run sequentially below).
     # Each round holds a buffer in a single non-yielding scope, so it is sized to the workers of all the rounds of all
-    # the blocks.
+    # the blocks. Each round runs serially, so the buffers prune the assignments.
     n_kmeans_buffers = max_worker_id(n_blocks * kmeans_rounds)
     kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(n_kmeans_buffers)
     for _ in 1:n_kmeans_buffers
@@ -528,6 +528,7 @@ $(CONTRACT2)
                 n_dims = max_n_block_modules,
                 max_k = pre_max_n_kmeans_clusters,
                 n_points = pre_max_n_kmeans_points,
+                pruning = true,
             ),
         )
     end
@@ -585,6 +586,7 @@ $(CONTRACT2)
                     n_dims = max_n_block_modules,
                     max_k = max_n_kmeans_clusters,
                     n_points = max_n_kmeans_points,
+                    pruning = true,
                 ),
             )
         end
