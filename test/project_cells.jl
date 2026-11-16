@@ -6,12 +6,10 @@ nested_test("project_cells") do
     nested_test("is_any_module_fold_deviant") do
         rng = MersenneTwister(123)
         n_modules = 1000
-        parameters = (;
-            min_outlier_fold = 2.0,
-            min_foreign_outlier_fold = 3.0,
-            outlier_UMIs_regularization = 1.0,
-            outlier_min_significant_UMIs = 40,
-        )
+        min_outlier_fold = 2.0
+        min_foreign_outlier_fold = 3.0
+        outlier_UMIs_regularization = 1.0
+        outlier_min_significant_UMIs = 40
         block_index_per_total_found_module = rand(rng, 1:5, n_modules)
         n_deviant_cells = 0
         n_cells = 0
@@ -36,13 +34,15 @@ nested_test("project_cells") do
                 if is_own
                     baseline_module_UMIs -= actual_UMIs
                 end
-                fold = outlier_fold(;
-                    actual_UMIs,
-                    expected_UMIs = baseline_module_UMIs * scale,
-                    is_native = block_index_per_total_found_module[total_found_module_index] == metacell_block_index,
-                    parameters...,
-                )
-                expected_is_deviant |= fold > 0
+                expected_UMIs = baseline_module_UMIs * scale
+                min_fold = if block_index_per_total_found_module[total_found_module_index] == metacell_block_index
+                    min_outlier_fold
+                else
+                    min_foreign_outlier_fold
+                end
+                expected_is_deviant |=
+                    actual_UMIs + expected_UMIs >= outlier_min_significant_UMIs &&
+                    outlier_fold(; actual_UMIs, expected_UMIs, outlier_UMIs_regularization) > min_fold
             end
 
             @test is_any_module_fold_deviant(;
@@ -52,7 +52,10 @@ nested_test("project_cells") do
                 metacell_block_index,
                 is_own,
                 scale,
-                parameters...,
+                native_min_fold_ratio = exp2(min_outlier_fold),
+                foreign_min_fold_ratio = exp2(min_foreign_outlier_fold),
+                outlier_UMIs_regularization,
+                outlier_min_significant_UMIs,
             ) == expected_is_deviant
             n_deviant_cells += expected_is_deviant
             n_cells += 1

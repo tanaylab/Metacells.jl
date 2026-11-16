@@ -28,7 +28,9 @@ import Metacells.AnalyzeCells.fill_dense_column!
 import Metacells.AnalyzeCells.sparse_cell_reference_correlation_per_gene_per_group!
 import Metacells.AnalyzeModules.compute_std_fraction_regularization_per_block
 import Metacells.AnalyzeModules.floored_distance_variance
+import Metacells.AnalyzeModules.regularized_module_z_score
 import Metacells.SharpenMetacells.collect_total_found_modules
+import Metacells.SharpenMetacells.is_outlier_fold
 
 # Needed because of JET:
 import Metacells.Contracts.block_axis
@@ -472,7 +474,7 @@ function provisional_block_index_of_query_cell(  # UNTESTED
 end
 
 # The z-scores of the query cell in the found modules of a block. This is the formula of
-# `compute_z_score_per_found_module_per_region_cell!`, for a single cell, with the fraction computed in `Float64`.
+# `compute_z_score_per_found_module_per_region_cell!`, for a single cell.
 function compute_z_score_per_found_module_of_query_cell!(  # UNTESTED
     projection_atlas::ProjectionAtlas;
     block_index::Integer,
@@ -506,10 +508,13 @@ function compute_z_score_per_found_module_of_query_cell!(  # UNTESTED
             found_module_position,
             block_index,
         ]
-        delta_fraction = module_UMIs_per_found_module[found_module_position] / total_UMIs - mean_linear_fraction
-        z_score_per_found_module[found_module_position] =
-            (delta_fraction + copysign(std_fraction_regularization, delta_fraction)) /
-            (std_linear_fraction + std_fraction_regularization)
+        z_score_per_found_module[found_module_position] = regularized_module_z_score(
+            module_UMIs_per_found_module[found_module_position],
+            total_UMIs,
+            mean_linear_fraction,
+            std_linear_fraction,
+            std_fraction_regularization,
+        )
     end
 
     return nothing
@@ -828,6 +833,8 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
         Vector{UInt32}[Vector{UInt32}(undef, n_total_found_modules) for _ in 1:max_worker_id(n_candidate_query_cells)]
 
     is_fold_deviant_per_query_cell = zeros(Bool, n_query_cells)
+    native_min_fold_ratio = exp2(Float64(min_outlier_fold))
+    foreign_min_fold_ratio = exp2(Float64(min_foreign_outlier_fold))
 
     parallel_foreach_column_wo_rng(
         UMIs_per_query_gene_per_query_cell;
@@ -871,8 +878,8 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
                 metacell_block_index,
                 is_own,
                 scale = cell_total_UMIs / baseline_total_UMIs,
-                min_outlier_fold,
-                min_foreign_outlier_fold,
+                native_min_fold_ratio,
+                foreign_min_fold_ratio,
                 outlier_UMIs_regularization,
                 outlier_min_significant_UMIs,
             )
@@ -884,8 +891,9 @@ function compute_is_fold_deviant_per_query_cell(;  # UNTESTED
     return is_fold_deviant_per_query_cell
 end
 
-# Whether any module flags a query cell as an outlier of its projected metacell, as `outlier_fold` decides for each. The
-# expected UMIs of a module are its UMIs in the metacell, without the cell's own UMIs if `is_own`, times the `scale`.
+# Whether any module flags a query cell as an outlier of its projected metacell, as `is_outlier_fold` decides for each.
+# The expected UMIs of a module are its UMIs in the metacell, without the cell's own UMIs if `is_own`, times the
+# `scale`.
 function is_any_module_fold_deviant(;
     actual_UMIs_per_total_found_module::AbstractVector{<:Unsigned},
     module_UMIs_per_total_found_module::AbstractVector{<:Unsigned},
@@ -893,8 +901,8 @@ function is_any_module_fold_deviant(;
     metacell_block_index::Integer,
     is_own::Bool,
     scale::Real,
-    min_outlier_fold::AbstractFloat,
-    min_foreign_outlier_fold::AbstractFloat,
+    native_min_fold_ratio::AbstractFloat,
+    foreign_min_fold_ratio::AbstractFloat,
     outlier_UMIs_regularization::AbstractFloat,
     outlier_min_significant_UMIs::Integer,
 )::Bool
@@ -903,8 +911,8 @@ function is_any_module_fold_deviant(;
     own_factor = is_own ? 1.0 : 0.0
     scale = Float64(scale)
     regularization = Float64(outlier_UMIs_regularization)
-    native_min_fold = Float64(min_outlier_fold)
-    foreign_min_fold = Float64(min_foreign_outlier_fold)
+    native_min_fold_ratio = Float64(native_min_fold_ratio)
+    foreign_min_fold_ratio = Float64(foreign_min_fold_ratio)
     min_significant_UMIs = Float64(outlier_min_significant_UMIs)
     metacell_block_index = Int(metacell_block_index)
 
@@ -916,13 +924,12 @@ function is_any_module_fold_deviant(;
         actual_UMIs = Float64(actual_UMIs_per_total_found_module[total_found_module_index])
         expected_UMIs =
             (Float64(module_UMIs_per_total_found_module[total_found_module_index]) - own_factor * actual_UMIs) * scale
-        fold = abs(log2((actual_UMIs + regularization) / (expected_UMIs + regularization)))
-        min_fold = ifelse(
+        min_fold_ratio = ifelse(
             block_index_per_total_found_module[total_found_module_index] == metacell_block_index,
-            native_min_fold,
-            foreign_min_fold,
+            native_min_fold_ratio,
+            foreign_min_fold_ratio,
         )
-        is_flagged = (actual_UMIs + expected_UMIs >= min_significant_UMIs) & (fold > min_fold)
+        is_flagged = is_outlier_fold(actual_UMIs, expected_UMIs, min_fold_ratio, regularization, min_significant_UMIs)
         n_flagged_modules += ifelse(is_flagged, 1, 0)
     end
     return n_flagged_modules > 0

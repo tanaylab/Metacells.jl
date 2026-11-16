@@ -1281,10 +1281,14 @@ function compute_z_score_per_found_module_per_region_cell!(;  # UNTESTED
             @turbo for region_cell_position in 1:n_region_cells
                 cell_index = indices_of_region_cells[region_cell_position]
                 module_UMIs = accumulator[sorted_position_per_region_position[region_cell_position]]
-                delta_fraction = module_UMIs / total_UMIs_per_cell[cell_index] - mean_linear_fraction
                 z_score_per_found_module_per_region_cell[found_module_position, region_cell_position] =
-                    (delta_fraction + copysign(std_fraction_regularization, delta_fraction)) /
-                    (std_linear_fraction + std_fraction_regularization)
+                    regularized_module_z_score(
+                        module_UMIs,
+                        total_UMIs_per_cell[cell_index],
+                        mean_linear_fraction,
+                        std_linear_fraction,
+                        std_fraction_regularization,
+                    )
             end
             if module_UMIs_per_found_module_per_region_cell !== nothing
                 for region_cell_position in 1:n_region_cells
@@ -1299,6 +1303,20 @@ function compute_z_score_per_found_module_per_region_cell!(;  # UNTESTED
     end
 
     return nothing
+end
+
+# The regularized z-score of a cell's module UMIs, against the module's linear fraction in the environment cells. The
+# arithmetic is in `Float64`. The types are `Real` because `@turbo` calls this with SIMD vectors.
+@inline function regularized_module_z_score(  # UNTESTED
+    module_UMIs::Real,
+    total_UMIs::Real,
+    mean_linear_fraction::Real,
+    std_linear_fraction::Real,
+    std_fraction_regularization::Real,
+)::Real
+    delta_fraction = Float64(module_UMIs) / total_UMIs - Float64(mean_linear_fraction)
+    return (delta_fraction + copysign(Float64(std_fraction_regularization), delta_fraction)) /
+           (Float64(std_linear_fraction) + Float64(std_fraction_regularization))
 end
 
 # Fill `z_score_per_point` with the punctuated z score of the distance of each point of a group from the group's center,

@@ -124,10 +124,14 @@ $(CONTRACT)
             size(log_linear_fraction_per_skeleton_per_metacell, 1),
             length(metacell_indices_per_seed_block),
         )
+        centroid_per_skeleton = Vector{Float64}(undef, size(log_linear_fraction_per_skeleton_per_metacell, 1))
         for (seed_block_index, metacell_indices) in enumerate(metacell_indices_per_seed_block)
-            @views mean_log_linear_fraction_per_skeleton_per_block[:, seed_block_index] .=
-                vec(sum(Float64, log_linear_fraction_per_skeleton_per_metacell[:, metacell_indices]; dims = 2)) ./
-                length(metacell_indices)
+            fill_centroid_per_skeleton!(
+                centroid_per_skeleton,
+                log_linear_fraction_per_skeleton_per_metacell,
+                metacell_indices,
+            )
+            @views mean_log_linear_fraction_per_skeleton_per_block[:, seed_block_index] .= centroid_per_skeleton
         end
     else
         seed_metacell_index_per_block = initseeds(:kmpp, log_linear_fraction_per_skeleton_per_metacell, n_blocks; rng)
@@ -158,6 +162,26 @@ $(CONTRACT)
 
     @debug "Blocks: $(n_blocks)" _group = :mcs_results
 
+    return nothing
+end
+
+# Fill the `centroid_per_skeleton` with the mean of the columns of the `log_linear_fraction_per_skeleton_per_metacell`
+# of the `metacell_indices`, summed in `Float64`.
+function fill_centroid_per_skeleton!(
+    centroid_per_skeleton::AbstractVector{Float64},
+    log_linear_fraction_per_skeleton_per_metacell::AbstractMatrix{<:AbstractFloat},
+    metacell_indices::AbstractVector{<:Integer},
+)::Nothing
+    @check_turbo_vector(centroid_per_skeleton)
+    @check_turbo_matrix(log_linear_fraction_per_skeleton_per_metacell)
+    fill!(centroid_per_skeleton, 0.0)
+    for metacell_index in metacell_indices
+        @turbo for skeleton_index in eachindex(centroid_per_skeleton)
+            centroid_per_skeleton[skeleton_index] +=
+                Float64(log_linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index])
+        end
+    end
+    centroid_per_skeleton ./= length(metacell_indices)
     return nothing
 end
 

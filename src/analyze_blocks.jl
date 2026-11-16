@@ -56,6 +56,7 @@ using ..Defaults
 using ..Contracts
 
 import ..AnalyzeCells.cell_group_membership_from_block_neighborhoods
+import ..ComputeBlocks.fill_centroid_per_skeleton!
 import ..AnalyzeCells.fill_dense_column!
 import ..AnalyzeCells.sparse_cell_reference_correlation_per_gene_per_group!
 import ..AnalyzeGenes.compute_is_marker_per_region_per_gene
@@ -368,11 +369,15 @@ $(CONTRACT)
     n_blocks = axis_length(daf, "block")
     metacell_indices_per_block = collect_group_members(block_index_per_metacell; n_groups = n_blocks)
     rms_distance_per_metacell_per_block = Matrix{Float32}(undef, n_metacells, n_blocks)
-    centroid_per_skeleton_per_worker = undef_vectors_per_worker(Float64, n_skeletons, max_worker_id(n_blocks))
+    n_workers = max_worker_id(n_blocks)
+    centroid_per_skeleton_per_worker = undef_vectors_per_worker(Float64, n_skeletons, n_workers)
+    squared_distance_per_metacell_per_worker = undef_vectors_per_worker(Float64, n_metacells, n_workers)
     @check_turbo_matrix(log_linear_fraction_per_skeleton_per_metacell)
     @check_turbo_matrix(rms_distance_per_metacell_per_block)
-    for centroid_per_skeleton in centroid_per_skeleton_per_worker
+    for (centroid_per_skeleton, squared_distance_per_metacell) in
+        zip(centroid_per_skeleton_per_worker, squared_distance_per_metacell_per_worker)
         @check_turbo_vector(centroid_per_skeleton)
+        @check_turbo_vector(squared_distance_per_metacell)
     end
 
     parallel_loop_wo_rng(
@@ -385,27 +390,14 @@ $(CONTRACT)
         ),
     ) do block_index
         block_metacell_indices = metacell_indices_per_block[block_index]
-        centroid_per_skeleton = centroid_per_skeleton_per_worker[current_worker_id(block_index, n_blocks)]
-        fill!(centroid_per_skeleton, 0.0)
-        for metacell_index in block_metacell_indices
-            @turbo for skeleton_index in 1:n_skeletons
-                centroid_per_skeleton[skeleton_index] +=
-                    Float64(log_linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index])
-            end
-        end
-        centroid_per_skeleton ./= length(block_metacell_indices)
-
-        # The mean squared distance from the block's metacells is the squared distance from their centroid plus their
-        # mean squared distance from it.
-        block_variance = 0.0
-        for metacell_index in block_metacell_indices
-            block_variance += squared_distance_from_centroid(
-                log_linear_fraction_per_skeleton_per_metacell,
-                metacell_index,
-                centroid_per_skeleton,
-            )
-        end
-        block_variance /= length(block_metacell_indices)
+        worker_id = current_worker_id(block_index, n_blocks)
+        centroid_per_skeleton = centroid_per_skeleton_per_worker[worker_id]
+        squared_distance_per_metacell = squared_distance_per_metacell_per_worker[worker_id]
+        fill_centroid_per_skeleton!(
+            centroid_per_skeleton,
+            log_linear_fraction_per_skeleton_per_metacell,
+            block_metacell_indices,
+        )
 
         @turbo for metacell_index in 1:n_metacells
             squared_distance = 0.0
@@ -415,8 +407,20 @@ $(CONTRACT)
                     centroid_per_skeleton[skeleton_index]
                 squared_distance += difference * difference
             end
+            squared_distance_per_metacell[metacell_index] = squared_distance
+        end
+
+        # The mean squared distance from the block's metacells is the squared distance from their centroid plus their
+        # mean squared distance from it.
+        block_variance = 0.0
+        for metacell_index in block_metacell_indices
+            block_variance += squared_distance_per_metacell[metacell_index]
+        end
+        block_variance /= length(block_metacell_indices)
+
+        @turbo for metacell_index in 1:n_metacells
             rms_distance_per_metacell_per_block[metacell_index, block_index] =
-                Float32(sqrt(squared_distance + block_variance))
+                Float32(sqrt(squared_distance_per_metacell[metacell_index] + block_variance))
         end
         return nothing
     end
@@ -430,22 +434,6 @@ $(CONTRACT)
         overwrite,
     )
     return nothing
-end
-
-# The squared Euclidean distance between a column of `value_per_row_per_column` and the `centroid_per_row`.
-function squared_distance_from_centroid(
-    value_per_row_per_column::AbstractMatrix{<:AbstractFloat},
-    column_index::Integer,
-    centroid_per_row::AbstractVector{Float64},
-)::Float64
-    @check_turbo_matrix(value_per_row_per_column)
-    @check_turbo_vector(centroid_per_row)
-    squared_distance = 0.0
-    @turbo for row_index in eachindex(centroid_per_row)
-        difference = Float64(value_per_row_per_column[row_index, column_index]) - centroid_per_row[row_index]
-        squared_distance += difference * difference
-    end
-    return squared_distance
 end
 
 """

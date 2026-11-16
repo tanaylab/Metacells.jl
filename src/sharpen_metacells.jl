@@ -1740,11 +1740,13 @@ function compute_outlier_certificates(;  # UNTESTED
     candidates_per_worker = Vector{OutlierCandidate}[OutlierCandidate[] for _ in 1:n_workers]
 
     regularization = Float64(outlier_UMIs_regularization)
+    native_min_fold_ratio = exp2(Float64(min_outlier_fold))
+    foreign_min_fold_ratio = exp2(Float64(min_foreign_outlier_fold))
 
     # A cell with no UMIs of a module must have at least this many expected UMIs to pass both the fold and the
     # significance tests.
     min_zero_cell_expected_UMIs = Float64(
-        max(outlier_min_significant_UMIs, regularization * (2^min(min_outlier_fold, min_foreign_outlier_fold) - 1)),
+        max(outlier_min_significant_UMIs, regularization * (min(native_min_fold_ratio, foreign_min_fold_ratio) - 1)),
     )
 
     parallel_loop_wo_rng(
@@ -1802,18 +1804,14 @@ function compute_outlier_certificates(;  # UNTESTED
             punctuated_total_UMIs = metacell_total_UMIs_per_metacell[metacell_index] - cell_total_UMIs
             @assert punctuated_total_UMIs > 0
             punctuated_module_UMIs = module_total_UMIs_per_metacell[metacell_index] - actual_UMIs
-            module_linear_fraction = punctuated_module_UMIs / punctuated_total_UMIs
-            expected_UMIs = module_linear_fraction * cell_total_UMIs
-            fold = outlier_fold(;
-                actual_UMIs,
-                expected_UMIs,
-                is_native = block_index_per_sharp_metacell[metacell_index] == module_block_index,
-                min_outlier_fold,
-                min_foreign_outlier_fold,
-                outlier_UMIs_regularization,
-                outlier_min_significant_UMIs,
-            )
-            if fold > 0
+            expected_UMIs = punctuated_module_UMIs * (cell_total_UMIs / punctuated_total_UMIs)
+            min_fold_ratio = if block_index_per_sharp_metacell[metacell_index] == module_block_index
+                native_min_fold_ratio
+            else
+                foreign_min_fold_ratio
+            end
+            if is_outlier_fold(actual_UMIs, expected_UMIs, min_fold_ratio, regularization, outlier_min_significant_UMIs)
+                fold = outlier_fold(; actual_UMIs, expected_UMIs, outlier_UMIs_regularization = regularization)
                 push!(
                     candidates,
                     OutlierCandidate(
@@ -1836,7 +1834,11 @@ function compute_outlier_certificates(;  # UNTESTED
             metacell_total_UMIs = metacell_total_UMIs_per_metacell[metacell_index]
             sorted_cell_indices = sorted_cell_indices_per_metacell[metacell_index]
             sorted_total_UMIs = sorted_total_UMIs_per_metacell[metacell_index]
-            is_native = block_index_per_sharp_metacell[metacell_index] == module_block_index
+            min_fold_ratio = if block_index_per_sharp_metacell[metacell_index] == module_block_index
+                native_min_fold_ratio
+            else
+                foreign_min_fold_ratio
+            end
             min_cell_total_UMIs =
                 min_zero_cell_expected_UMIs * metacell_total_UMIs / (module_UMIs + min_zero_cell_expected_UMIs)
             first_position = searchsortedfirst(sorted_total_UMIs, floor(min_cell_total_UMIs))
@@ -1846,18 +1848,10 @@ function compute_outlier_certificates(;  # UNTESTED
                     cell_total_UMIs = sorted_total_UMIs[position]
                     punctuated_total_UMIs = metacell_total_UMIs - cell_total_UMIs
                     @assert punctuated_total_UMIs > 0
-                    module_linear_fraction = module_UMIs / punctuated_total_UMIs
-                    expected_UMIs = module_linear_fraction * cell_total_UMIs
-                    fold = outlier_fold(;
-                        actual_UMIs = 0.0,
-                        expected_UMIs,
-                        is_native,
-                        min_outlier_fold,
-                        min_foreign_outlier_fold,
-                        outlier_UMIs_regularization,
-                        outlier_min_significant_UMIs,
-                    )
-                    if fold > 0
+                    expected_UMIs = module_UMIs * (cell_total_UMIs / punctuated_total_UMIs)
+                    if is_outlier_fold(0, expected_UMIs, min_fold_ratio, regularization, outlier_min_significant_UMIs)
+                        fold =
+                            outlier_fold(; actual_UMIs = 0, expected_UMIs, outlier_UMIs_regularization = regularization)
                         push!(
                             candidates,
                             OutlierCandidate(
@@ -1948,34 +1942,29 @@ function compute_outlier_certificates(;  # UNTESTED
     )
 end
 
-# The fold of a cell's actual UMIs of a module instance relative to its expected UMIs, if it flags the cell as an
-# outlier, or zero otherwise. The fold is absolute. It counts only if the actual plus the expected UMIs are at least
-# `outlier_min_significant_UMIs`. A counted fold flags the cell if it exceeds `min_outlier_fold` for a native module
-# instance (of the block of the cell's metacell), or `min_foreign_outlier_fold` for a foreign one.
-@inline function outlier_fold(;
+# Whether a cell's actual UMIs of a module instance flag it as an outlier, relative to its expected UMIs. The fold is
+# absolute. It counts only if the actual plus the expected UMIs are at least `outlier_min_significant_UMIs`. A counted
+# fold flags the cell if it exceeds `log2(min_fold_ratio)`. The test compares the regularized UMIs without a `log2`, so
+# it gives the same result inside and outside `@turbo`. The types are `Real` because `@turbo` calls this with SIMD
+# vectors.
+@inline function is_outlier_fold(
     actual_UMIs::Real,
     expected_UMIs::Real,
-    is_native::Bool,
-    min_outlier_fold::AbstractFloat,
-    min_foreign_outlier_fold::AbstractFloat,
-    outlier_UMIs_regularization::AbstractFloat,
-    outlier_min_significant_UMIs::Integer,
-)::Float64
-    if actual_UMIs + expected_UMIs < outlier_min_significant_UMIs
-        return 0.0
-    end
+    min_fold_ratio::Real,
+    outlier_UMIs_regularization::Real,
+    outlier_min_significant_UMIs::Real,
+)::Real
+    regularized_actual_UMIs = Float64(actual_UMIs) + Float64(outlier_UMIs_regularization)
+    regularized_expected_UMIs = Float64(expected_UMIs) + Float64(outlier_UMIs_regularization)
+    return (Float64(actual_UMIs) + Float64(expected_UMIs) >= Float64(outlier_min_significant_UMIs)) & (
+        (regularized_actual_UMIs > min_fold_ratio * regularized_expected_UMIs) |
+        (regularized_expected_UMIs > min_fold_ratio * regularized_actual_UMIs)
+    )
+end
 
-    fold = abs(log2((actual_UMIs + outlier_UMIs_regularization) / (expected_UMIs + outlier_UMIs_regularization)))
-    min_fold = if is_native
-        min_outlier_fold
-    else
-        min_foreign_outlier_fold
-    end
-    if fold > min_fold
-        return fold
-    else
-        return 0.0
-    end
+# The absolute fold of a cell's actual UMIs of a module instance relative to its expected UMIs.
+function outlier_fold(; actual_UMIs::Real, expected_UMIs::Real, outlier_UMIs_regularization::AbstractFloat)::Float64
+    return abs(log2((actual_UMIs + outlier_UMIs_regularization) / (expected_UMIs + outlier_UMIs_regularization)))
 end
 
 # Eject the outlier cells from the sharp metacells. Ejecting the outliers can drop a metacell below
