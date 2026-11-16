@@ -23,6 +23,7 @@ using ..AnalyzeModules
 using ..Contracts
 using ..Defaults
 
+import ..AnalyzeCells.regularized_log_fraction
 import ..AnalyzeModules.compute_punctuated_distance_z_score_per_point!
 import ..AnalyzeModules.compute_std_fraction_regularization_per_block
 import ..AnalyzeModules.maximal_cells_dispersion_of_modules!
@@ -2477,7 +2478,7 @@ function build_grouped_for_prev_block(;  # UNTESTED
             marker_gene_index = pertinent_neighborhood_marker_gene_indices[series_index]
             cell_marker_UMIs = Int(variable_per_point_per_series[point_index, series_index])
             fixed_per_point_per_series[point_index, series_index] =
-                log2(Float32(cell_marker_UMIs) / Float32(cell_total) + regularization)
+                regularized_log_fraction(cell_marker_UMIs, cell_total, regularization)
 
             if is_active
                 baseline_metacell_marker_UMIs =
@@ -2485,7 +2486,7 @@ function build_grouped_for_prev_block(;  # UNTESTED
                 punctuated_marker = baseline_metacell_marker_UMIs - cell_marker_UMIs
                 punctuated_total = baseline_metacell_total - cell_total
                 variable_per_point_per_series[point_index, series_index] =
-                    log2(Float32(punctuated_marker) / Float32(punctuated_total) + regularization)
+                    regularized_log_fraction(punctuated_marker, punctuated_total, regularization)
             else
                 variable_per_point_per_series[point_index, series_index] = 0.0f0
             end
@@ -2944,7 +2945,7 @@ function populate_candidate_scratches!(  # UNTESTED
         @turbo for pertinent_marker_position in 1:n_pertinent_markers
             cluster_pertinent_marker_UMIs =
                 UMIs_per_pertinent_marker_per_max_cluster[pertinent_marker_position, cluster_index]
-            result = log2(cluster_pertinent_marker_UMIs / punctuated_total + regularization)
+            result = regularized_log_fraction(cluster_pertinent_marker_UMIs, punctuated_total, regularization)
             variable_per_block_cell_per_pertinent_marker[block_cell_position, pertinent_marker_position] =
                 ifelse(is_active, result, 0.0f0)
         end
@@ -2955,7 +2956,7 @@ function populate_candidate_scratches!(  # UNTESTED
                     UMIs_per_pertinent_marker_per_max_cluster[pertinent_marker_position, cluster_index] -
                     UMIs_per_stored[stored_index]
                 variable_per_block_cell_per_pertinent_marker[block_cell_position, pertinent_marker_position] =
-                    log2(punctuated_pertinent_marker / punctuated_total + regularization)
+                    regularized_log_fraction(punctuated_pertinent_marker, punctuated_total, regularization)
             end
         end
     end

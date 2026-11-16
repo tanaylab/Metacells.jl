@@ -498,4 +498,11 @@ function fill_dense_column!(dense_values::AbstractVector, column::AbstractVector
     return nothing
 end
 
+# The regularized log2 of the fraction of some `UMIs` out of `total_UMIs`. The arithmetic is in `Float32`. The types are
+# `Real` because `@turbo` calls this with SIMD vectors. The `@fastmath` gives `@turbo` the same fast SIMD `log2` it uses
+# for an inline `log2`; outside `@turbo` it is Base's `log2`.
+@inline function regularized_log_fraction(UMIs::Real, total_UMIs::Real, regularization::Real)::Real
+    return @fastmath log2(Float32(UMIs) / Float32(total_UMIs) + Float32(regularization))
+end
+
 end  # module
