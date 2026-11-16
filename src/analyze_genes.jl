@@ -283,14 +283,44 @@ function is_region_marker_gene(;
 
     max_range_fold = -Inf32
     for metacell_index in indices_of_region_metacells
-        is_significant =
-            UMIs_per_metacell[metacell_index] + minimal_fraction * total_UMIs_per_metacell[metacell_index] >=
-            min_significant_gene_UMIs
-        range_fold = (log_linear_fraction_per_metacell[metacell_index] - log_minimal_fraction) * is_significant
+        range_fold = significant_fold(
+            log_linear_fraction_per_metacell[metacell_index],
+            log_minimal_fraction,
+            UMIs_per_metacell[metacell_index],
+            minimal_fraction,
+            total_UMIs_per_metacell[metacell_index],
+            min_significant_gene_UMIs,
+        )
         max_range_fold = Float32(max(max_range_fold, range_fold))
     end
 
     return maximal_fraction >= min_marker_gene_max_fraction && max_range_fold >= min_marker_gene_range_fold
+end
+
+# Whether a fold of a gene in a metacell is based on at least `min_significant_UMIs`, counting the metacell UMIs of the
+# gene plus the reference fraction of the metacell's total UMIs. The `muladd` fuses into an FMA, as `@turbo` does. The
+# types are `Real` because `@turbo` calls this with SIMD vectors.
+@inline function is_significant_UMIs(
+    UMIs::Real,
+    reference_fraction::Real,
+    total_UMIs::Real,
+    min_significant_UMIs::Real,
+)::Real
+    return muladd(reference_fraction, total_UMIs, UMIs) >= min_significant_UMIs
+end
+
+# The fold of a gene's log fraction in a metacell relative to a reference log fraction, or zero if it is not based on
+# enough UMIs (as in `is_significant_UMIs`). The types are `Real` because `@turbo` calls this with SIMD vectors.
+@inline function significant_fold(
+    log_fraction::Real,
+    reference_log_fraction::Real,
+    UMIs::Real,
+    reference_fraction::Real,
+    total_UMIs::Real,
+    min_significant_UMIs::Real,
+)::Real
+    fold = log_fraction - reference_log_fraction
+    return ifelse(is_significant_UMIs(UMIs, reference_fraction, total_UMIs, min_significant_UMIs), fold, zero(fold))
 end
 
 # The minimal log linear fraction of a gene in a region, as the `Quantile` (or, if `min_marker_quantile` is zero, the
@@ -536,15 +566,15 @@ $(CONTRACT)
         progress = DebugProgress(n_markers; group = :mcs_loops, desc = "abs_fold_per_metacell_per_marker"),
     ) do marker_index
         @turbo for metacell_index in 1:n_metacells
-            abs_fold_per_metacell_per_marker[metacell_index, marker_index] = ifelse(
-                Float32(UMIs_per_metacell_per_marker[metacell_index, marker_index]) +
-                median_fraction_per_marker[marker_index] * total_UMIs_per_metacell[metacell_index] >=
-                min_significant_UMIs,
-                abs(
-                    log_fraction_per_metacell_per_marker[metacell_index, marker_index] -
+            abs_fold_per_metacell_per_marker[metacell_index, marker_index] = abs(
+                significant_fold(
+                    log_fraction_per_metacell_per_marker[metacell_index, marker_index],
                     median_log_fraction_per_marker[marker_index],
+                    Float32(UMIs_per_metacell_per_marker[metacell_index, marker_index]),
+                    median_fraction_per_marker[marker_index],
+                    total_UMIs_per_metacell[metacell_index],
+                    min_significant_UMIs,
                 ),
-                0.0f0,
             )
         end
         return nothing

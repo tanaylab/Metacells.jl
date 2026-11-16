@@ -56,12 +56,14 @@ using ..Defaults
 using ..Contracts
 
 import ..AnalyzeCells.cell_group_membership_from_block_neighborhoods
-import ..ComputeBlocks.fill_centroid_per_skeleton!
 import ..AnalyzeCells.fill_dense_column!
 import ..AnalyzeCells.sparse_cell_reference_correlation_per_gene_per_group!
 import ..AnalyzeGenes.compute_is_marker_per_region_per_gene
 import ..AnalyzeGenes.fill_vector_of_is_correlated_with_skeleton_per_gene!
+import ..AnalyzeGenes.is_significant_UMIs
+import ..AnalyzeGenes.significant_fold
 import ..AnalyzeMetacells.new_log_linear_fraction_per_skeleton_per_metacell
+import ..ComputeBlocks.fill_centroid_per_skeleton!
 
 # Needed because of JET:
 import Metacells.Contracts.base_block_axis
@@ -1406,11 +1408,14 @@ function fill_is_environment_distinct_per_block!(;  # UNTESTED
         total_fold = 0.0
         max_linear_fraction = 0.0f0
         @inbounds for metacell_index in indices_of_environment_metacells
-            is_significant =
-                UMIs_per_metacell[metacell_index] + median_fraction * total_UMIs_per_metacell[metacell_index] >=
-                min_significant_gene_UMIs
-            total_fold +=
-                (log_linear_fraction_per_metacell[metacell_index] - median_log_linear_fraction) * is_significant
+            total_fold += significant_fold(
+                log_linear_fraction_per_metacell[metacell_index],
+                median_log_linear_fraction,
+                UMIs_per_metacell[metacell_index],
+                median_fraction,
+                total_UMIs_per_metacell[metacell_index],
+                min_significant_gene_UMIs,
+            )
             max_linear_fraction = max(max_linear_fraction, linear_fraction_per_metacell[metacell_index])
         end
         is_environment_distinct_per_block[block_index] =
@@ -1578,11 +1583,13 @@ function fill_is_environment_specific_per_metacell_per_gene!(;  # UNTESTED
                 log_median_linear_fraction = log2(median_linear_fraction + gene_fraction_regularization)
                 @inbounds for metacell_index in indices_of_metacells_per_block[block_index]
                     fold = log_linear_fraction_per_metacell[metacell_index] - log_median_linear_fraction
-                    significant_UMIs =
-                        UMIs_per_metacell[metacell_index] +
-                        median_linear_fraction * total_UMIs_per_metacell[metacell_index]
                     is_environment_specific_per_metacell_per_gene[metacell_index, gene_index] =
-                        abs(fold) >= min_rare_gene_fold_factor && significant_UMIs >= min_significant_gene_UMIs
+                        abs(fold) >= min_rare_gene_fold_factor && is_significant_UMIs(
+                            UMIs_per_metacell[metacell_index],
+                            median_linear_fraction,
+                            total_UMIs_per_metacell[metacell_index],
+                            min_significant_gene_UMIs,
+                        )
                 end
             end
         end
