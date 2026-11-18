@@ -2309,7 +2309,7 @@ function relocate_dissolved_metacell_cells!(;
         progress = DebugProgress(sum(weight_per_block); group = :mcs_loops, desc = "relocate_dissolved_metacell_cells"),
     ) do block_index
         if !has_dissolved_per_block[block_index]
-            return nothing  # UNTESTED
+            return nothing
         end
 
         block_cell_indices = block_cell_indices_per_block[block_index]

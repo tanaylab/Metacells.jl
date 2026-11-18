@@ -91,7 +91,7 @@ $(CONTRACT2)
     name = "metacells_daf",
     axes = [cell_axis(RequiredInput)],
     data = [vector_of_metacell_per_cell(RequiredInput)],
-) function compute_vector_of_is_base_outlier_per_cell!(;  # UNTESTED
+) function compute_vector_of_is_base_outlier_per_cell!(;
     cells_daf::DafWriter,
     metacells_daf::DafReader,
     overwrite::Bool = false,
@@ -501,7 +501,7 @@ end
 # The regularized log2 of the fraction of some `UMIs` out of `total_UMIs`. The arithmetic is in `Float32`. The types are
 # `Real` because `@turbo` calls this with SIMD vectors. The `@fastmath` gives `@turbo` the same fast SIMD `log2` it uses
 # for an inline `log2`; outside `@turbo` it is Base's `log2`.
-@inline function regularized_log_fraction(UMIs::Real, total_UMIs::Real, regularization::Real)::Real
+@inline function regularized_log_fraction(UMIs::Real, total_UMIs::Real, regularization::Real)::Real  # UNTESTED
     return @fastmath log2(Float32(UMIs) / Float32(total_UMIs) + Float32(regularization))
 end
 
