@@ -112,8 +112,8 @@ $(CONTRACT)
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
-    UMIs_per_metacell_per_gene = daf["@ cell @ gene :: UMIs -/ metacell =@ >- Sum type UInt32"].array
-    set_matrix!(daf, "metacell", "gene", "UMIs", bestify(UMIs_per_metacell_per_gene); overwrite)
+    UMIs_per_gene_per_metacell = daf["@ gene @ cell :: UMIs |/ metacell =@ >| Sum type UInt32"].array
+    set_matrix!(daf, "gene", "metacell", "UMIs", bestify(UMIs_per_gene_per_metacell); overwrite)
     return nothing
 end
 
