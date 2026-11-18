@@ -303,13 +303,12 @@ exceptions:
 
 Per-metacell-per-gene:
 
-  - The `X` matrix is renamed to `fraction` and always stored as `Float32`.
-  - The `corrected_fraction` matrix is always stored as `Float32`.
-  - The `essential` matrix is renamed to `is_essential`.
+  - The `X` matrix is renamed to `geomean_fraction` and always stored as `Float32`.
+  - The `corrected_fraction` matrix is renamed to `corrected_geomean_fraction` and always stored as `Float32`.
   - The `essential`, `fitted`, and `misfit` matrices are renamed to `is_essential`, `is_fitted` and `is_misfit`,
     respectively.
-  - The `inner_fold`, `inner_stdev_log` (renamed to `inner_std_log`), `projected_fold`, `projected_fraction` matrices
-    are always stored as `Float32`.
+  - The `inner_fold`, `inner_stdev_log` (renamed to `inner_std_log`), `projected_fold`, `projected_fraction` (renamed
+    to `projected_geomean_fraction`) matrices are always stored as `Float32`.
   - The `total_umis` matrix is renamed to `UMIs` and always stored as `UInt32`.
   - The `zeros` matrix is always stored as `UInt32`.
   - All other matrices are copied as-is.

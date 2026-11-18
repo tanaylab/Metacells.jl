@@ -1340,9 +1340,10 @@ function compute_local_clusters(;  # UNTESTED
         return nothing
     end
 
-    # Per-prev-block locks serialize `replace_group!` updates to each prev block's grouped correlations during the
-    # commit phase. Allocated once and reused across all optimization passes.
-    lock_per_prev_block = SpinLock[SpinLock() for _ in 1:n_prev_blocks]
+    # Which walkable blocks chose another candidate in a pass, and which prev blocks they affect. Allocated once and
+    # reused across all optimization passes.
+    is_changed_per_walkable_block = Vector{Bool}(undef, n_walkable_blocks)
+    is_changed_per_prev_block = Vector{Bool}(undef, n_prev_blocks)
 
     # One-time setup: build the per-prev-block grouped correlations from the Phase-1 `local_clusters_per_block`. All
     # later updates happen in place via the optimization loop's `replace_group!`.
@@ -1442,6 +1443,7 @@ function compute_local_clusters(;  # UNTESTED
         end
 
         n_changes = Threads.Atomic{Int}(0)
+        fill!(is_changed_per_walkable_block, false)
         parallel_loop_wo_rng(
             1:n_walkable_blocks;
             weights = n_block_cells_per_walkable_block,
@@ -1479,6 +1481,7 @@ function compute_local_clusters(;  # UNTESTED
             end
             chosen = candidates[best_candidate_index]
             Threads.atomic_add!(n_changes, 1)
+            is_changed_per_walkable_block[walkable_position] = true
             chosen_candidate_index_per_walkable_block[walkable_position] = best_candidate_index
             local_clusters_per_block[block_index] =
                 build_local_clusters_from_candidate(chosen, block_cell_indices_per_block[block_index])
@@ -1504,7 +1507,8 @@ function compute_local_clusters(;  # UNTESTED
                 delta_context.is_active_per_block_cell,
             )
 
-            # Apply the change directly to each affected prev block's grouped correlations under its lock.
+            # Apply the change to this block's group in each affected prev block's grouped correlations. No other
+            # walkable block changes the same group, so no lock is needed; the totals are updated after the loop.
             pertinent_marker_position_per_series_per_prev_block =
                 pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position]
             for prev_block_index in affected_prev_block_indices_per_walkable_block[walkable_position]
@@ -1515,20 +1519,31 @@ function compute_local_clusters(;  # UNTESTED
                     block_cell_position_per_point_per_prev_block_per_walkable_block[walkable_position][prev_block_index]
                 pertinent_marker_position_per_series =
                     pertinent_marker_position_per_series_per_prev_block[prev_block_index]
-                lock(lock_per_prev_block[prev_block_index]) do
-                    replace_group!(
-                        grouped_for_prev_block,
-                        group_index_in_prev_block,
-                        delta_context.variable_per_block_cell_per_pertinent_marker,
-                        delta_context.is_active_per_block_cell,
-                        block_cell_position_per_point,
-                        pertinent_marker_position_per_series,
-                    )
-                    baseline_mean_correlation_per_prev_block[prev_block_index] =
-                        mean_correlation(grouped_for_prev_block)
-                    return nothing
-                end
+                replace_group!(
+                    grouped_for_prev_block,
+                    group_index_in_prev_block,
+                    delta_context.variable_per_block_cell_per_pertinent_marker,
+                    delta_context.is_active_per_block_cell,
+                    block_cell_position_per_point,
+                    pertinent_marker_position_per_series,
+                )
             end
+            return nothing
+        end
+
+        fill!(is_changed_per_prev_block, false)
+        for walkable_position in 1:n_walkable_blocks
+            if is_changed_per_walkable_block[walkable_position]
+                is_changed_per_prev_block[affected_prev_block_indices_per_walkable_block[walkable_position]] .= true
+            end
+        end
+        parallel_loop_wo_rng(
+            findall(is_changed_per_prev_block);
+            name = "compute_local_clusters.pass_$(pass_index).update_totals",
+        ) do prev_block_index
+            grouped_for_prev_block = grouped_per_prev_block[prev_block_index]
+            update_totals!(grouped_for_prev_block)
+            baseline_mean_correlation_per_prev_block[prev_block_index] = mean_correlation(grouped_for_prev_block)
             return nothing
         end
 
