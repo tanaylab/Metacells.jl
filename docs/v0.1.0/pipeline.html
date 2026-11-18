@@ -2216,7 +2216,7 @@ end
 <a href="project_cells.html#Metacells.ProjectCells.compute_cells_projection!">
 <code>compute_cells_projection!
 </code>
-</a> projects cells onto. For each block, this computes the mean z-scores of each metacell&#39;s cells in the block&#39;s modules, and for each metacell, how far its cells are from it in these z-scores.
+</a> projects cells onto. For each block, this computes the mean z-scores of each metacell&#39;s cells in the block&#39;s modules, and for each metacell, how far its cells are from it in these z-scores. It also computes the UMIs of each block&#39;s modules in each metacell.
 </p>
 <p>
 <strong>Inputs
@@ -2317,6 +2317,10 @@ end
 </strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of UMIs collected for each gene for each cell.
 </p>
 <p>
+<strong>gene, metacell @ UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of each gene in the cells of each metacell.
+</p>
+<p>
 <strong>Outputs
 </strong>
 </p>
@@ -2355,6 +2359,10 @@ end
 <em>cells
 </em>z_score
 </strong>::Union{Float32, Float64} (created): The mean of the z-scores of the cells of each metacell, for each block&#39;s found modules.
+</p>
+<p>
+<strong>block; module, metacell @ UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The total number of UMIs of the genes of each block&#39;s found modules in each metacell.
 </p>
 </div>
 </section>

@@ -198,6 +198,89 @@
 </article>
 <article>
 <details class="docstring" open="true">
+<summary id="Metacells.ProjectCells.compute_tensor_of_UMIs_per_block_per_module_per_metacell!">
+<a class="docstring-binding" href="#Metacells.ProjectCells.compute_tensor_of_UMIs_per_block_per_module_per_metacell!">
+<code>Metacells.ProjectCells.compute_tensor_of_UMIs_per_block_per_module_per_metacell!
+</code>
+</a> — 
+<span class="docstring-category">Function
+</span>
+</summary>
+<section>
+<div>
+<pre>
+<code class="language-julia hljs">compute_tensor_of_UMIs_per_block_per_module_per_metacell!(
+    daf::DafWriter;
+    overwrite::Bool = ```false```,
+)::Nothing
+</code>
+</pre>
+<p>Compute and set 
+<a href="contracts.html#Metacells.Contracts.tensor_of_UMIs_per_block_per_module_per_metacell">
+<code>tensor_of_UMIs_per_block_per_module_per_metacell
+</code>
+</a>. Each metacell&#39;s 
+<code>UMIs
+</code> column is read once, and the UMIs of the genes of every found module of every block are summed in it.
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>block
+</strong> (required): Distinct groups of metacells with &quot;very close&quot; cell state.
+</p>
+<p>
+<strong>metacell
+</strong> (required): Minimal-sized groups of cells for robust point estimates.
+</p>
+<p>
+<strong>module
+</strong> (required): Groups of non-lateral genes that together predict the rest of the genes at a specific region of the manifold.
+</p>
+<p>
+<strong>gene
+</strong> (required): Sequenced genes.
+</p>
+<p>
+<strong>Matrices
+</strong>
+</p>
+<p>
+<strong>block, module @ is_found
+</strong>::Bool (required): A mask of the modules that were found for each block.
+</p>
+<p>
+<strong>block, gene @ module
+</strong>::AbstractString (required): The module each gene belongs to in each block.
+</p>
+<p>
+<strong>gene, metacell @ UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of each gene in the cells of each metacell.
+</p>
+<p>
+<strong>Outputs
+</strong>
+</p>
+<p>
+<strong>Tensors
+</strong>
+</p>
+<p>
+<strong>block; module, metacell @ UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The total number of UMIs of the genes of each block&#39;s found modules in each metacell.
+</p>
+</div>
+</section>
+</details>
+</article>
+<article>
+<details class="docstring" open="true">
 <summary id="Metacells.ProjectCells.compute_cells_projection!">
 <a class="docstring-binding" href="#Metacells.ProjectCells.compute_cells_projection!">
 <code>Metacells.ProjectCells.compute_cells_projection!
@@ -214,6 +297,11 @@
     atlas_daf::DafReader,
     gene_fraction_regularization::AbstractFloat = ```0.0001```,
     std_UMIs_regularization::AbstractFloat = ```2.0```,
+    min_outlier_fold::AbstractFloat = ```2.0```,
+    min_foreign_outlier_fold::AbstractFloat = ```3.0```,
+    outlier_UMIs_regularization::AbstractFloat = ```2.0```,
+    outlier_min_significant_UMIs::Integer = ```40```,
+    max_modules_z_score::AbstractFloat = ```4.0```,
     overwrite::Bool = ```false```,
 )::Nothing
 </code>
@@ -226,9 +314,13 @@
 <a href="contracts.html#Metacells.Contracts.vector_of_projected_block_per_cell">
 <code>vector_of_projected_block_per_cell
 </code>
-</a> and 
+</a>, 
 <a href="contracts.html#Metacells.Contracts.vector_of_projected_modules_z_score_per_cell">
 <code>vector_of_projected_modules_z_score_per_cell
+</code>
+</a> and 
+<a href="contracts.html#Metacells.Contracts.vector_of_is_deviant_per_cell">
+<code>vector_of_is_deviant_per_cell
 </code>
 </a>. To pick the best metacell in the 
 <code>atlas_daf
@@ -239,15 +331,49 @@
 <ul>
 <li>Pick a provisional block for each cell. This is the block with the minimal Euclidean distance of the non-lateral marker genes. It is the cell&#39;s first current block.
 </li>
-<li>Score the cell in the found modules of its current block, and find the metacell of the block&#39;s neighborhood with the closest Euclidean distance.
+<li>Score the cell in the found modules of its current block, and find the metacell of the block&#39;s neighborhood with the closest Euclidean distance. The metacells of the other blocks the cell already visited are ignored.
 </li>
-<li>If this metacell is in the current block, we accept it.
+<li>If this metacell is in another block, that block becomes the current block, and we repeat.
 </li>
-<li>If it is in a block the cell hasn&#39;t visited yet, that block becomes the current block, and we repeat.
+<li>Otherwise, we test whether the cell is deviant for it (see below). If it isn&#39;t, we choose it.
 </li>
-<li>Otherwise, it is in a block the cell already visited. We settle for the closest metacell of the current block.
+<li>If the cell is deviant for it, we consider the second closest metacell in the same way.
+</li>
+<li>We test at most two metacells for each cell. If the cell is deviant for both, or no metacell is left to consider, the cell is deviant. It is projected on the first metacell we tested.
 </li>
 </ul>
+<p>The cell is deviant for a metacell if it would be an outlier of it. This uses the same rules 
+<a href="sharpen_metacells.html#Metacells.SharpenMetacells.sharpen_metacells!">
+<code>sharpen_metacells!
+</code>
+</a> uses to detect outliers, with the same parameters:
+</p>
+<ul>
+<li>For every found module of every block of the atlas, we compare the actual UMIs of the module&#39;s genes in the cell to the expected UMIs. The expectation is the module&#39;s linear fraction in the metacell, times the cell&#39;s total UMIs. The fold is 
+<code>abs(log2((actual + outlier_UMIs_regularization) / (expected + outlier_UMIs_regularization)))
+</code>. A fold counts only if the actual plus the expected UMIs are at least 
+<code>outlier_min_significant_UMIs
+</code>. A counted fold makes the cell deviant if it exceeds 
+<code>min_outlier_fold
+</code> for a module of the block of the metacell, or 
+<code>min_foreign_outlier_fold
+</code> for a module of any other block.
+</li>
+<li>The cell is also deviant if the z-score of its distance from the metacell (see below) exceeds 
+<code>max_modules_z_score
+</code>.
+</li>
+</ul>
+<p>In a self-projection, where the 
+<code>query_daf
+</code> and the 
+<code>atlas_daf
+</code> are the same, a cell may be tested against the metacell it belongs to. Such a cell is tested punctuated, exactly as sharpening tests it. Its expected UMIs exclude the cell&#39;s own UMIs from the metacell&#39;s UMIs. Its z-score is its 
+<a href="contracts.html#Metacells.Contracts.vector_of_metacell_modules_z_score_per_cell">
+<code>vector_of_metacell_modules_z_score_per_cell
+</code>
+</a> instead of the z-score of its distance.
+</p>
 <p>Each cell is projected on its own, reading only its own column of the query&#39;s 
 <code>UMIs
 </code>. The cells are read in a single pass over the gene × cell layout.
@@ -264,13 +390,13 @@
 <a href="analyze_modules.html#Metacells.AnalyzeModules.compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!">
 <code>compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!
 </code>
-</a>). Each metacell is represented by the mean z-scores of its cells. We also compute the z-score of the final distance between the cell and its projected metacell, relative to the mean and standard deviation of the distances of the metacell&#39;s own cells (see 
+</a>). Each metacell is represented by the mean z-scores of its cells. The z-score of the distance between the cell and a metacell is relative to the mean and standard deviation of the distances of the metacell&#39;s own cells (see 
 <a href="analyze_modules.html#Metacells.AnalyzeModules.compute_stats_of_euclidean_modules_cells_distance_per_metacell!">
 <code>compute_stats_of_euclidean_modules_cells_distance_per_metacell!
 </code>
-</a>). If this is too large, then the query cell isn&#39;t a good match for anything in the atlas.
+</a>). The projected z-score is that of the projected metacell.
 </p>
-<p>Excluded query cells are not projected. Their projected metacell and block are empty, and their z-score is infinite.
+<p>Excluded query cells are not projected. Their projected metacell and block are empty, their z-score is infinite, and they are not deviant.
 </p>
 <p>
 <strong>Query
@@ -301,8 +427,18 @@
 </strong>::Bool (required): A mask of cells that are totally excluded from the analysis.
 </p>
 <p>
+<strong>cell @ metacell
+</strong>::AbstractString (optional): The unique metacell each cell belongs to.
+</p>
+<p>
 <strong>cell @ total_UMIs
 </strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of all the non-excluded genes in each cell.
+</p>
+<p>
+<strong>cell @ metacell
+<em>modules
+</em>z_score
+</strong>::Union{Float32, Float64} (optional): The z score of the distance between each cell and its own metacell modules (infinite if it has no metacell).
 </p>
 <p>
 <strong>Matrices
@@ -335,6 +471,10 @@
 <p>
 <strong>cell @ projected_block
 </strong>::AbstractString (created): The atlas block of the projected metacell for each query cell.
+</p>
+<p>
+<strong>cell @ is_deviant
+</strong>::Bool (created): A mask of query cells that fit no atlas metacell well.
 </p>
 <p>
 <strong>Atlas
@@ -379,6 +519,10 @@
 <p>
 <strong>metacell @ block
 </strong>::AbstractString (required): The unique block each metacell belongs to.
+</p>
+<p>
+<strong>metacell @ total_UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of all the non-excluded genes in each metacell.
 </p>
 <p>
 <strong>block @ total
@@ -456,206 +600,9 @@
 </em>z_score
 </strong>::Union{Float32, Float64} (required): The mean of the z-scores of the cells of each metacell, for each block&#39;s found modules.
 </p>
-</div>
-</section>
-</details>
-</article>
-<article>
-<details class="docstring" open="true">
-<summary id="Metacells.ProjectCells.compute_vector_of_is_deviant_per_cell!">
-<a class="docstring-binding" href="#Metacells.ProjectCells.compute_vector_of_is_deviant_per_cell!">
-<code>Metacells.ProjectCells.compute_vector_of_is_deviant_per_cell!
-</code>
-</a> — 
-<span class="docstring-category">Function
-</span>
-</summary>
-<section>
-<div>
-<pre>
-<code class="language-julia hljs">compute_vector_of_is_deviant_per_cell!(;
-    query_daf::DafWriter,
-    atlas_daf::DafReader,
-    min_outlier_fold::AbstractFloat = ```2.0```,
-    min_foreign_outlier_fold::AbstractFloat = ```3.0```,
-    outlier_UMIs_regularization::AbstractFloat = ```2.0```,
-    outlier_min_significant_UMIs::Integer = ```40```,
-    max_modules_z_score::AbstractFloat = ```4.0```,
-    overwrite::Bool = ```false```,
-)::Nothing
-</code>
-</pre>
-<p>Compute and set 
-<a href="contracts.html#Metacells.Contracts.vector_of_is_deviant_per_cell">
-<code>vector_of_is_deviant_per_cell
-</code>
-</a>. A query cell is deviant if it would be an outlier of its projected metacell. This uses the same rules 
-<a href="sharpen_metacells.html#Metacells.SharpenMetacells.sharpen_metacells!">
-<code>sharpen_metacells!
-</code>
-</a> uses to detect outliers, with the same parameters:
-</p>
-<ul>
-<li>For every found module instance in the atlas (across all blocks), we compare the actual UMIs of the module&#39;s genes in the cell to the expected UMIs. The expectation is the module&#39;s linear fraction in the projected metacell, times the cell&#39;s total UMIs. The fold is 
-<code>abs(log2((actual + outlier_UMIs_regularization) / (expected + outlier_UMIs_regularization)))
-</code>. A fold counts only if the actual plus the expected UMIs are at least 
-<code>outlier_min_significant_UMIs
-</code>. A counted fold makes the cell deviant if it exceeds 
-<code>min_outlier_fold
-</code> for a module instance of the block of the projected metacell, or 
-<code>min_foreign_outlier_fold
-</code> for a module instance of any other block.
-</li>
-<li>The cell is also deviant if its 
-<a href="contracts.html#Metacells.Contracts.vector_of_projected_modules_z_score_per_cell">
-<code>vector_of_projected_modules_z_score_per_cell
-</code>
-</a> exceeds 
-<code>max_modules_z_score
-</code>.
-</li>
-</ul>
-<p>In a self-projection, where the 
-<code>query_daf
-</code> and the 
-<code>atlas_daf
-</code> are the same, a cell may be projected onto the metacell it belongs to. Such a cell is tested punctuated, exactly as sharpening tests it. Its expected UMIs exclude the cell&#39;s own UMIs from the metacell&#39;s UMIs. Its z score is its 
-<a href="contracts.html#Metacells.Contracts.vector_of_metacell_modules_z_score_per_cell">
-<code>vector_of_metacell_modules_z_score_per_cell
-</code>
-</a> instead of its projected one. A cell of a single-cell metacell projected onto it is only tested by its z score.
-</p>
-<p>Excluded cells are never deviant.
-</p>
 <p>
-<strong>Query
-</strong>
-</p>
-<p>
-<strong>Inputs
-</strong>
-</p>
-<p>
-<strong>Axes
-</strong>
-</p>
-<p>
-<strong>cell
-</strong> (required): Sequenced single cells.
-</p>
-<p>
-<strong>gene
-</strong> (required): Sequenced genes.
-</p>
-<p>
-<strong>Vectors
-</strong>
-</p>
-<p>
-<strong>cell @ is_excluded
-</strong>::Bool (required): A mask of cells that are totally excluded from the analysis.
-</p>
-<p>
-<strong>cell @ metacell
-</strong>::AbstractString (optional): The unique metacell each cell belongs to.
-</p>
-<p>
-<strong>cell @ total_UMIs
-</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of all the non-excluded genes in each cell.
-</p>
-<p>
-<strong>cell @ projected_metacell
-</strong>::AbstractString (required): The projected atlas metacell for each cell.
-</p>
-<p>
-<strong>cell @ projected
-<em>metacell
-</em>modules
-<em>z
-</em>score
-</strong>::Union{Float32, Float64} (required): The z score of the distance between each query cell and its projected atlas metacell modules.
-</p>
-<p>
-<strong>cell @ metacell
-<em>modules
-</em>z_score
-</strong>::Union{Float32, Float64} (optional): The z score of the distance between each cell and its own metacell modules (infinite if it has no metacell).
-</p>
-<p>
-<strong>Matrices
-</strong>
-</p>
-<p>
-<strong>gene, cell @ UMIs
-</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of UMIs collected for each gene for each cell.
-</p>
-<p>
-<strong>Outputs
-</strong>
-</p>
-<p>
-<strong>Vectors
-</strong>
-</p>
-<p>
-<strong>cell @ is_deviant
-</strong>::Bool (created): A mask of query cells that fit no atlas metacell well.
-</p>
-<p>
-<strong>Atlas
-</strong>
-</p>
-<p>
-<strong>Inputs
-</strong>
-</p>
-<p>
-<strong>Axes
-</strong>
-</p>
-<p>
-<strong>metacell
-</strong> (required): Minimal-sized groups of cells for robust point estimates.
-</p>
-<p>
-<strong>block
-</strong> (required): Distinct groups of metacells with &quot;very close&quot; cell state.
-</p>
-<p>
-<strong>gene
-</strong> (required): Sequenced genes.
-</p>
-<p>
-<strong>module
-</strong> (required): Groups of non-lateral genes that together predict the rest of the genes at a specific region of the manifold.
-</p>
-<p>
-<strong>Vectors
-</strong>
-</p>
-<p>
-<strong>metacell @ block
-</strong>::AbstractString (required): The unique block each metacell belongs to.
-</p>
-<p>
-<strong>metacell @ total_UMIs
-</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of all the non-excluded genes in each metacell.
-</p>
-<p>
-<strong>Matrices
-</strong>
-</p>
-<p>
-<strong>gene, metacell @ UMIs
-</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of each gene in the cells of each metacell.
-</p>
-<p>
-<strong>block, module @ is_found
-</strong>::Bool (required): A mask of the modules that were found for each block.
-</p>
-<p>
-<strong>block, gene @ module
-</strong>::AbstractString (required): The module each gene belongs to in each block.
+<strong>block; module, metacell @ UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of the genes of each block&#39;s found modules in each metacell.
 </p>
 </div>
 </section>
@@ -1002,14 +949,14 @@
 </a>
 </li>
 <li>
-<a href="project_cells.html#Metacells.ProjectCells.compute_vector_of_correlation_between_cells_and_projected_metacells!">
-<code>Metacells.ProjectCells.compute_vector_of_correlation_between_cells_and_projected_metacells!
+<a href="project_cells.html#Metacells.ProjectCells.compute_tensor_of_UMIs_per_block_per_module_per_metacell!">
+<code>Metacells.ProjectCells.compute_tensor_of_UMIs_per_block_per_module_per_metacell!
 </code>
 </a>
 </li>
 <li>
-<a href="project_cells.html#Metacells.ProjectCells.compute_vector_of_is_deviant_per_cell!">
-<code>Metacells.ProjectCells.compute_vector_of_is_deviant_per_cell!
+<a href="project_cells.html#Metacells.ProjectCells.compute_vector_of_correlation_between_cells_and_projected_metacells!">
+<code>Metacells.ProjectCells.compute_vector_of_correlation_between_cells_and_projected_metacells!
 </code>
 </a>
 </li>

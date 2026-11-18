@@ -340,13 +340,14 @@ end
 
 Prepare analyzed metacells to serve as the atlas that [`compute_cells_projection!`](@ref) projects cells onto. For each
 block, this computes the mean z-scores of each metacell's cells in the block's modules, and for each metacell, how far
-its cells are from it in these z-scores.
+its cells are from it in these z-scores. It also computes the UMIs of each block's modules in each metacell.
 
 $(CONTRACT)
 """
 @logged :mcs_ops @computation (
     function_contract(compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!) |>
-    function_contract(compute_stats_of_euclidean_modules_cells_distance_per_metacell!)
+    function_contract(compute_stats_of_euclidean_modules_cells_distance_per_metacell!) |>
+    function_contract(compute_tensor_of_UMIs_per_block_per_module_per_metacell!)
 ) function prepare_atlas!(  # UNTESTED
     daf::DafWriter;
     std_UMIs_regularization::AbstractFloat = function_default(
@@ -357,6 +358,7 @@ $(CONTRACT)
 )::Nothing
     compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!(daf; std_UMIs_regularization, overwrite)
     compute_stats_of_euclidean_modules_cells_distance_per_metacell!(daf; std_UMIs_regularization, overwrite)
+    compute_tensor_of_UMIs_per_block_per_module_per_metacell!(daf; overwrite)
     return nothing
 end
 

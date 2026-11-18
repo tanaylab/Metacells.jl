@@ -68,11 +68,13 @@ export matrix_of_std_linear_fraction_in_environment_cells_per_module_per_block
 export matrix_of_std_linear_fraction_in_neighborhood_cells_per_module_per_block
 export matrix_of_UMIs_per_gene_per_block
 export matrix_of_UMIs_per_gene_per_cell
+export matrix_of_UMIs_per_gene_per_metacell
 export metacell_axis
 export module_axis
 export prev_block_axis
 export projected_block_axis
 export tensor_of_mean_cells_z_score_per_block_per_module_per_metacell
+export tensor_of_UMIs_per_block_per_module_per_metacell
 export type_axis
 export vector_of_anchor_per_module
 export vector_of_prev_block_per_metacell
@@ -1836,6 +1838,30 @@ function tensor_of_mean_cells_z_score_per_block_per_module_per_metacell(  # unte
 end
 
 """
+    tensor_of_UMIs_per_block_per_module_per_metacell(
+        expectation::ContractExpectation
+    )::Pair{TensorKey, DataSpecification}
+
+The total number of UMIs of the genes of each block's found modules in each metacell. Unlike
+[`tensor_of_mean_cells_z_score_per_block_per_module_per_metacell`](@ref), this is computed for all the metacells, as
+projection tests each candidate metacell against the modules of all the blocks. The rows of modules which were not found
+are zero. The other rows are dense, so the size grows with the square of the number of metacells. It is needed for
+projecting query cells onto an atlas.
+
+This matrix is populated by [`compute_tensor_of_UMIs_per_block_per_module_per_metacell!`](@ref
+Metacells.ProjectCells.compute_tensor_of_UMIs_per_block_per_module_per_metacell!).
+"""
+function tensor_of_UMIs_per_block_per_module_per_metacell(  # untested
+    expectation::ContractExpectation,
+)::Pair{TensorKey, DataSpecification}
+    return ("block", "module", "metacell", "UMIs") => (
+        expectation,
+        StorageUnsigned,
+        "The total number of UMIs of the genes of each block's found modules in each metacell.",
+    )
+end
+
+"""
     matrix_of_mean_linear_fraction_in_neighborhood_cells_per_module_per_block(
         expectation::ContractExpectation
     )::Pair{MatrixKey, DataSpecification}
@@ -1993,9 +2019,11 @@ end
         expectation::ContractExpectation
     )::Pair{VectorKey, DataSpecification}
 
-The projected atlas metacell for each cell. This is our "best match" of the cell. It does **not** mean that it is
-necessarily a *good* match. If you project blood cells on an atlas containing only neuron metacells, there will still be
-a "best match" ("least bad match" would be a better term).
+The projected atlas metacell for each cell. This is our "best match" of the cell. If the cell is not deviant, it is the
+metacell the projection tested that the cell is not an outlier of. A deviant cell is still projected, on the first
+metacell the projection tested, so this does **not** mean that it is necessarily a *good* match. If you project blood
+cells on an atlas containing only neuron metacells, there will still be a "best match" ("least bad match" would be a
+better term).
 
 This vector is populated by [`compute_cells_projection!`](@ref Metacells.ProjectCells.compute_cells_projection!).
 """
@@ -2067,12 +2095,12 @@ end
         expectation::ContractExpectation
     )::Pair{VectorKey, DataSpecification}
 
-A mask of query cells that fit no atlas metacell well. They would be outliers of their projected metacell, by the same
-rules sharpening uses to detect outliers. In a self-projection, a cell projected onto the metacell it belongs to is
+A mask of query cells that fit no atlas metacell well. They would be outliers of every metacell the projection tested
+for them, by the same rules sharpening uses to detect outliers. This includes their projected metacell. The projection
+tests at most two metacells for each cell. In a self-projection, a cell tested against the metacell it belongs to is
 tested punctuated, as sharpening tests it. Excluded cells are never deviant.
 
-This vector is populated by [`compute_vector_of_is_deviant_per_cell!`](@ref
-Metacells.ProjectCells.compute_vector_of_is_deviant_per_cell!).
+This vector is populated by [`compute_cells_projection!`](@ref Metacells.ProjectCells.compute_cells_projection!).
 """
 function vector_of_is_deviant_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
     return ("cell", "is_deviant") => (expectation, Bool, "A mask of query cells that fit no atlas metacell well.")
