@@ -205,6 +205,34 @@ nested_test("analyze_blocks") do
         end
     end
 
+    nested_test("neighborhoods normalize the confusion by the included block") do
+        # Half of B1's 10 cells are closest to B2. They are half of B1, so B1 and B2 are neighbors, though they are only
+        # 0.5% of B2's 1000 cells.
+        daf = MemoryDaf(; name = "neighborhoods!")
+        add_axis!(daf, "block", ["B1", "B2", "B3"])
+        set_vector!(daf, "block", "n_cells", UInt32[10, 1000, 1000])
+        set_vector!(daf, "block", "n_metacells", UInt32[1, 1, 1])
+        set_vector!(daf, "block", "total_UMIs", UInt32[1000, 1000, 1000])
+        set_matrix!(
+            daf,
+            "block",
+            "block",
+            "confusion_by_closest_by_pertinent_markers",
+            UInt32[5 0 0; 5 1000 0; 0 0 1000],
+        )
+        set_matrix!(daf, "block", "block", "rms_euclidean_skeleton_fold_distance", zeros(Float32, 3, 3))
+        compute_matrix_of_is_in_neighborhood_per_block_per_block!(
+            daf;
+            min_blocks_in_neighborhood = 1,
+            min_metacells_in_neighborhood = 1,
+            min_total_UMIs_in_neighborhood = 1,
+            max_blocks_in_neighborhood = 2,
+            max_metacells_in_neighborhood = 10,
+            max_total_UMIs_in_neighborhood = 1_000_000,
+        )
+        @test get_matrix(daf, "block", "block", "is_in_neighborhood") == Bool[1 1 0; 1 1 0; 0 0 1]
+    end
+
     nested_test("markers") do
         for is_sparse in (true, false), min_marker_quantile in (0.1, 0)
             parameters = (;

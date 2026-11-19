@@ -723,7 +723,7 @@ $(CONTRACT)
         matrix_of_rms_euclidean_skeleton_fold_distance_between_blocks(RequiredInput),
         matrix_of_is_in_neighborhood_per_block_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_is_in_neighborhood_per_block_per_block!(  # UNTESTED
+) function compute_matrix_of_is_in_neighborhood_per_block_per_block!(
     daf::DafWriter;
     min_neighbour_confusion_fractions::AbstractFloat = 0.01,
     min_blocks_in_neighborhood::Integer = 5,
@@ -750,7 +750,8 @@ $(CONTRACT)
     confusion_per_other_block_per_original_block =
         plain_array(get_matrix(daf, "block", "block", "confusion_by_closest_by_pertinent_markers"))
 
-    confusion_fraction_per_block_per_block = Float32.(confusion_per_other_block_per_original_block ./ n_cells_per_block)
+    confusion_fraction_per_block_per_block =
+        Float32.(confusion_per_other_block_per_original_block ./ transpose(n_cells_per_block))
     confusion_fraction_per_block_per_block .+= transpose(confusion_fraction_per_block_per_block)
 
     is_in_neighborhood_per_other_block_per_base_block = zeros(Bool, n_blocks, n_blocks)
