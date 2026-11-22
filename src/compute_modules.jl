@@ -19,6 +19,7 @@ using Serialization
 using ..AnalyzeCells
 using ..Contracts
 
+import ..AnalyzeCells.sum_cell_UMIs_per_position!
 import Random.default_rng
 
 # Needed because of JET:
@@ -51,7 +52,7 @@ struct ClusterMasks
     is_uncorrelated_pertinent_in_cluster_per_local_gene::Vector{Bool}
 end
 
-function ClusterMasks(; n_genes::Integer)  # UNTESTED
+function ClusterMasks(; n_genes::Integer)
     return ClusterMasks(
         Vector{Bool}(undef, n_genes),
         Vector{Bool}(undef, n_genes),
@@ -116,7 +117,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
         matrix_of_module_per_gene_per_block(CreatedOutput),
         matrix_of_module_status_per_gene_per_block(OptionalOutput),
     ],
-) function compute_blocks_modules!(  # UNTESTED
+) function compute_blocks_modules!(
     daf::DafWriter;
     max_clusters::Integer = 24,
     min_member_correlation::AbstractFloat = 0.5,
@@ -130,7 +131,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
 )::Nothing
     @assert 0 <= min_member_correlation <= min_orphan_correlation <= 1
     @assert min_strong_UMIs >= 0
-    @assert min_strong_cells >= 0
+    @assert min_strong_cells > 0
 
     n_blocks = axis_length(daf, "block")
     n_genes = axis_length(daf, "gene")
@@ -138,7 +139,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     name_per_block = axis_vector(daf, "block")
     name_per_gene = axis_vector(daf, "gene")
 
-    sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
+    UMIs_per_gene_per_cell = plain_array(get_matrix(daf, "gene", "cell", "UMIs"))::SparseMatrixCSC
     is_lateral_per_gene = plain_array(densify(get_vector(daf, "gene", "is_lateral")))
     is_skeleton_per_gene = plain_array(get_vector(daf, "gene", "is_skeleton"))
     is_in_environment_per_metacell_per_block = plain_array(get_matrix(daf, "metacell", "block", "is_in_environment"))
@@ -198,6 +199,13 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
         undef_vectors_per_worker(Float32, max(max_n_kmeans_gene_points, max_clusters), max_worker_id(n_blocks))
     lateral_cluster_per_gene_per_worker =
         Vector{UInt32}[Vector{UInt32}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
+    active_position_per_gene_per_worker = Vector{Int}[zeros(Int, n_genes) for _ in 1:max_worker_id(n_blocks)]
+    strongest_UMIs_per_strong_cell_per_max_cluster_per_worker =
+        Matrix{UInt32}[Matrix{UInt32}(undef, min_strong_cells, max_clusters) for _ in 1:max_worker_id(n_blocks)]
+    UMIs_per_max_cluster_per_worker = undef_vectors_per_worker(UInt32, max_clusters, max_worker_id(n_blocks))
+    active_position_per_max_cluster_per_worker = undef_vectors_per_worker(Int, max_clusters, max_worker_id(n_blocks))
+    cluster_index_per_max_active_position_per_worker =
+        undef_vectors_per_worker(UInt32, max_clusters, max_worker_id(n_blocks))
     z_score_per_max_environment_metacell_per_max_gene_per_worker = Matrix{Float32}[
         Matrix{Float32}(undef, max_n_environment_metacells, max_n_kmeans_gene_points) for _ in 1:max_worker_id(n_blocks)
     ]
@@ -215,12 +223,14 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     ) do block_index, rng
         worker_id = current_worker_id(block_index, n_blocks)
         if module_status_per_gene_per_block === nothing
-            module_status_per_gene = nothing
+            module_status_per_gene = nothing  # UNTESTED
         else
             @views module_status_per_gene = module_status_per_gene_per_block[:, block_index]
         end
         z_score_per_max_environment_metacell_per_max_gene =
             z_score_per_max_environment_metacell_per_max_gene_per_worker[worker_id]
+        strongest_UMIs_per_strong_cell_per_max_cluster =
+            strongest_UMIs_per_strong_cell_per_max_cluster_per_worker[worker_id]
         genes_indices_of_anchor_index_per_block[block_index] = compute_block_modules!(;
             block_index,
             name_per_gene,
@@ -236,10 +246,15 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
             is_selected_per_gene = is_selected_per_gene_per_worker[worker_id],
             correlation_per_max_gene = correlation_per_max_gene_per_worker[worker_id],
             lateral_cluster_per_gene = lateral_cluster_per_gene_per_worker[worker_id],
+            active_position_per_gene = active_position_per_gene_per_worker[worker_id],
+            strongest_UMIs_per_strong_cell_per_max_cluster,
+            UMIs_per_max_cluster = UMIs_per_max_cluster_per_worker[worker_id],
+            active_position_per_max_cluster = active_position_per_max_cluster_per_worker[worker_id],
+            cluster_index_per_max_active_position = cluster_index_per_max_active_position_per_worker[worker_id],
             z_score_per_max_environment_metacell_per_max_gene,
             rng,
             module_status_per_gene,
-            sparse_UMIs_per_cell_per_gene,
+            UMIs_per_gene_per_cell,
             is_lateral_per_gene,
             is_skeleton_per_gene,
             is_in_environment_per_metacell_per_block,
@@ -296,7 +311,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     return nothing
 end
 
-function compute_block_modules!(;  # UNTESTED
+function compute_block_modules!(;
     block_index::Integer,
     name_per_gene::AbstractVector{<:AbstractString},
     name_per_block::AbstractVector{<:AbstractString},
@@ -311,10 +326,15 @@ function compute_block_modules!(;  # UNTESTED
     is_selected_per_gene::AbstractVector{Bool},
     correlation_per_max_gene::AbstractVector{Float32},
     lateral_cluster_per_gene::AbstractVector{UInt32},
+    active_position_per_gene::AbstractVector{<:Integer},
+    strongest_UMIs_per_strong_cell_per_max_cluster::AbstractMatrix{UInt32},
+    UMIs_per_max_cluster::AbstractVector{UInt32},
+    active_position_per_max_cluster::AbstractVector{<:Integer},
+    cluster_index_per_max_active_position::AbstractVector{UInt32},
     z_score_per_max_environment_metacell_per_max_gene::AbstractMatrix{<:AbstractFloat},
     rng::AbstractRNG,
     module_status_per_gene::Maybe{AbstractVector{<:AbstractString}},
-    sparse_UMIs_per_cell_per_gene::SparseMatrixCSC,
+    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
     is_lateral_per_gene::Union{AbstractVector{Bool}, BitVector},
     is_skeleton_per_gene::Union{AbstractVector{Bool}, BitVector},
     is_in_environment_per_metacell_per_block::Union{AbstractMatrix{Bool}, BitMatrix},
@@ -346,20 +366,20 @@ function compute_block_modules!(;  # UNTESTED
             return Matrix{Float32}(undef, length(indices_of_environment_metacells), 0)
         end
 
-        @views z_score_per_environment_metacell_per_lateral_environment_marker_gene =
+        @views z_score_per_environment_metacell_per_lateral_environment_marker_gene =  # UNTESTED
             z_score_per_max_environment_metacell_per_max_gene[
                 1:length(indices_of_environment_metacells),
                 1:n_lateral_environment_marker_genes,
             ]
-        fill_z_score_per_metacell_per_gene!(
+        fill_z_score_per_metacell_per_gene!(  # UNTESTED
             z_score_per_environment_metacell_per_lateral_environment_marker_gene,
             log_fraction_per_metacell_per_gene,
             indices_of_environment_metacells,
             indices_of_lateral_environment_markers,
         )
 
-        kmeans_results = flame_timed("kmeans_in_rounds") do
-            return kmeans_in_rounds(
+        kmeans_results = flame_timed("kmeans_in_rounds") do  # UNTESTED
+            return kmeans_in_rounds(  # UNTESTED
                 z_score_per_environment_metacell_per_lateral_environment_marker_gene,
                 min(n_lateral_environment_marker_genes, max_clusters);
                 buffers = kmeans_buffers,
@@ -368,11 +388,11 @@ function compute_block_modules!(;  # UNTESTED
             )
         end
 
-        lateral_cluster_per_gene[indices_of_lateral_environment_markers] .= kmeans_results.assignments
+        lateral_cluster_per_gene[indices_of_lateral_environment_markers] .= kmeans_results.assignments  # UNTESTED
 
         # The buffered k-means result aliases the reusable `kmeans_buffers`, which the local-gene k-means below
         # overwrites; copy the lateral cluster centers so they survive for the lateral-ish detection later.
-        return Matrix(kmeans_results.centers)
+        return Matrix(kmeans_results.centers)  # UNTESTED
     end
 
     indices_of_environment_cells = members_of_groups(cell_indices_per_metacell, is_in_environment_per_metacell)
@@ -446,18 +466,18 @@ function compute_block_modules!(;  # UNTESTED
                 qualifier *= ",skeleton"
             end
             if n_lateral_clusters > 0
-                correlation_per_lateral_cluster = zero_cor_between_vector_and_matrix_columns(
+                correlation_per_lateral_cluster = zero_cor_between_vector_and_matrix_columns(  # UNTESTED
                     z_score_per_environment_metacell_of_local_gene,
                     z_score_per_environment_metacell_per_lateral_cluster;
                     result = view(correlation_per_max_gene, 1:n_lateral_clusters),
                 )
-                lateral_cluster_index = argmax(correlation_per_lateral_cluster)  # NOJET
-                lateral_correlation = correlation_per_lateral_cluster[lateral_cluster_index]
-                if lateral_correlation > cluster_correlation
-                    if qualifier == ""
-                        is_lateral_ish_per_local_gene[local_gene_position] = true
+                lateral_cluster_index = argmax(correlation_per_lateral_cluster)  # NOJET # UNTESTED
+                lateral_correlation = correlation_per_lateral_cluster[lateral_cluster_index]  # UNTESTED
+                if lateral_correlation > cluster_correlation  # UNTESTED
+                    if qualifier == ""  # UNTESTED
+                        is_lateral_ish_per_local_gene[local_gene_position] = true  # UNTESTED
                     else
-                        qualifier *= ",spared"
+                        qualifier *= ",spared"  # UNTESTED
                     end
                 end
             end
@@ -496,7 +516,7 @@ function compute_block_modules!(;  # UNTESTED
             n_cluster_genes = sum(is_in_cluster_per_local_gene)
             if n_cluster_genes == 0
                 # K-means returned a center with no assigned genes; nothing to do for this cluster.
-                continue
+                continue  # UNTESTED
             end
             is_selected_in_cluster_per_local_gene .= is_in_cluster_per_local_gene .& is_lateral_ish_per_local_gene
 
@@ -509,11 +529,11 @@ function compute_block_modules!(;  # UNTESTED
             n_cluster_skeletons = length(local_positions_of_skeletons_in_cluster)
 
             if n_cluster_skeletons == 0
-                cluster_index_per_local_gene[is_pertinent_in_cluster_per_local_gene] .= 0
-                if module_status_per_gene !== nothing
-                    module_status_per_gene[indices_of_local_genes[is_pertinent_in_cluster_per_local_gene]] .*= ",orphan_cluster"
+                cluster_index_per_local_gene[is_pertinent_in_cluster_per_local_gene] .= 0  # UNTESTED
+                if module_status_per_gene !== nothing  # UNTESTED
+                    module_status_per_gene[indices_of_local_genes[is_pertinent_in_cluster_per_local_gene]] .*= ",orphan_cluster"  # UNTESTED
                 end
-                continue
+                continue  # UNTESTED
             end
 
             @views z_score_per_environment_metacell_per_pertinent_local_gene =
@@ -538,15 +558,15 @@ function compute_block_modules!(;  # UNTESTED
 
             @assert n_correlated_pertinent_local_genes == count(==(cluster_index), cluster_index_per_local_gene)
             if n_correlated_pertinent_local_genes == 0
-                if module_status_per_gene !== nothing
-                    module_status_per_gene[indices_of_local_genes[is_uncorrelated_pertinent_in_cluster_per_local_gene]] .*= ",uncorrelated_gene,uncorrelated_cluster"
+                if module_status_per_gene !== nothing  # UNTESTED
+                    module_status_per_gene[indices_of_local_genes[is_uncorrelated_pertinent_in_cluster_per_local_gene]] .*= ",uncorrelated_gene,uncorrelated_cluster"  # UNTESTED
                 end
-                if n_uncorrelated_pertinent_cluster_genes == 0
-                    reason = "all-lateral"
+                if n_uncorrelated_pertinent_cluster_genes == 0  # UNTESTED
+                    reason = "all-lateral"  # UNTESTED
                 else
-                    reason = "all-uncorrelated"
+                    reason = "all-uncorrelated"  # UNTESTED
                 end
-                continue
+                continue  # UNTESTED
             end
 
             if module_status_per_gene !== nothing
@@ -557,7 +577,7 @@ function compute_block_modules!(;  # UNTESTED
                 anchor_local_position = local_positions_of_skeletons_in_cluster[1]
 
             else
-                anchor_local_position = local_positions_of_skeletons_in_cluster[closest_column_position(
+                anchor_local_position = local_positions_of_skeletons_in_cluster[closest_column_position(  # UNTESTED
                     z_score_per_environment_metacell_of_cluster,
                     z_score_per_environment_metacell_per_local_gene,
                     local_positions_of_skeletons_in_cluster,
@@ -600,11 +620,11 @@ function compute_block_modules!(;  # UNTESTED
                     anchor_local_position = local_positions_of_anchors[anchor_position]
                     cluster_index = cluster_index_of_anchor_local_position[anchor_local_position]
                     if correlation >= min_orphan_correlation
-                        cluster_index_per_local_gene[local_gene_index] = cluster_index
-                        if module_status_per_gene !== nothing
-                            joined_gene_index = indices_of_local_genes[local_gene_index]
-                            anchor_gene_index = indices_of_local_genes[anchor_local_position]
-                            module_status_per_gene[joined_gene_index] *= ",joined($(name_per_gene[anchor_gene_index]))"
+                        cluster_index_per_local_gene[local_gene_index] = cluster_index  # UNTESTED
+                        if module_status_per_gene !== nothing  # UNTESTED
+                            joined_gene_index = indices_of_local_genes[local_gene_index]  # UNTESTED
+                            anchor_gene_index = indices_of_local_genes[anchor_local_position]  # UNTESTED
+                            module_status_per_gene[joined_gene_index] *= ",joined($(name_per_gene[anchor_gene_index]))"  # UNTESTED
                         end
                     end
                 end
@@ -614,33 +634,41 @@ function compute_block_modules!(;  # UNTESTED
                 break
             end
 
-            # Sum each active cluster's genes' UMIs per environment cell in one sparse pass (over the cluster genes'
-            # columns) instead of a per-cluster column-subset reduction.
-            active_anchor_local_positions = collect(keys(cluster_index_of_anchor_local_position))
-            active_cluster_indices =
-                UInt32[cluster_index_of_anchor_local_position[position] for position in active_anchor_local_positions]
-            gene_indices_per_active_cluster = Vector{Int}[
-                indices_of_local_genes[cluster_index_per_local_gene .== cluster_index] for
-                cluster_index in active_cluster_indices
-            ]
-            cluster_UMIs_per_active_cluster_per_environment_cell =
-                zeros(Float32, length(active_cluster_indices), n_environment_cells)
-            sum_sparse_columns_per_group!(
-                cluster_UMIs_per_active_cluster_per_environment_cell,
-                sparse_UMIs_per_cell_per_gene,
+            # Number the active clusters in the order of the anchors' dictionary, and give each local gene of an active
+            # cluster that cluster's position.
+            fill!(active_position_per_max_cluster, 0)
+            n_active_clusters = 0
+            for cluster_index in values(cluster_index_of_anchor_local_position)
+                n_active_clusters += 1
+                cluster_index_per_max_active_position[n_active_clusters] = cluster_index
+                active_position_per_max_cluster[cluster_index] = n_active_clusters
+            end
+            for (local_gene_index, cluster_index) in enumerate(cluster_index_per_local_gene)
+                if cluster_index > 0
+                    active_position_per_gene[indices_of_local_genes[local_gene_index]] =
+                        active_position_per_max_cluster[cluster_index]
+                end
+            end
+            fill_strongest_UMIs_per_strong_cell_per_active_cluster!(;
+                strongest_UMIs_per_strong_cell_per_active_cluster = view(
+                    strongest_UMIs_per_strong_cell_per_max_cluster,
+                    1:min_strong_cells,
+                    1:n_active_clusters,
+                ),
+                UMIs_per_active_cluster = view(UMIs_per_max_cluster, 1:n_active_clusters),
+                active_position_per_gene,
+                UMIs_per_gene_per_cell,
                 indices_of_environment_cells,
-                gene_indices_per_active_cluster,
             )
+            active_position_per_gene[indices_of_local_genes] .= 0
 
+            # The UMIs of a cluster's `min_strong_cells`-th strongest environment cell are the first (smallest) of its
+            # strongest UMIs.
             weakest_cluster_index = nothing
             weakest_cluster_strong_UMIs = nothing
-            for (active_position, cluster_index) in enumerate(active_cluster_indices)
-                cluster_UMIs_per_environment_cell =
-                    cluster_UMIs_per_active_cluster_per_environment_cell[active_position, :]
-                cluster_strong_UMIs = quantile(  # NOLINT
-                    cluster_UMIs_per_environment_cell,
-                    1 - (min_strong_cells - 1) / (n_environment_cells - 1),
-                )
+            for active_position in 1:n_active_clusters
+                cluster_index = cluster_index_per_max_active_position[active_position]
+                cluster_strong_UMIs = strongest_UMIs_per_strong_cell_per_max_cluster[1, active_position]
                 if weakest_cluster_strong_UMIs === nothing || cluster_strong_UMIs < weakest_cluster_strong_UMIs
                     weakest_cluster_index = cluster_index
                     weakest_cluster_strong_UMIs = cluster_strong_UMIs
@@ -762,6 +790,47 @@ function fill_is_selected_per_gene!(
         end
     else
         is_selected_per_gene .= is_in_column_per_gene .& (is_lateral_per_gene .== is_lateral)
+    end
+    return nothing
+end
+
+# Set each active cluster's column of `strongest_UMIs_per_strong_cell_per_active_cluster` to its largest sums of UMIs
+# in one environment cell, in ascending order. A gene's active cluster is given by `active_position_per_gene` (zero for
+# a gene in no active cluster). Each environment cell's column is read once. There must be more environment cells than
+# strong cells, so a cluster's smallest strongest sum is its sum in its strong cell of that rank.
+function fill_strongest_UMIs_per_strong_cell_per_active_cluster!(;
+    strongest_UMIs_per_strong_cell_per_active_cluster::AbstractMatrix{UInt32},
+    UMIs_per_active_cluster::AbstractVector{UInt32},
+    active_position_per_gene::AbstractVector{<:Integer},
+    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
+    indices_of_environment_cells::AbstractVector{<:Integer},
+)::Nothing
+    n_strong_cells, n_active_clusters = size(strongest_UMIs_per_strong_cell_per_active_cluster)
+    @assert length(UMIs_per_active_cluster) == n_active_clusters
+    @assert length(indices_of_environment_cells) > n_strong_cells > 0
+    fill!(strongest_UMIs_per_strong_cell_per_active_cluster, 0)
+    @inbounds for cell_index in indices_of_environment_cells
+        sum_cell_UMIs_per_position!(
+            UMIs_per_active_cluster,
+            UMIs_per_gene_per_cell,
+            active_position_per_gene,
+            cell_index,
+        )
+        for active_position in 1:n_active_clusters
+            cluster_UMIs = UMIs_per_active_cluster[active_position]
+            if cluster_UMIs > strongest_UMIs_per_strong_cell_per_active_cluster[1, active_position]
+                # Insert the cell's sum into the ascending strongest sums, dropping the smallest.
+                strong_position = 1
+                while strong_position < n_strong_cells &&
+                    strongest_UMIs_per_strong_cell_per_active_cluster[strong_position + 1, active_position] <
+                    cluster_UMIs
+                    strongest_UMIs_per_strong_cell_per_active_cluster[strong_position, active_position] =
+                        strongest_UMIs_per_strong_cell_per_active_cluster[strong_position + 1, active_position]
+                    strong_position += 1
+                end
+                strongest_UMIs_per_strong_cell_per_active_cluster[strong_position, active_position] = cluster_UMIs
+            end
+        end
     end
     return nothing
 end

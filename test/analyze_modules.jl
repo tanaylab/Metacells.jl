@@ -1,4 +1,5 @@
 import Metacells.AnalyzeModules.compute_punctuated_distance_z_score_per_point!
+import Metacells.AnalyzeModules.compute_stats_of_linear_fraction_in_region_cells_per_module_per_block
 import Metacells.AnalyzeModules.PunctuatedDistanceBuffers
 
 # The punctuated z score by its definition, in `Float64`: each point's distance from the center of the other points,
@@ -27,6 +28,111 @@ function expected_squared_distance_per_point(value_per_dim_per_point::AbstractMa
 end
 
 nested_test("analyze_modules") do
+    nested_test("compute_stats_of_linear_fraction_in_region_cells_per_module_per_block") do
+        daf = MemoryDaf(; name = "stats!")
+        add_axis!(daf, "gene", ["G1", "G2", "G3", "G4"])
+        add_axis!(daf, "cell", ["C$(cell_index)" for cell_index in 1:6])
+        add_axis!(daf, "block", ["B1", "B2"])
+        add_axis!(daf, "module", ["M1", "M2"])
+        # In B1, G1 and G2 are M1 and G3 is M2. In B2, G2 and G3 are M1 and G1 is M2. G4 is in no module.
+        set_matrix!(daf, "gene", "block", "module", ["M1" "M2"; "M1" "M1"; "M2" "M1"; "" ""])
+        set_matrix!(daf, "module", "block", "is_found", trues(2, 2))
+        UMIs_per_gene_per_cell = UInt32[
+            1 0 2 5 0 3
+            4 1 0 0 2 2
+            0 3 1 2 6 0
+            2 2 2 1 1 1
+        ]
+        set_matrix!(daf, "gene", "cell", "UMIs", sparse(UMIs_per_gene_per_cell))
+        total_UMIs_per_cell = vec(sum(UMIs_per_gene_per_cell; dims = 1)) .+ UInt32(3)
+        set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell)
+        cell_indices_per_group = [[1, 2, 3], [4, 5, 6]]
+        # B1's region is the first group, B2's is both.
+        is_in_region_per_group_per_block = Bool[1 1; 0 1]
+        mean_per_module_per_block, std_per_module_per_block =
+            compute_stats_of_linear_fraction_in_region_cells_per_module_per_block(
+                daf;
+                cell_indices_per_group,
+                is_in_region_per_group_per_block,
+                loop_name = "stats",
+            )
+        module_genes_per_module_per_block = [[[1, 2], [3]], [[2, 3], [1]]]
+        for (block_index, region_cells) in enumerate([[1, 2, 3], 1:6])
+            for module_index in 1:2
+                module_genes = module_genes_per_module_per_block[block_index][module_index]
+                fractions = Float64[]
+                for cell_index in region_cells
+                    module_UMIs = sum(Float64.(UMIs_per_gene_per_cell[module_genes, cell_index]))
+                    push!(fractions, module_UMIs / total_UMIs_per_cell[cell_index])
+                end
+                @test mean_per_module_per_block[module_index, block_index] ≈ mean(fractions)
+                @test std_per_module_per_block[module_index, block_index] ≈ std(fractions)
+            end
+        end
+    end
+
+    nested_test("compute_matrix_of_cells_dispersion_per_metacell_per_module") do
+        daf = MemoryDaf(; name = "dispersion!")
+        add_axis!(daf, "gene", ["G1", "G2", "G3", "G4"])
+        add_axis!(daf, "cell", ["C$(cell_index)" for cell_index in 1:8])
+        add_axis!(daf, "block", ["B1", "B2"])
+        add_axis!(daf, "metacell", ["M1", "M2", "M3"])
+        add_axis!(daf, "module", ["X", "Y"])
+        # M1 and M3 are in B1, and M2 is in B2. M3 has a single cell.
+        metacell_index_per_cell = [1, 1, 1, 1, 2, 2, 2, 3]
+        set_vector!(daf, "cell", "metacell", ["M$(metacell_index)" for metacell_index in metacell_index_per_cell])
+        block_index_per_metacell = [1, 2, 1]
+        set_vector!(daf, "metacell", "block", ["B$(block_index)" for block_index in block_index_per_metacell])
+        set_vector!(daf, "metacell", "n_cells", [4, 3, 1])
+        # In B1, G1 and G2 are X and G3 is Y. In B2, G2 and G4 are X, and Y isn't found.
+        set_matrix!(daf, "gene", "block", "module", ["X" ""; "X" "X"; "Y" ""; "" "X"])
+        is_found_per_module_per_block = Bool[1 1; 1 0]
+        set_matrix!(daf, "module", "block", "is_found", is_found_per_module_per_block)
+        UMIs_per_gene_per_cell = UInt32[
+            10 4 7 12 3 9 6 5
+            3 8 6 2 1 2 1 2
+            1 0 2 1 0 3 1 4
+            5 6 4 7 2 1 3 3
+        ]
+        set_matrix!(daf, "gene", "cell", "UMIs", sparse(UMIs_per_gene_per_cell))
+        total_UMIs_per_cell = vec(sum(UMIs_per_gene_per_cell; dims = 1)) .+ UInt32(5)
+        set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell)
+        compute_matrix_of_cells_dispersion_per_metacell_per_module!(daf)
+        cells_dispersion_per_module_per_metacell = get_matrix(daf, "module", "metacell", "cells_dispersion")
+        # M1's Y is below the threshold of 9. M2's X is the only module found in B2, and its mean is below 9, so the
+        # threshold drops to its mean, rounded down.
+        module_genes_per_module_per_block = [[[1, 2], [3]], [[2, 4], Int[]]]
+        for metacell_index in 1:3
+            cell_indices = findall(==(metacell_index), metacell_index_per_cell)
+            if length(cell_indices) < 2
+                @test all(cells_dispersion_per_module_per_metacell[:, metacell_index] .== 0)
+                continue
+            end
+            block_index = block_index_per_metacell[metacell_index]
+            normalized_total_UMIs = quantile(Float64.(total_UMIs_per_cell[cell_indices]), 0.25)
+            mean_per_module = zeros(2)
+            dispersion_per_module = zeros(2)
+            for module_index in 1:2
+                if is_found_per_module_per_block[module_index, block_index]
+                    module_genes = module_genes_per_module_per_block[block_index][module_index]
+                    normalized_module_UMIs = [
+                        sum(Float64.(UMIs_per_gene_per_cell[module_genes, cell_index])) * normalized_total_UMIs /
+                        total_UMIs_per_cell[cell_index] for cell_index in cell_indices
+                    ]
+                    mean_per_module[module_index] = mean(normalized_module_UMIs)
+                    dispersion_per_module[module_index] =
+                        std(normalized_module_UMIs) / sqrt(mean_per_module[module_index])
+                end
+            end
+            threshold = min(9, floor(maximum(mean_per_module)))
+            for module_index in 1:2
+                expected_dispersion =
+                    mean_per_module[module_index] >= threshold ? dispersion_per_module[module_index] : 0
+                @test cells_dispersion_per_module_per_metacell[module_index, metacell_index] ≈ expected_dispersion
+            end
+        end
+    end
+
     nested_test("compute_punctuated_distance_z_score_per_point") do
         buffers = PunctuatedDistanceBuffers(; max_n_dims = 5, max_n_points = 150)
 

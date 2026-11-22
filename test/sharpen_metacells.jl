@@ -3,7 +3,6 @@ import Metacells.SharpenMetacells.LocalClusters
 import Metacells.SharpenMetacells.pick_dissolved_metacells
 import Metacells.SharpenMetacells.relocate_dissolved_metacell_cells!
 import Metacells.SharpenMetacells.relocate_dissolved_points!
-import Metacells.SharpenMetacells.UMIs_per_pertinent_marker_per_block_cell
 
 nested_test("sharpen_metacells") do
     nested_test("compute_baseline_metacell_aggregates sums totals past 32 bits") do
@@ -11,16 +10,12 @@ nested_test("sharpen_metacells") do
             nothing,
             LocalClusters(; n_clusters = 1, block_cell_indices = [1, 2], cluster_index_per_block_cell = [1, 1]),
         ]
-        sparse_UMIs_per_cell_per_gene = sparse(UInt32[1; 2;;])
         total_UMIs_per_cell = UInt32[3_000_000_000, 3_000_000_000]
-        total_UMIs_per_baseline_metacell, _, _, _ = compute_baseline_metacell_aggregates(
-            local_clusters_per_block,
-            sparse_UMIs_per_cell_per_gene,
-            total_UMIs_per_cell,
-            1,
-            2,
-        )
+        total_UMIs_per_baseline_metacell, baseline_metacell_index_per_cell, first_baseline_metacell_per_block =
+            compute_baseline_metacell_aggregates(local_clusters_per_block, total_UMIs_per_cell, 2)
         @test total_UMIs_per_baseline_metacell == [6_000_000_000]
+        @test baseline_metacell_index_per_cell == [1, 1]
+        @test first_baseline_metacell_per_block == [1, 1, 2]
     end
 
     nested_test("relocate_dissolved_points sums the centers in float64") do
@@ -84,36 +79,5 @@ nested_test("sharpen_metacells") do
             n_blocks = 3,
         )
         @test is_dissolved_per_sharp_metacell == [false, true, true, true, false]
-    end
-
-    nested_test("UMIs_per_pertinent_marker_per_block_cell") do
-        rng = MersenneTwister(123456)
-        sparse_UMIs_per_cell_per_gene = sprand(rng, UInt32, 200, 30, 0.2)
-        sparse_UMIs_per_cell_per_gene[:, 7] .= 0
-        sparse_UMIs_per_cell_per_gene[5, :] .= 0
-        dropzeros!(sparse_UMIs_per_cell_per_gene)
-        block_cell_indices = sort(randperm(rng, 200)[1:50])
-        push!(block_cell_indices, 5)
-        sort!(block_cell_indices)
-        unique!(block_cell_indices)
-        gene_index_per_pertinent_marker = [3, 7, 8, 12, 29]
-        actual_UMIs_per_pertinent_marker_per_block_cell = UMIs_per_pertinent_marker_per_block_cell(;
-            sparse_UMIs_per_cell_per_gene,
-            block_cell_indices,
-            gene_index_per_pertinent_marker,
-        )
-        expected_UMIs_per_pertinent_marker_per_block_cell = SparseMatrixCSC(
-            transpose(sparse_UMIs_per_cell_per_gene[block_cell_indices, gene_index_per_pertinent_marker]),
-        )
-        @test actual_UMIs_per_pertinent_marker_per_block_cell isa typeof(sparse_UMIs_per_cell_per_gene)
-        @test size(actual_UMIs_per_pertinent_marker_per_block_cell) ==
-              size(expected_UMIs_per_pertinent_marker_per_block_cell)
-        @test actual_UMIs_per_pertinent_marker_per_block_cell.colptr ==
-              expected_UMIs_per_pertinent_marker_per_block_cell.colptr
-        @test rowvals(actual_UMIs_per_pertinent_marker_per_block_cell) ==
-              rowvals(expected_UMIs_per_pertinent_marker_per_block_cell)
-        @test nonzeros(actual_UMIs_per_pertinent_marker_per_block_cell) ==
-              nonzeros(expected_UMIs_per_pertinent_marker_per_block_cell)
-        @test nnz(actual_UMIs_per_pertinent_marker_per_block_cell) > 0
     end
 end

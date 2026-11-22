@@ -226,7 +226,7 @@ function sparse_cell_reference_correlation_per_gene_per_group!(  # UNTESTED
         undef_vectors_per_worker(eltype(UMIs_per_reference_per_gene), n_references, max_worker_id(n_correlated_genes))
 
     progress = DebugProgress(n_correlated_genes; group = :mcs_loops, desc = name)
-    parallel_loop_wo_rng(1:n_correlated_genes; name, progress) do correlated_gene_index  # NOJET
+    parallel_loop_wo_rng(1:n_correlated_genes; name, progress) do correlated_gene_index
         worker_id = current_worker_id(correlated_gene_index, n_correlated_genes)
         cell_gene_index = cell_gene_index_per_correlated_gene[correlated_gene_index]
         reference_gene_index = reference_gene_index_per_correlated_gene[correlated_gene_index]
@@ -481,6 +481,38 @@ function own_block_punctuated_correlation_per_gene_per_block!(  # UNTESTED
         return nothing
     end
 
+    return nothing
+end
+
+# Set `UMIs_per_position` to the sums of the UMIs of the cell `cell_index` (a column of `UMIs_per_gene_per_cell`) per
+# position of its genes in `position_per_gene`. A gene whose position is zero isn't summed.
+@inline function sum_cell_UMIs_per_position!(
+    UMIs_per_position::AbstractVector{<:Unsigned},
+    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
+    position_per_gene::AbstractVector{<:Integer},
+    cell_index::Integer,
+)::Nothing
+    fill!(UMIs_per_position, 0)
+    add_cell_UMIs_per_position!(UMIs_per_position, UMIs_per_gene_per_cell, position_per_gene, cell_index)
+    return nothing
+end
+
+# Add to `UMIs_per_position` the UMIs of the cell `cell_index` (a column of `UMIs_per_gene_per_cell`) per position of
+# its genes in `position_per_gene`. A gene whose position is zero isn't added.
+@inline function add_cell_UMIs_per_position!(
+    UMIs_per_position::AbstractVector{<:Unsigned},
+    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
+    position_per_gene::AbstractVector{<:Integer},
+    cell_index::Integer,
+)::Nothing
+    gene_index_per_stored = rowvals(UMIs_per_gene_per_cell)
+    UMIs_per_stored = nonzeros(UMIs_per_gene_per_cell)
+    @inbounds for stored_index in nzrange(UMIs_per_gene_per_cell, cell_index)
+        position = position_per_gene[gene_index_per_stored[stored_index]]
+        if position > 0
+            UMIs_per_position[position] += UMIs_per_stored[stored_index]
+        end
+    end
     return nothing
 end
 
