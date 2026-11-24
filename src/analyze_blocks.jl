@@ -99,6 +99,7 @@ import Metacells.Contracts.matrix_of_rms_euclidean_skeleton_fold_distance_per_me
 import Metacells.Contracts.metacell_axis
 import Metacells.Contracts.vector_of_block_closest_by_pertinent_markers_per_cell
 import Metacells.Contracts.vector_of_block_per_metacell
+import Metacells.Contracts.vector_of_is_excluded_per_cell
 import Metacells.Contracts.vector_of_is_excluded_per_gene
 import Metacells.Contracts.vector_of_is_lateral_per_gene
 import Metacells.Contracts.vector_of_is_marker_per_gene
@@ -507,11 +508,14 @@ Unlike other fold factors, this does not require each gene to be based on at lea
 cell has few UMIs of each gene, so such a floor would ignore most of them. Instead, the high
 `gene_fraction_regularization` reduces the effect of genes with few UMIs.
 
+An excluded cell has no closest block (the empty string).
+
 $(CONTRACT)
 """
 @logged :mcs_ops @computation Contract(;
     axes = [gene_axis(RequiredInput), cell_axis(RequiredInput), block_axis(RequiredInput)],
     data = [
+        vector_of_is_excluded_per_cell(OptionalInput),
         matrix_of_UMIs_per_gene_per_cell(RequiredInput),
         vector_of_total_UMIs_per_cell(RequiredInput),
         matrix_of_linear_fraction_per_gene_per_block(RequiredInput),
@@ -519,7 +523,7 @@ $(CONTRACT)
         vector_of_is_marker_per_gene(RequiredInput),
         vector_of_block_closest_by_pertinent_markers_per_cell(CreatedOutput),
     ],
-) function compute_vector_of_block_closest_by_pertinent_markers_per_cell!(  # UNTESTED
+) function compute_vector_of_block_closest_by_pertinent_markers_per_cell!(
     daf::DafWriter;
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
@@ -527,6 +531,8 @@ $(CONTRACT)
     @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     n_cells = axis_length(daf, "cell")
+    indices_of_included_cells = findall(.!get_vector(daf, "cell", "is_excluded"; default = false).array)
+    n_included_cells = length(indices_of_included_cells)
 
     total_UMIs_per_cell = plain_array(densify(get_vector(daf, "cell", "total_UMIs")))
     is_pertinent_marker_per_gene =
@@ -550,20 +556,21 @@ $(CONTRACT)
         vec(sum(value -> Float64(value)^2, shifted_log_linear_fraction_per_block_per_pertinent_marker; dims = 2))
     n_blocks = length(squared_norm_per_block)
 
-    score_per_block_per_worker = undef_vectors_per_worker(Float64, n_blocks, max_worker_id(n_cells))
+    score_per_block_per_worker = undef_vectors_per_worker(Float64, n_blocks, max_worker_id(n_included_cells))
     @check_turbo_matrix(shifted_log_linear_fraction_per_block_per_pertinent_marker)
     for score_per_block in score_per_block_per_worker
         @check_turbo_vector(score_per_block)
     end
 
-    closest_block_index_per_cell = Vector{Int32}(undef, n_cells)
+    closest_block_index_per_cell = zeros(Int32, n_cells)
     parallel_foreach_column_wo_rng(
         UMIs_per_pertinent_marker_per_cell;
+        columns = indices_of_included_cells,
         name = "closest_block_per_cell",
-        progress = DebugProgress(n_cells; group = :mcs_loops, desc = "closest_block_per_cell"),
+        progress = DebugProgress(n_included_cells; group = :mcs_loops, desc = "closest_block_per_cell"),
         progress_chunk = 100,
     ) do position, cell_index, UMIs_per_pertinent_marker
-        score_per_block = score_per_block_per_worker[current_worker_id(position, n_cells)]
+        score_per_block = score_per_block_per_worker[current_worker_id(position, n_included_cells)]
         score_per_block .= squared_norm_per_block
         scale = 1.0f0 / (total_UMIs_per_cell[cell_index] * gene_fraction_regularization)
         pertinent_marker_position_per_stored = SparseArrays.nonzeroinds(UMIs_per_pertinent_marker)
@@ -586,7 +593,9 @@ $(CONTRACT)
     end
 
     name_per_block = axis_vector(daf, "block")
-    closest_block_name_per_cell = name_per_block[closest_block_index_per_cell]
+    closest_block_name_per_cell = fill("", n_cells)
+    closest_block_name_per_cell[indices_of_included_cells] .=
+        name_per_block[closest_block_index_per_cell[indices_of_included_cells]]
     set_vector!(daf, "cell", "block.closest_by_pertinent_markers", closest_block_name_per_cell; overwrite)
 
     return nothing

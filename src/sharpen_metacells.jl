@@ -439,7 +439,7 @@ $(CONTRACT2)
     metacell_block_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : block : index").array
     is_base_outlier_per_cell = plain_array(get_vector(prev_daf, "cell", "is_base_outlier"))
     is_excluded_per_cell = plain_array(get_vector(prev_daf, "cell", "is_excluded"))
-    closest_block_index_per_cell = prev_daf["@ cell : block.closest_by_pertinent_markers : index"].array
+    closest_block_index_per_cell = prev_daf["@ cell : block.closest_by_pertinent_markers ?? 0 : index"].array
     # Base outliers and excluded cells are never clustered. Every other cell gets a block: grouped cells use their
     # metacell's block; round outliers (lost their metacell in a previous sharpening round) use the closest block by
     # pertinent markers as a synthetic previous block.

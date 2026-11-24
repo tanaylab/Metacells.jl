@@ -1168,9 +1168,10 @@ end
     )::Pair{VectorKey, DataSpecification}
 
 The block each cell is closest to considering only the non-lateral marker genes. Distance is in fold factors (difference
-in log base 2 of the gene expression level). This adds some gene fraction regularization to deal with zero fractions.
+in log base 2 of the gene expression level). This adds some gene fraction regularization to deal with zero fractions. An
+excluded cell has no closest block (the empty string).
 
-This matrix may be computed by [`compute_vector_of_block_closest_by_pertinent_markers_per_cell!`](@ref
+This vector may be computed by [`compute_vector_of_block_closest_by_pertinent_markers_per_cell!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_block_closest_by_pertinent_markers_per_cell!).
 """
 function vector_of_block_closest_by_pertinent_markers_per_cell(  # untested

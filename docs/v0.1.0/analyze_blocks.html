@@ -2382,6 +2382,8 @@
 <code>gene_fraction_regularization
 </code> reduces the effect of genes with few UMIs.
 </p>
+<p>An excluded cell has no closest block (the empty string).
+</p>
 <p>
 <strong>Inputs
 </strong>
@@ -2405,6 +2407,10 @@
 <p>
 <strong>Vectors
 </strong>
+</p>
+<p>
+<strong>cell @ is_excluded
+</strong>::Bool (optional): A mask of cells that are totally excluded from the analysis.
 </p>
 <p>
 <strong>cell @ total_UMIs

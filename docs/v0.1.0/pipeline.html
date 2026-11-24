@@ -751,6 +751,10 @@
 </strong>::AbstractString (optional): The type each metacell belongs to.
 </p>
 <p>
+<strong>cell @ is_excluded
+</strong>::Bool (optional): A mask of cells that are totally excluded from the analysis.
+</p>
+<p>
 <strong>cell @ total_UMIs
 </strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of all the non-excluded genes in each cell.
 </p>
@@ -1383,6 +1387,10 @@
 <p>
 <strong>gene @ is_forbidden
 </strong>::Bool (required): A mask of genes that are forbidden from being used as skeleton genes.
+</p>
+<p>
+<strong>cell @ is_excluded
+</strong>::Bool (optional): A mask of cells that are totally excluded from the analysis.
 </p>
 <p>
 <strong>cell @ total_UMIs

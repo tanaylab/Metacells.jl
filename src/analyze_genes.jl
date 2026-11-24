@@ -67,6 +67,7 @@ import Metacells.Contracts.vector_of_total_UMIs_per_metacell
 
 Compute and set `vector_of_is_marker_per_gene`. Such genes:
 
+  - Are not excluded, and
   - Have a maximal gene expression level of at least `min_marker_gene_max_fraction`, and
   - Have a range of expression of at least `min_marker_gene_range_fold` between the maximal and minimal
     (log base 2) of the expression level. For the minimal expression, we take the `min_marker_quantile`
@@ -79,6 +80,7 @@ $(CONTRACT)
 @logged :mcs_ops @computation Contract(
     axes = [gene_axis(RequiredInput), metacell_axis(RequiredInput)],
     data = [
+        vector_of_is_excluded_per_gene(RequiredInput),
         vector_of_total_UMIs_per_metacell(RequiredInput),
         matrix_of_UMIs_per_gene_per_metacell(RequiredInput),
         matrix_of_linear_fraction_per_gene_per_metacell(RequiredInput),
@@ -97,9 +99,10 @@ $(CONTRACT)
     @assert gene_fraction_regularization > 0
     n_genes = axis_length(daf, "gene")
     n_metacells = axis_length(daf, "metacell")
-    is_marker_per_region_per_gene = compute_is_marker_per_region_per_gene(
+    indices_of_included_genes = findall(.!plain_array(get_vector(daf, "gene", "is_excluded")))
+    is_marker_per_region_per_included_gene = compute_is_marker_per_region_per_gene(
         daf;
-        indices_of_genes = 1:n_genes,
+        indices_of_genes = indices_of_included_genes,
         indices_of_metacells_per_region = [1:n_metacells],
         progress_desc = "is_marker_per_gene",
         min_marker_gene_max_fraction,
@@ -108,7 +111,8 @@ $(CONTRACT)
         min_significant_gene_UMIs,
         gene_fraction_regularization,
     )
-    is_marker_per_gene = vec(is_marker_per_region_per_gene)
+    is_marker_per_gene = zeros(Bool, n_genes)
+    is_marker_per_gene[indices_of_included_genes] .= vec(is_marker_per_region_per_included_gene)
 
     set_vector!(daf, "gene", "is_marker", is_marker_per_gene; overwrite)
     @debug "Marker genes: $(sum(is_marker_per_gene))" _group = :mcs_results

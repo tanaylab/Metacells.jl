@@ -32,6 +32,7 @@ function markers_daf(; is_sparse::Bool)::MemoryDaf
     add_axis!(daf, "metacell", ["M$(metacell_index)" for metacell_index in 1:n_metacells])
     add_axis!(daf, "block", ["B$(block_index)" for block_index in 1:n_blocks])
 
+    set_vector!(daf, "gene", "is_excluded", zeros(Bool, n_genes))
     set_vector!(daf, "gene", "is_marker", Bool[gene_index % 4 != 0 for gene_index in 1:n_genes])
     block_index_per_metacell = Int[(metacell_index - 1) % n_blocks + 1 for metacell_index in 1:n_metacells]
     set_vector!(daf, "metacell", "block", ["B$(block_index)" for block_index in block_index_per_metacell])
@@ -92,6 +93,7 @@ function adapted_is_region_marker_per_gene_per_block(
                 ("metacell", "gene", "UMIs") => "=",
                 ("metacell", "gene", "linear_fraction") => "=",
                 ("metacell", "gene", "log_linear_fraction") => "=",
+                ("gene", "is_excluded") => "=",
                 ("gene", "full_index") => "index",
             ],
             output_axes = [],
@@ -120,6 +122,7 @@ function expected_is_marker_per_gene(
     linear_fraction_per_gene_per_metacell = Matrix(get_matrix(daf, "gene", "metacell", "linear_fraction"))
     log_linear_fraction_per_gene_per_metacell = Matrix(get_matrix(daf, "gene", "metacell", "log_linear_fraction"))
     total_UMIs_per_metacell = Vector(get_vector(daf, "metacell", "total_UMIs"))
+    is_excluded_per_gene = Vector(get_vector(daf, "gene", "is_excluded"))
     n_genes, n_metacells = size(UMIs_per_gene_per_metacell)
     is_marker_per_gene = Vector{Bool}(undef, n_genes)
     for gene_index in 1:n_genes
@@ -141,6 +144,7 @@ function expected_is_marker_per_gene(
             end
         end
         is_marker_per_gene[gene_index] =
+            !is_excluded_per_gene[gene_index] &&
             maximum(linear_fraction_per_gene_per_metacell[gene_index, :]) >= min_marker_gene_max_fraction &&
             range_fold >= min_marker_gene_range_fold
     end
@@ -231,6 +235,44 @@ nested_test("analyze_blocks") do
             max_total_UMIs_in_neighborhood = 1_000_000,
         )
         @test get_matrix(daf, "block", "block", "is_in_neighborhood") == Bool[1 1 0; 1 1 0; 0 0 1]
+    end
+
+    nested_test("closest block by pertinent markers") do
+        # C1 and C4 are like B1, and C2 and C3 are like B2.
+        daf = MemoryDaf(; name = "closest!")
+        add_axis!(daf, "gene", ["G1", "G2", "G3"])
+        add_axis!(daf, "cell", ["C1", "C2", "C3", "C4"])
+        add_axis!(daf, "block", ["B1", "B2"])
+        set_vector!(daf, "gene", "is_marker", [true, true, true])
+        set_vector!(daf, "gene", "is_lateral", [false, false, false])
+        set_matrix!(daf, "gene", "block", "linear_fraction", Float32[0.8 0.1; 0.1 0.1; 0.1 0.8])
+        set_matrix!(daf, "gene", "cell", "UMIs", sparse(UInt32[80 10 10 80; 10 10 10 10; 10 80 80 10]))
+        set_vector!(daf, "cell", "total_UMIs", UInt32[100, 100, 100, 100])
+
+        nested_test("all cells") do
+            compute_vector_of_block_closest_by_pertinent_markers_per_cell!(daf)
+            @test get_vector(daf, "cell", "block.closest_by_pertinent_markers").array == ["B1", "B2", "B2", "B1"]
+        end
+
+        nested_test("excluded cells") do
+            set_vector!(daf, "cell", "is_excluded", [false, true, false, true])
+            compute_vector_of_block_closest_by_pertinent_markers_per_cell!(daf)
+            @test get_vector(daf, "cell", "block.closest_by_pertinent_markers").array == ["B1", "", "B2", ""]
+        end
+    end
+
+    nested_test("excluded genes are never markers") do
+        # With no thresholds, every gene which is not excluded is a marker.
+        daf = markers_daf(; is_sparse = true)
+        is_excluded_per_gene = Bool[gene_index % 3 == 0 for gene_index in 1:axis_length(daf, "gene")]
+        set_vector!(daf, "gene", "is_excluded", is_excluded_per_gene; overwrite = true)
+        compute_vector_of_is_marker_per_gene!(
+            daf;
+            min_marker_gene_max_fraction = 0.0,
+            min_marker_gene_range_fold = 0,
+            overwrite = true,
+        )
+        @test Vector(get_vector(daf, "gene", "is_marker")) == .!is_excluded_per_gene
     end
 
     nested_test("markers") do
