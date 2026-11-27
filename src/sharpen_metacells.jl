@@ -32,7 +32,7 @@ import ..AnalyzeModules.maximal_cells_dispersion_of_modules!
 import ..AnalyzeModules.setup_z_score_per_found_module_per_region_cell!
 
 import ProgressMeter.next!
-import ProgressMeter.ProgressUnknown  # NOLINT
+import ProgressMeter.ProgressUnknown
 import Random.default_rng
 
 # Needed because of JET:
@@ -465,7 +465,7 @@ $(CONTRACT2)
         if isempty(block_total_UMIs_per_cell)
             target_min_cells_per_block[block_index] = min_cells_in_metacell
         else
-            target_total_UMIs_per_cell = quantile(block_total_UMIs_per_cell, target_cell_total_UMIs_quantile)  # NOLINT
+            target_total_UMIs_per_cell = quantile(block_total_UMIs_per_cell, target_cell_total_UMIs_quantile)
             n_cells_for_min_UMIs = Int(ceil(min_metacell_total_UMIs / target_total_UMIs_per_cell))
             target_min_cells_per_block[block_index] =
                 min(max(n_cells_for_min_UMIs, min_cells_in_metacell), div(max_cells_in_metacell, 2))
@@ -1344,7 +1344,7 @@ function compute_local_clusters(;  # UNTESTED
         return nothing
     end
 
-    baseline_correlation = mean(baseline_mean_correlation_per_prev_block)  # NOLINT
+    baseline_correlation = mean(baseline_mean_correlation_per_prev_block)
     @debug "Baseline mean correlation: $(baseline_correlation)" _group = :mcs_results
 
     epsilon = 1e-6
@@ -1509,7 +1509,7 @@ function compute_local_clusters(;  # UNTESTED
             return nothing
         end
 
-        pass_correlation = mean(baseline_mean_correlation_per_prev_block)  # NOLINT
+        pass_correlation = mean(baseline_mean_correlation_per_prev_block)
         delta_correlation = pass_correlation - baseline_correlation
         baseline_correlation = pass_correlation
 
@@ -2244,7 +2244,8 @@ end
 
 # The metacells to dissolve: those left with fewer than `min_cells_in_metacell` cells once their outliers are ejected. A
 # block's last metacell is never dissolved - there would be nowhere to relocate its cells to - so if all the metacells
-# of a block would be dissolved, the one that keeps the most cells survives to absorb the rest.
+# of a block would be dissolved, the one that keeps the most cells survives to absorb the rest. If it keeps no cells,
+# it is dissolved too.
 function pick_dissolved_metacells(;
     cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
     block_index_per_sharp_metacell::AbstractVector{<:Integer},
@@ -2263,13 +2264,16 @@ function pick_dissolved_metacells(;
     end
 
     # When all the metacells of a block are dissolved, the largest gets one chance to absorb the others' cells. A
-    # block's single metacell has nothing to absorb, so it is dissolved, and the block is left with no metacells.
+    # block's single metacell has nothing to absorb, so it is dissolved, and the block is left with no metacells. So is
+    # a block whose metacells keep no cells, since none of them has a center to absorb the cells into.
     for sharp_metacell_indices in sharp_metacell_indices_per_block
         if length(sharp_metacell_indices) > 1 &&
            all(sharp_metacell_index -> is_dissolved_per_sharp_metacell[sharp_metacell_index], sharp_metacell_indices)
             surviving_sharp_metacell_index =
                 sharp_metacell_indices[argmax(n_kept_cells_per_sharp_metacell[sharp_metacell_indices])]
-            is_dissolved_per_sharp_metacell[surviving_sharp_metacell_index] = false
+            if n_kept_cells_per_sharp_metacell[surviving_sharp_metacell_index] > 0
+                is_dissolved_per_sharp_metacell[surviving_sharp_metacell_index] = false
+            end
         end
     end
 
@@ -2814,9 +2818,9 @@ function compute_block_indirection(;  # UNTESTED
         end
     end
     fill!(is_affected_prev_block, false)
-    @foreach_true_index is_prev_block_of_block prev_block_index begin  # NOLINT
+    @foreach_true_index is_prev_block_of_block prev_block_index begin
         @views is_affected_prev_block .|=
-            is_in_prev_neighborhood_per_other_prev_block_per_prev_block[prev_block_index, :]  # NOLINT
+            is_in_prev_neighborhood_per_other_prev_block_per_prev_block[prev_block_index, :]
     end
     affected_prev_block_indices = findall(is_affected_prev_block)
 

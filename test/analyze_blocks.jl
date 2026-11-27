@@ -67,10 +67,13 @@ function markers_daf(; is_sparse::Bool)::MemoryDaf
         other_block_index in 1:n_blocks, base_block_index in 1:n_blocks
     ]
     set_matrix!(daf, "block", "block", "is_in_neighborhood", is_in_neighborhood_per_other_block_per_base_block)
+    function is_in_environment(metacell_index::Integer, block_index::Integer)::Bool
+        metacell_block_index = block_index_per_metacell[metacell_index]
+        return is_in_neighborhood_per_other_block_per_base_block[metacell_block_index, block_index] ||
+               is_in_neighborhood_per_other_block_per_base_block[block_index, metacell_block_index]
+    end
     is_in_environment_per_metacell_per_block = Bool[
-        is_in_neighborhood_per_other_block_per_base_block[block_index_per_metacell[metacell_index], block_index] ||
-        is_in_neighborhood_per_other_block_per_base_block[block_index, block_index_per_metacell[metacell_index]] for
-        metacell_index in 1:n_metacells, block_index in 1:n_blocks
+        is_in_environment(metacell_index, block_index) for metacell_index in 1:n_metacells, block_index in 1:n_blocks
     ]
     set_matrix!(daf, "metacell", "block", "is_in_environment", is_in_environment_per_metacell_per_block)
 

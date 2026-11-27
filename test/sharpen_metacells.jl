@@ -80,4 +80,19 @@ nested_test("sharpen_metacells") do
         )
         @test is_dissolved_per_sharp_metacell == [false, true, true, true, false]
     end
+
+    nested_test("pick_dissolved_metacells of a block of outliers") do
+        # Block 2's metacells keep no cell, so neither survives to absorb the other's cells.
+        cells_of_sharp_metacells = Vector{Int}[1:5, 6:7, 8:9]
+        is_outlier_per_cell = falses(9)
+        is_outlier_per_cell[6:9] .= true
+        is_dissolved_per_sharp_metacell = pick_dissolved_metacells(;
+            cells_of_sharp_metacells,
+            block_index_per_sharp_metacell = [1, 2, 2],
+            is_outlier_per_cell,
+            min_cells_in_metacell = 2,
+            n_blocks = 2,
+        )
+        @test is_dissolved_per_sharp_metacell == [false, true, true]
+    end
 end

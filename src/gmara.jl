@@ -328,13 +328,13 @@ function Base.getproperty(consistency::EnsemblConsistency, property::Symbol)::An
     elseif property == :ensembl_is_normalized
         return normalized_ensembl !== nothing && normalized_ensembl == ensembl
     elseif property == :name_is_empty
-        return name == ""
+        return isempty(name)
     elseif property == :name_is_unknown
-        return name != "" && isempty(name_ensembls)
+        return !isempty(name) && isempty(name_ensembls)
     elseif property == :ensembl_is_empty
-        return ensembl == ""
+        return isempty(ensembl)
     elseif property == :ensembl_is_invalid
-        return ensembl != "" && normalized_ensembl === nothing
+        return !isempty(ensembl) && normalized_ensembl === nothing
     elseif property == :ensembl_is_unknown
         return normalized_ensembl !== nothing && isempty(final_ensembls)
     elseif property == :ensembl_is_retired
@@ -346,7 +346,7 @@ function Base.getproperty(consistency::EnsemblConsistency, property::Symbol)::An
     end
 end
 
-function Base.propertynames(::EnsemblConsistency, private::Bool = false)::Tuple
+function Base.propertynames(::EnsemblConsistency, ::Bool = false)::Tuple
     return (
         fieldnames(EnsemblConsistency)...,
         :is_consistent,
@@ -533,7 +533,7 @@ function write_parsed_to_file(
         text = read(file, String)
         lines = split(text, "\n")
         last_line = pop!(lines)
-        @assert last_line == ""
+        @assert isempty(last_line)
         header = popfirst!(lines)
         @assert startswith(header, "name\tensembl_gene\t") "unexpected header of: $(path)"
         if kind == "set"
@@ -586,7 +586,7 @@ function with_lock_file(action::Function, path::AbstractString; timeout::Real)::
 end
 
 function lock_file(path::AbstractString; timeout::Real)::Base.Filesystem.File
-    mkpath(dirname(path))  # NOJET
+    mkpath(dirname(path))
     start_time = time()
     lock_path = path * ".lock"
     while true

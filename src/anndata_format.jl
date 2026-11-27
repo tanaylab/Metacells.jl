@@ -540,7 +540,7 @@ Nothing is written until all of the above has been verified, so a rejected file 
     listed_type_names = Set(type_names)
     type_per_entry = plain_array(get_vector(daf, axis, property))
     unlisted_type_names = AbstractString[
-        type_name for type_name in unique(type_per_entry) if type_name != "" && !(type_name in listed_type_names)
+        type_name for type_name in unique(type_per_entry) if !isempty(type_name) && !(type_name in listed_type_names)
     ]
     if !isempty(unlisted_type_names)
         error(chomp("""
@@ -669,7 +669,7 @@ function import_vectors_data(
             @debug "copy $(axis) vector: $(vector_name) to: $(rename)" _group = :mcs_details
         end
 
-        copy_vector!(;  # NOJET
+        copy_vector!(;
             destination = daf,
             source,
             axis,
@@ -815,7 +815,7 @@ function copy_metacells_of_cells(
         data[is_base_outlier_per_cell .!= be_outlier] .= ""
 
         for (cell_name, metacell_name) in zip(name_per_cell, data)
-            if metacell_name != "" && !haskey(index_per_metacell, metacell_name)
+            if !isempty(metacell_name) && !haskey(index_per_metacell, metacell_name)
                 error(
                     "invalid metacell_name: $(metacell_name)\n" *
                     "for the cell: $(cell_name)\n" *

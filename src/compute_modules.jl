@@ -474,7 +474,7 @@ function compute_block_modules!(;
                 lateral_cluster_index = argmax(correlation_per_lateral_cluster)  # NOJET # UNTESTED
                 lateral_correlation = correlation_per_lateral_cluster[lateral_cluster_index]  # UNTESTED
                 if lateral_correlation > cluster_correlation  # UNTESTED
-                    if qualifier == ""  # UNTESTED
+                    if isempty(qualifier)  # UNTESTED
                         is_lateral_ish_per_local_gene[local_gene_position] = true  # UNTESTED
                     else
                         qualifier *= ",spared"  # UNTESTED
@@ -822,8 +822,8 @@ function fill_strongest_UMIs_per_strong_cell_per_active_cluster!(;
                 # Insert the cell's sum into the ascending strongest sums, dropping the smallest.
                 strong_position = 1
                 while strong_position < n_strong_cells &&
-                    strongest_UMIs_per_strong_cell_per_active_cluster[strong_position + 1, active_position] <
-                    cluster_UMIs
+                      strongest_UMIs_per_strong_cell_per_active_cluster[strong_position + 1, active_position] <
+                      cluster_UMIs
                     strongest_UMIs_per_strong_cell_per_active_cluster[strong_position, active_position] =
                         strongest_UMIs_per_strong_cell_per_active_cluster[strong_position + 1, active_position]
                     strong_position += 1

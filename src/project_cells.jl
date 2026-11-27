@@ -1166,7 +1166,7 @@ $(CONTRACT2)
     end
     @debug (
         "Mean correlation of $(qualifier) pertinent marker genes between cells and their projected metacells: " *
-        "$(mean(correlation_between_cells_and_projected_metacells_per_query_gene[index_in_query_per_common_pertinent_marker]))"  # NOLINT
+        "$(mean(correlation_between_cells_and_projected_metacells_per_query_gene[index_in_query_per_common_pertinent_marker]))"
     ) _group = :mcs_results
 
     return nothing
@@ -1515,7 +1515,7 @@ $(CONTRACT2)
             @debug (
                 "Mean correlation of $(first_qualifier)$(second_qualifier) pertinent marker genes between" *
                 " neighborhood cells and their$(projected_qualifier) projected metacells: " *
-                "$(mean(mean_per_atlas_block[mean_per_atlas_block .!= 0]))"  # NOLINT
+                "$(mean(mean_per_atlas_block[mean_per_atlas_block .!= 0]))"
             ) _group = :mcs_results
         end
     end

@@ -100,7 +100,13 @@ nested_test("gmara") do
             set_vector!(daf, "gene", "ensembl", ["ENSG00000124766.5", "", "ERCC-00002"])
 
             nested_test("name") do
-                set_gmara_genes_mask!(daf; species = "human", namespace = "GeneSymbol", list = "transcription_factor")
+                set_gmara_genes_mask!(
+                    daf;
+                    species = "human",
+                    namespace = "GeneSymbol",
+                    list = "transcription_factor",
+                    cache_dir = cache_dir,
+                )
                 @test get_vector(daf, "gene", "is_transcription_factor").array == [true, false, false]
             end
 
@@ -111,6 +117,7 @@ nested_test("gmara") do
                     namespace = "EnsemblGene",
                     list = "transcription_factor",
                     mask_property = "is_ensembl_transcription_factor",
+                    cache_dir = cache_dir,
                 )
                 @test get_vector(daf, "gene", "is_ensembl_transcription_factor").array == [true, false, false]
             end
@@ -118,18 +125,30 @@ nested_test("gmara") do
             nested_test("gmara_genes_mask") do
                 nested_test("symbols") do
                     names = ["RPS9", "SOX4", "MT-CO1"]
-                    @test gmara_genes_mask(; names, species = "human", list = "ribosomal") == [true, false, false]
-                    @test gmara_genes_mask(; names, species = "human", list = "mitochondrial") == [false, false, true]
+                    @test gmara_genes_mask(; names, species = "human", list = "ribosomal", cache_dir = cache_dir) ==
+                          [true, false, false]
+                    @test gmara_genes_mask(; names, species = "human", list = "mitochondrial", cache_dir = cache_dir) ==
+                          [false, false, true]
                 end
 
                 nested_test("ensembl") do
                     names = ["ENSG00000170889.12", "ENSG00000124766"]
-                    @test gmara_genes_mask(; names, species = "human", namespace = "EnsemblGene", list = "ribosomal") ==
-                          [true, false]
+                    @test gmara_genes_mask(;
+                        names,
+                        species = "human",
+                        namespace = "EnsemblGene",
+                        list = "ribosomal",
+                        cache_dir = cache_dir,
+                    ) == [true, false]
                 end
 
                 nested_test("none") do
-                    @test gmara_genes_mask(; names = ["SOX4"], species = "human", list = "ribosomal") == [false]
+                    @test gmara_genes_mask(;
+                        names = ["SOX4"],
+                        species = "human",
+                        list = "ribosomal",
+                        cache_dir = cache_dir,
+                    ) == [false]
                 end
             end
 

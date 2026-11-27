@@ -56,7 +56,7 @@ $(CONTRACT)
         eachindex(total_UMIs_per_cell),
     ) "a non-excluded cell has no UMIs"
     set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell; overwrite)
-    @debug "Mean (included) UMIs per cell: $(mean(total_UMIs_per_cell))" _group = :mcs_results  # NOLINT
+    @debug "Mean (included) UMIs per cell: $(mean(total_UMIs_per_cell))" _group = :mcs_results
     return nothing
 end
 
@@ -96,7 +96,7 @@ $(CONTRACT2)
     metacells_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    is_base_outlier_per_cell = bestify(plain_array(get_vector(metacells_daf, "cell", "metacell")) .== "")
+    is_base_outlier_per_cell = bestify(isempty.(plain_array(get_vector(metacells_daf, "cell", "metacell"))))
     set_vector!(cells_daf, "cell", "is_base_outlier", is_base_outlier_per_cell; overwrite)
     @debug "Base outlier cells: $(sum(is_base_outlier_per_cell)) out of $(length(is_base_outlier_per_cell))" _group =
         :mcs_results

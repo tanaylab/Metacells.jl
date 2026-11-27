@@ -200,7 +200,7 @@ $(CONTRACT)
         matrix_of_linear_fraction_per_gene_per_metacell(RequiredInput),
         matrix_of_log_linear_fraction_per_gene_per_metacell(CreatedOutput),
     ],
-) function compute_matrix_of_log_linear_fraction_per_gene_per_metacell!(  # UNTESTED
+) function compute_matrix_of_log_linear_fraction_per_gene_per_metacell!(
     daf::DafWriter;
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_METACELLS,
     overwrite::Bool = false,
@@ -226,27 +226,27 @@ $(CONTRACT)
     return nothing
 end
 
-# Each gene's column is read once, filled into a dense buffer, and its log written into the gene's output column.
-function fill_log_linear_fraction_per_metacell_per_gene!(;  # UNTESTED
+# Each gene's column is read once into the gene's output column, and its log is taken in place.
+function fill_log_linear_fraction_per_metacell_per_gene!(;
     log_fraction_per_metacell_per_gene::AbstractMatrix{Float32},
-    fraction_per_metacell_per_gene::AbstractMatrix{F},
+    fraction_per_metacell_per_gene::AbstractMatrix{<:AbstractFloat},
     gene_fraction_regularization::Float32,
-)::Nothing where {F <: AbstractFloat}
-    @check_turbo_matrix(log_fraction_per_metacell_per_gene)
-    n_metacells, n_genes = size(log_fraction_per_metacell_per_gene)
-    fraction_per_metacell_per_worker = undef_vectors_per_worker(F, n_metacells, max_worker_id(n_genes))
+)::Nothing
+    n_genes = size(log_fraction_per_metacell_per_gene, 2)
     parallel_foreach_column_wo_rng(
         fraction_per_metacell_per_gene;
         name = "log_linear_fraction_per_gene_per_metacell",
         progress = DebugProgress(n_genes; group = :mcs_loops, desc = "log_linear_fraction_per_gene_per_metacell"),
         progress_chunk = 100,
-    ) do position, gene_index, fraction_per_metacell_column
-        fraction_per_metacell = fraction_per_metacell_per_worker[current_worker_id(position, n_genes)]
-        fill_dense_column!(fraction_per_metacell, fraction_per_metacell_column)
-        @check_turbo_vector(fraction_per_metacell)
-        @turbo for metacell_index in 1:n_metacells
-            log_fraction_per_metacell_per_gene[metacell_index, gene_index] =
-                log2(fraction_per_metacell[metacell_index] + gene_fraction_regularization)
+    ) do _, gene_index, fraction_per_metacell
+        fill_column!(log_fraction_per_metacell_per_gene, gene_index) do log_fraction_per_metacell
+            fill_dense_column!(log_fraction_per_metacell, fraction_per_metacell)
+            @check_turbo_vector(log_fraction_per_metacell)
+            @turbo for metacell_index in eachindex(log_fraction_per_metacell)
+                log_fraction_per_metacell[metacell_index] =
+                    log2(log_fraction_per_metacell[metacell_index] + gene_fraction_regularization)
+            end
+            return nothing
         end
         return nothing
     end
@@ -568,7 +568,7 @@ $(CONTRACT)
     # The cells which were projected onto some metacell; one which was not is correlated with nothing.
     projected_metacell_per_cell = plain_array(get_vector(daf, "cell", "projected_metacell"))
     metacell_per_cell = plain_array(get_vector(daf, "cell", "metacell"))
-    indices_of_grouped_cells = findall(projected_metacell_per_cell .!= "")
+    indices_of_grouped_cells = findall(!isempty, projected_metacell_per_cell)
     @assert issorted(indices_of_grouped_cells; lt = <=)
     n_grouped_cells = length(indices_of_grouped_cells)
 

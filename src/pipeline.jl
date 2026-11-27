@@ -255,7 +255,7 @@ function ungroup_small_metacells!(daf::DafWriter; min_cells_in_metacell::Integer
     metacell_per_cell = get_vector(daf, "cell", "metacell").array
     n_cells_per_metacell = Dict{AbstractString, Int}()
     for metacell in metacell_per_cell
-        if metacell != ""
+        if !isempty(metacell)
             n_cells_per_metacell[metacell] = get(n_cells_per_metacell, metacell, 0) + 1
         end
     end
@@ -667,7 +667,7 @@ function run!(  # UNTESTED
     rounds = sharpening_round.rounds
     @assert rounds.n_run_rounds == sharpening_round.index - 1 "the sharpening round: $(sharpening_round.index) was run"
 
-    sharp_daf = complete_chain!(;  # NOJET
+    sharp_daf = complete_chain!(;
         base_daf = sharpening_round.base_daf,
         new_daf = FilesDaf(joinpath(sharpening_round.directory, name), "w"; name),
         name,

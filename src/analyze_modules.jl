@@ -110,7 +110,7 @@ $(CONTRACT)
 )::Nothing
     n_modules_per_block = daf["@ module @ block :: is_found >- Sum type UInt32"].array
     set_vector!(daf, "block", "n_modules", n_modules_per_block; overwrite)
-    @debug "Mean found modules per block: $(mean(n_modules_per_block))" _group = :mcs_results  # NOLINT
+    @debug "Mean found modules per block: $(mean(n_modules_per_block))" _group = :mcs_results
     return nothing
 end
 
@@ -153,9 +153,7 @@ $(CONTRACT)
     end
 
     set_matrix!(daf, "module", "block", "n_genes", bestify(n_genes_per_module_per_block); overwrite)
-    @debug (
-        "Mean genes per found module: $(mean(n_genes_per_module_per_block[n_genes_per_module_per_block .!= 0]))"  # NOLINT
-    ) _group = :mcs_results
+    @debug "Mean genes per found module: $(mean(filter(!iszero, n_genes_per_module_per_block)))" _group = :mcs_results
 
     return nothing
 end
@@ -497,7 +495,7 @@ function compute_stats_of_linear_fraction_in_region_cells_per_module_per_block(
     module_position_per_module_per_worker = Vector{Int}[Vector{Int}(undef, n_modules) for _ in 1:n_workers]
     module_position_per_gene_per_worker = Vector{Int}[Vector{Int}(undef, n_genes) for _ in 1:n_workers]
 
-    parallel_loop_wo_rng(  # NOJET
+    parallel_loop_wo_rng(
         1:n_blocks;
         progress = DebugProgress(sum(n_region_cells_per_block); group = :mcs_loops, desc = loop_name),
         weights = n_region_cells_per_block,

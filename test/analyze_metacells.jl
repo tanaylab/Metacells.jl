@@ -86,7 +86,7 @@ function expected_correlation_per_gene(
         cell_log_fractions = Float64[]
         metacell_log_fractions = Float64[]
         for (cell_index, metacell_name) in enumerate(compared_metacell_per_cell)
-            if metacell_name == ""
+            if isempty(metacell_name)
                 continue
             end
             metacell_index = findfirst(==(metacell_name), name_per_metacell)
@@ -114,6 +114,27 @@ nested_test("analyze_metacells") do
         linear_fraction_per_skeleton_per_metacell = Matrix(get_query(daf, SKELETON_FRACTIONS_QUERY).array)
         compute_matrix_of_knn_euclidean_skeleton_fold_distance_per_metacell_per_metacell!(daf; n_neighbors = 2)
         @test get_query(daf, SKELETON_FRACTIONS_QUERY).array == linear_fraction_per_skeleton_per_metacell
+    end
+
+    nested_test("log_linear_fraction_of_packed_daf") do
+        mktempdir() do path
+            # 10 000 metacells: each Float32 gene column (40 KB) clears the packed threshold.
+            n_metacells = 10_000
+            gene_fraction_regularization = 1.0f-5
+            daf = FilesDaf(joinpath(path, "test.daf"), "w+"; name = "files!", packed = true)
+            add_axis!(daf, "metacell", ["M$(index)" for index in 1:n_metacells])
+            add_axis!(daf, "gene", ["X", "Y"])
+            linear_fraction_per_metacell_per_gene = Float32[
+                metacell_index * gene_index / (4 * n_metacells) for metacell_index in 1:n_metacells, gene_index in 1:2
+            ]
+            set_matrix!(daf, "metacell", "gene", "linear_fraction", linear_fraction_per_metacell_per_gene)
+            compute_matrix_of_log_linear_fraction_per_gene_per_metacell!(daf; gene_fraction_regularization)
+            @test isapprox(
+                get_matrix(daf, "metacell", "gene", "log_linear_fraction"),
+                log2.(linear_fraction_per_metacell_per_gene .+ gene_fraction_regularization),
+            )
+            return nothing
+        end
     end
 
     nested_test("correlation_between_cells_and_metacells") do

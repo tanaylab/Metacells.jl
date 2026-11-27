@@ -155,7 +155,7 @@ $(CONTRACT)
 )::Nothing
     n_metacells_per_block = daf["@ metacell / block =@ >> Count || 0"].array
     set_vector!(daf, "block", "n_metacells", n_metacells_per_block; overwrite)
-    @debug "Mean metacells in block: $(mean(n_metacells_per_block))" _group = :mcs_results  # NOLINT
+    @debug "Mean metacells in block: $(mean(n_metacells_per_block))" _group = :mcs_results
     return nothing
 end
 
@@ -182,7 +182,7 @@ $(CONTRACT)
 )::Nothing
     n_cells_per_block = daf["@ metacell : n_cells / block =@ >> Sum type UInt32 || 0"].array
     set_vector!(daf, "block", "n_cells", n_cells_per_block; overwrite)
-    @debug "Mean cells in block: $(mean(n_cells_per_block))" _group = :mcs_results  # NOLINT
+    @debug "Mean cells in block: $(mean(n_cells_per_block))" _group = :mcs_results
     return nothing
 end
 
@@ -232,7 +232,7 @@ $(CONTRACT)
 )::Nothing
     total_UMIs_per_block = daf["@ block @ gene [ ! is_excluded ] :: UMIs >| Sum"].array
     set_vector!(daf, "block", "total_UMIs", total_UMIs_per_block; overwrite)
-    @debug "Mean total UMIs in block: $(mean(total_UMIs_per_block))" _group = :mcs_results  # NOLINT
+    @debug "Mean total UMIs in block: $(mean(total_UMIs_per_block))" _group = :mcs_results
     return nothing
 end
 
@@ -859,7 +859,7 @@ $(CONTRACT)
 )::Nothing
     n_neighborhood_blocks_per_block = daf["@ block @ block :: is_in_neighborhood >- Sum type UInt32"].array
     set_vector!(daf, "block", "n_neighborhood_blocks", n_neighborhood_blocks_per_block; overwrite)
-    @debug "Mean blocks in neighborhood: $(mean(n_neighborhood_blocks_per_block))" _group = :mcs_results  # NOLINT
+    @debug "Mean blocks in neighborhood: $(mean(n_neighborhood_blocks_per_block))" _group = :mcs_results
     return nothing
 end
 
@@ -982,7 +982,7 @@ function compute_vector_of_neighborhood_something_per_block(
     end
 
     set_vector!(daf, "block", matrix_property, neighborhood_value_per_block; overwrite)
-    @debug "Mean $(result_name) in neighborhood: $(mean(neighborhood_value_per_block))" _group = :mcs_results  # NOLINT
+    @debug "Mean $(result_name) in neighborhood: $(mean(neighborhood_value_per_block))" _group = :mcs_results
     return nothing
 end
 
@@ -1021,7 +1021,7 @@ $(CONTRACT)
 )::Nothing
     n_environment_metacells_per_block = daf["@ metacell @ block :: is_in_environment >- Sum type UInt32"].array
     set_vector!(daf, "block", "n_environment_metacells", n_environment_metacells_per_block; overwrite)
-    @debug "Mean metacells in environment: $(mean(n_environment_metacells_per_block))" _group = :mcs_results  # NOLINT
+    @debug "Mean metacells in environment: $(mean(n_environment_metacells_per_block))" _group = :mcs_results
     return nothing
 end
 
@@ -1111,7 +1111,7 @@ function compute_vector_of_environment_something_per_block(
     end
 
     set_vector!(daf, "block", result_property, environment_value_per_block; overwrite)
-    @debug "Mean $(result_name) in environment: $(mean(environment_value_per_block))" _group = :mcs_results  # NOLINT
+    @debug "Mean $(result_name) in environment: $(mean(environment_value_per_block))" _group = :mcs_results
     return nothing
 end
 
@@ -1722,9 +1722,9 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene
 
         indices_of_max_neighborhood_metacells = indices_of_neighborhood_metacells_per_worker[worker_id]
         n_neighborhood_metacells = 0
-        @foreach_true_index is_in_neighborhood_per_metacell metacell_index begin  # NOLINT
+        @foreach_true_index is_in_neighborhood_per_metacell metacell_index begin
             n_neighborhood_metacells += 1
-            indices_of_max_neighborhood_metacells[n_neighborhood_metacells] = metacell_index  # NOLINT
+            indices_of_max_neighborhood_metacells[n_neighborhood_metacells] = metacell_index
         end
         @assert n_neighborhood_metacells == n_neighborhood_metacells_per_block[block_index]
         @views indices_of_neighborhood_metacells = indices_of_max_neighborhood_metacells[1:n_neighborhood_metacells]
@@ -1884,9 +1884,9 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_environment_per_gene_
 
         indices_of_max_environment_metacells = indices_of_environment_metacells_per_worker[worker_id]
         n_environment_metacells = 0
-        @foreach_true_index is_in_environment_per_metacell metacell_index begin  # NOLINT
+        @foreach_true_index is_in_environment_per_metacell metacell_index begin
             n_environment_metacells += 1
-            indices_of_max_environment_metacells[n_environment_metacells] = metacell_index  # NOLINT
+            indices_of_max_environment_metacells[n_environment_metacells] = metacell_index
         end
         @assert n_environment_metacells == n_environment_metacells_per_block[block_index]
         @views indices_of_environment_metacells = indices_of_max_environment_metacells[1:n_environment_metacells]
@@ -2025,7 +2025,7 @@ $(CONTRACT)
         @views is_neighborhood_marker_per_gene = is_neighborhood_marker_per_gene_per_block[:, block_index]
         @. is_neighborhood_pertinent_marker_per_gene = is_neighborhood_marker_per_gene & !is_lateral_per_gene
         mean_correlation_per_block[block_index] =
-            mean(correlation_per_gene_per_block[is_neighborhood_pertinent_marker_per_gene, block_index])  # NOLINT
+            mean(correlation_per_gene_per_block[is_neighborhood_pertinent_marker_per_gene, block_index])
     end
 
     set_matrix!(
@@ -2040,7 +2040,7 @@ $(CONTRACT)
     @debug (
         "Mean correlation of neighborhood pertinent marker genes between neighborhood cells and their punctuated" *
         " metacells: " *
-        "$(mean(mean_correlation_per_block))"  # NOLINT
+        "$(mean(mean_correlation_per_block))"
     ) _group = :mcs_results
     return nothing
 end
@@ -2891,7 +2891,7 @@ function collect_block_module_members!(;  # UNTESTED
     regulator_position_per_gene::AbstractVector{<:Integer},
 )::Nothing
     for (gene_index, module_name) in enumerate(module_per_gene)
-        if module_name != ""
+        if !isempty(module_name)
             module_index = get!(module_index_per_module_name, module_name) do
                 push!(regulator_positions_per_module, Int32[])
                 return Int32(length(regulator_positions_per_module))
@@ -3469,7 +3469,7 @@ $(CONTRACT)
         @views rms_distance_per_metacell = rms_distance_per_metacell_per_block[:, block_index]
         distance_per_neighborhood_metacell = rms_distance_per_metacell[is_in_neighborhood_per_metacell]
         basis_distance_per_block[block_index] =
-            quantile(distance_per_neighborhood_metacell, environment_distance_base_quantile)  # NOLINT
+            quantile(distance_per_neighborhood_metacell, environment_distance_base_quantile)
         return nothing
     end
     threshold_per_block = max_environment_metacell_relative_distance .* basis_distance_per_block
