@@ -669,7 +669,7 @@ function import_vectors_data(
             @debug "copy $(axis) vector: $(vector_name) to: $(rename)" _group = :mcs_details
         end
 
-        copy_vector!(;
+        copy_vector!(;  # NOJET
             destination = daf,
             source,
             axis,
