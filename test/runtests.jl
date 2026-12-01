@@ -24,3 +24,5 @@ include("gmara.jl")
 include("pipeline.jl")
 include("project_cells.jl")
 include("sharpen_metacells.jl")
+
+run_nested_tests()
