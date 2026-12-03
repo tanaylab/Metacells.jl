@@ -148,6 +148,42 @@ export vector_of_umap_y_per_block
 export vector_of_umap_y_per_metacell
 
 using DataAxesFormats
+using SparseArrays
+using TanayLabUtilities
+
+# The whole matrix `name` of the `rows_axis` and `columns_axis` of the `daf`, which its contract says must be stored
+# sparse (the `UMIs` of the cells, the knn distances of the metacells). Any other storage is an error naming the matrix.
+function get_sparse_matrix(
+    daf::DafReader,
+    rows_axis::AbstractString,
+    columns_axis::AbstractString,
+    name::AbstractString,
+)::SparseMatrixCSC
+    matrix = plain_array(get_matrix(daf, rows_axis, columns_axis, name))
+    require_sparse_matrix(daf, rows_axis, columns_axis, name, matrix)
+    return matrix
+end
+
+# Raise an error naming the matrix `name` of the `rows_axis` and `columns_axis` of the `daf` unless the `matrix` read
+# from it is sparse. This checks a matrix which is read lazily, without reading all of it.
+function require_sparse_matrix(
+    daf::DafReader,
+    rows_axis::AbstractString,
+    columns_axis::AbstractString,
+    name::AbstractString,
+    matrix::AbstractMatrix,
+)::Nothing
+    if !issparse(matrix)
+        error(chomp("""
+            the matrix: $(name)
+            for the rows axis: $(rows_axis)
+            for the columns axis: $(columns_axis)
+            is not sparse
+            in the daf data: $(daf.name)
+            """))
+    end
+    return nothing
+end
 
 ## Genes
 
@@ -294,7 +330,7 @@ end
         expectation::ContractExpectation
     )::Pair{VectorKey, DataSpecification}
 
-A mask of genes that bind to DNA from `Gmara`. Most such genes aren't meaningful regulator of cell behavior.
+A mask of genes that bind to DNA from `Gmara`. Most such genes aren't meaningful regulators of cell behavior.
 
 This vector is populated by [`fetch_gmara_vector_of_is_transcription_factor_per_gene!`](@ref
 Metacells.AnalyzeGenes.fetch_gmara_vector_of_is_transcription_factor_per_gene!).
@@ -304,11 +340,10 @@ Metacells.AnalyzeGenes.fetch_gmara_vector_of_is_transcription_factor_per_gene!).
     Regardless of the name, these are all the genes that bind to DNA, regardless of their role in actual transcription.
     See [`vector_of_is_regulator_per_gene`](@ref).
 """
-function vector_of_is_transcription_factor_per_gene(
+function vector_of_is_transcription_factor_per_gene(  # untested
     expectation::ContractExpectation,
-)::Pair{VectorKey, DataSpecification}  # untested
-    return ("gene", "is_transcription_factor") =>
-        (expectation, Bool, "A mask of genes that regulate the expression level of other genes.")
+)::Pair{VectorKey, DataSpecification}
+    return ("gene", "is_transcription_factor") => (expectation, Bool, "A mask of genes that bind to DNA (from Gmara).")
 end
 
 """
@@ -439,8 +474,11 @@ total number of molecules in each cell, this also depends on the unknown and cel
 This data is obtained from scRNA-seq experiments.
 """
 function matrix_of_UMIs_per_gene_per_cell(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # untested
-    return ("gene", "cell", "UMIs") =>
-        (expectation, StorageUnsigned, "The number of UMIs collected for each gene for each cell.")
+    return ("gene", "cell", "UMIs") => (
+        expectation,
+        StorageUnsigned,
+        "The number of UMIs collected for each gene for each cell. It must be stored sparse.",
+    )
 end
 
 """
@@ -812,7 +850,7 @@ function matrix_of_knn_euclidean_skeleton_fold_distance_per_metacell_per_metacel
         expectation,
         StorageFloat,
         "The Euclidean distance between the log of the fraction of the skeleton genes of each metacell and each of" *
-        " its nearest neighbor metacells.",
+        " its nearest neighbor metacells. It must be stored sparse.",
     )
 end
 
@@ -1323,9 +1361,9 @@ distinguish the neighborhood from the rest of the population.
 This matrix is populated by [`compute_matrix_of_is_neighborhood_marker_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_is_neighborhood_marker_per_gene_per_block!).
 """
-function matrix_of_is_neighborhood_marker_per_gene_per_block(
+function matrix_of_is_neighborhood_marker_per_gene_per_block(  # untested
     expectation::ContractExpectation,
-)::Pair{MatrixKey, DataSpecification}  # untested
+)::Pair{MatrixKey, DataSpecification}
     return ("gene", "block", "is_neighborhood_marker") =>
         (expectation, Bool, "A mask of genes that distinguish between cell states in each block's neighborhood.")
 end
@@ -1366,9 +1404,9 @@ This matrix is populated by
 [`compute_matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block!).
 """
-function matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block(
+function matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block(  # untested
     expectation::ContractExpectation,
-)::Pair{MatrixKey, DataSpecification}  # untested
+)::Pair{MatrixKey, DataSpecification}
     return ("gene", "block", "correlation_between_neighborhood_cells_and_punctuated_metacells") => (
         expectation,
         StorageFloat,
@@ -1463,9 +1501,9 @@ distinguish the environment from the rest of the population - see
 This matrix is populated by [`compute_matrix_of_is_environment_marker_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_is_environment_marker_per_gene_per_block!).
 """
-function matrix_of_is_environment_marker_per_gene_per_block(
+function matrix_of_is_environment_marker_per_gene_per_block(  # untested
     expectation::ContractExpectation,
-)::Pair{MatrixKey, DataSpecification}  # untested
+)::Pair{MatrixKey, DataSpecification}
     return ("gene", "block", "is_environment_marker") =>
         (expectation, Bool, "A mask of genes that distinguish between cell states in each block's environment.")
 end
@@ -1480,9 +1518,9 @@ A mask of genes that distinguish between cell states of each block's environment
 This matrix is populated by [`compute_matrix_of_is_environment_distinct_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_is_environment_distinct_per_gene_per_block!).
 """
-function matrix_of_is_environment_distinct_per_gene_per_block(
+function matrix_of_is_environment_distinct_per_gene_per_block(  # untested
     expectation::ContractExpectation,
-)::Pair{MatrixKey, DataSpecification}  # untested
+)::Pair{MatrixKey, DataSpecification}
     return ("block", "gene", "is_environment_distinct") => (
         expectation,
         Bool,
@@ -1777,9 +1815,9 @@ in debugging.
 This matrix is (optionally) populated by [`compute_blocks_modules!`](@ref
 Metacells.ComputeModules.compute_blocks_modules!).
 """
-function matrix_of_module_status_per_gene_per_block(
+function matrix_of_module_status_per_gene_per_block(  # untested
     expectation::ContractExpectation,
-)::Pair{MatrixKey, DataSpecification}  # untested
+)::Pair{MatrixKey, DataSpecification}
     return ("block", "gene", "module_status") =>
         (expectation, AbstractString, "What happened to each gene when computing modules in each block.")
 end
@@ -2142,9 +2180,9 @@ This matrix is populated by
 [`compute_matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block!`](@ref
 Metacells.ProjectCells.compute_matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block!).
 """
-function matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block(
+function matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block(  # untested
     expectation::ContractExpectation,
-)::Pair{MatrixKey, DataSpecification}  # untested
+)::Pair{MatrixKey, DataSpecification}
     return ("gene", "projected_block", "correlation_between_neighborhood_cells_and_projected_metacells") => (
         expectation,
         StorageFloat,

@@ -137,6 +137,55 @@ nested_test("analyze_metacells") do
         end
     end
 
+    nested_test("correlation_per_gene_per_gene_of_subset_of_metacells") do
+        daf = MemoryDaf(; name = "memory!")
+        add_axis!(daf, "metacell", ["M$(index)" for index in 1:6])
+        add_axis!(daf, "gene", ["X", "Y", "Z"])
+        set_vector!(daf, "gene", "is_marker", [true, true, false])
+        set_vector!(daf, "metacell", "is_chosen", [true, true, true, false, false, false])
+        log_linear_fraction_per_gene_per_metacell = Float32[1 2 3 4 5 6; 2 1 4 3 6 5; 0 0 0 0 0 0]
+        set_matrix!(daf, "gene", "metacell", "log_linear_fraction", log_linear_fraction_per_gene_per_metacell)
+        compute_matrix_of_correlation_per_gene_per_gene_of_subset_of_metacells!(
+            daf;
+            metacells_subset = "@ metacell [ is_chosen ]",
+            matrix_name = "by_query",
+        )
+        compute_matrix_of_correlation_per_gene_per_gene_of_subset_of_metacells!(
+            daf;
+            metacells_subset = get_vector(daf, "metacell", "is_chosen").array,
+            matrix_name = "by_mask",
+        )
+        compute_matrix_of_correlation_per_gene_per_gene_of_subset_of_metacells!(daf; matrix_name = "by_all")
+        by_query = get_matrix(daf, "gene", "gene", "by_query")
+        @test by_query == get_matrix(daf, "gene", "gene", "by_mask")
+        @test isapprox(by_query[1, 2], cor(Float32[1, 2, 3], Float32[2, 1, 4]))
+        @test by_query[1, 2] != get_matrix(daf, "gene", "gene", "by_all")[1, 2]
+        return nothing
+    end
+
+    nested_test("metacells_2d_umap") do
+        daf = dense_skeleton_fractions_daf()
+        compute_matrix_of_knn_euclidean_skeleton_fold_distance_per_metacell_per_metacell!(daf; n_neighbors = 2)
+        compute_metacells_2d_umap!(daf; n_neighbors = 2, rng = MersenneTwister(123456))
+        @test all(isfinite, get_vector(daf, "metacell", "umap_x").array)
+        @test all(isfinite, get_vector(daf, "metacell", "umap_y").array)
+        return nothing
+    end
+
+    nested_test("dense_knn_distances") do
+        daf = MemoryDaf(; name = "memory!")
+        add_axis!(daf, "metacell", ["M1", "M2", "M3"])
+        set_matrix!(daf, "metacell", "metacell", "knn_euclidean_skeleton_fold_distance", Float32[0 1 1; 1 0 1; 1 1 0])
+        @test_throws chomp("""
+                     the matrix: knn_euclidean_skeleton_fold_distance
+                     for the rows axis: metacell
+                     for the columns axis: metacell
+                     is not sparse
+                     in the daf data: memory!
+                     """) compute_metacells_2d_umap!(daf; n_neighbors = 2)
+        return nothing
+    end
+
     nested_test("correlation_between_cells_and_metacells") do
         gene_fraction_regularization = 1e-4
         for is_sparse in (true, false)

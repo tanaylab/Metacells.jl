@@ -2,19 +2,32 @@ import Metacells.Pipeline.round_prefix
 
 nested_test("pipeline") do
     nested_test("import_base_metacells") do
-        cells_daf = MemoryDaf(; name = "cells!")
-        add_axis!(cells_daf, "cell", ["C$(index)" for index in 1:7])
-        metacells_daf = MemoryDaf(; name = "metacells!")
-        add_axis!(metacells_daf, "cell", ["C$(index)" for index in 1:7])
-        import_base_metacells!(;
-            cells_daf,
-            metacells_daf,
-            metacell_per_cell = ["M1", "M1", "M1", "M1", "M2", "M2", "Outliers"],
-            empty_metacells = "Outliers",
-            min_cells_in_metacell = 4,
-        )
-        @test get_vector(metacells_daf, "cell", "metacell") == ["M1", "M1", "M1", "M1", "", "", ""]
-        @test get_vector(cells_daf, "cell", "is_base_outlier") == [false, false, false, false, true, true, true]
+        # A zip repository is append-only, so the metacell of each cell is written once.
+        for is_zip in (false, true)
+            nested_test(is_zip ? "zip" : "memory") do
+                mktempdir() do path
+                    cells_daf = MemoryDaf(; name = "cells!")
+                    add_axis!(cells_daf, "cell", ["C$(index)" for index in 1:7])
+                    metacells_daf = if is_zip
+                        ZipDaf(joinpath(path, "metacells.daf.zip"), "w+"; name = "metacells!")
+                    else
+                        MemoryDaf(; name = "metacells!")
+                    end
+                    add_axis!(metacells_daf, "cell", ["C$(index)" for index in 1:7])
+                    import_base_metacells!(;
+                        cells_daf,
+                        metacells_daf,
+                        metacell_per_cell = ["M1", "M1", "M1", "M1", "M2", "M2", "Outliers"],
+                        empty_metacells = "Outliers",
+                        min_cells_in_metacell = 4,
+                    )
+                    @test get_vector(metacells_daf, "cell", "metacell") == ["M1", "M1", "M1", "M1", "", "", ""]
+                    @test get_vector(cells_daf, "cell", "is_base_outlier") ==
+                          [false, false, false, false, true, true, true]
+                    return nothing
+                end
+            end
+        end
     end
 
     nested_test("round_prefix") do

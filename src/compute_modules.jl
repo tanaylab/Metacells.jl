@@ -20,6 +20,7 @@ using ..AnalyzeCells
 using ..Contracts
 
 import ..AnalyzeCells.sum_cell_UMIs_per_position!
+import ..Contracts.get_sparse_matrix
 import Random.default_rng
 
 # Needed because of JET:
@@ -139,7 +140,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     name_per_block = axis_vector(daf, "block")
     name_per_gene = axis_vector(daf, "gene")
 
-    UMIs_per_gene_per_cell = plain_array(get_matrix(daf, "gene", "cell", "UMIs"))::SparseMatrixCSC
+    UMIs_per_gene_per_cell = get_sparse_matrix(daf, "gene", "cell", "UMIs")
     is_lateral_per_gene = plain_array(densify(get_vector(daf, "gene", "is_lateral")))
     is_skeleton_per_gene = plain_array(get_vector(daf, "gene", "is_skeleton"))
     is_in_environment_per_metacell_per_block = plain_array(get_matrix(daf, "metacell", "block", "is_in_environment"))

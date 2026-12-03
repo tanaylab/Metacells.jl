@@ -64,6 +64,8 @@ import ..AnalyzeGenes.is_significant_UMIs
 import ..AnalyzeGenes.significant_fold
 import ..AnalyzeMetacells.new_log_linear_fraction_per_skeleton_per_metacell
 import ..ComputeBlocks.fill_centroid_per_skeleton!
+import ..Contracts.get_sparse_matrix
+import ..Contracts.require_sparse_matrix
 
 # Needed because of JET:
 import Metacells.Contracts.base_block_axis
@@ -545,7 +547,7 @@ $(CONTRACT)
     # non-zero UMIs of these markers. The squared distance to a block is `|cell|² + |block|² - 2 cell · block`; the
     # `|cell|²` term is the same for all blocks, so it is skipped when picking the closest block.
     UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs").array
-    @assert issparse(UMIs_per_gene_per_cell)
+    require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
     UMIs_per_pertinent_marker_per_cell = view(UMIs_per_gene_per_cell, indices_of_pertinent_markers, :)
 
     linear_fraction_per_block_per_pertinent_marker =
@@ -1985,7 +1987,7 @@ $(CONTRACT)
     # Only marker genes are correlated (the neighborhood-marker means use a subset); zero for non-marker genes.
     indices_of_included_genes = get_query(daf, "@ gene [ is_marker ] : index").array
 
-    sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
+    sparse_UMIs_per_cell_per_gene = get_sparse_matrix(daf, "cell", "gene", "UMIs")
     UMIs_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "UMIs")
 
     total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
@@ -2353,7 +2355,7 @@ $(CONTRACT2)
     metacell_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : index").array
     total_UMIs_per_cell = plain_array(get_vector(other_daf, "cell", "total_UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(other_daf, "metacell", "total_UMIs"))
-    sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(other_daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
+    sparse_UMIs_per_cell_per_gene = get_sparse_matrix(other_daf, "cell", "gene", "UMIs")
     UMIs_per_metacell_per_gene = get_matrix(other_daf, "metacell", "gene", "UMIs")
 
     correlation_per_gene_per_base_block, n_participating_cells_per_base_block =
@@ -3022,7 +3024,7 @@ $(CONTRACT2)
 
     total_UMIs_per_cell = plain_array(get_vector(other_daf, "cell", "total_UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(other_daf, "metacell", "total_UMIs"))
-    sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(other_daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
+    sparse_UMIs_per_cell_per_gene = get_sparse_matrix(other_daf, "cell", "gene", "UMIs")
     UMIs_per_metacell_per_gene = get_matrix(other_daf, "metacell", "gene", "UMIs")
 
     correlation_per_gene_per_base_block, n_participating_cells_per_base_block =
@@ -3181,7 +3183,7 @@ $(CONTRACT2)
 
     total_UMIs_per_cell = plain_array(get_vector(other_daf, "cell", "total_UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(other_daf, "metacell", "total_UMIs"))
-    sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(other_daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
+    sparse_UMIs_per_cell_per_gene = get_sparse_matrix(other_daf, "cell", "gene", "UMIs")
     UMIs_per_metacell_per_gene = get_matrix(other_daf, "metacell", "gene", "UMIs")
 
     correlation_per_gene_per_base_block, n_participating_cells_per_base_block =

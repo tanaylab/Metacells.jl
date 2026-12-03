@@ -373,7 +373,7 @@
 </p>
 <p>
 <strong>gene, cell @ UMIs
-</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of UMIs collected for each gene for each cell.
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of UMIs collected for each gene for each cell. It must be stored sparse.
 </p>
 <p>
 <strong>Outputs
@@ -852,7 +852,7 @@
 </em>skeleton
 <em>fold
 </em>distance
-</strong>::Union{Float32, Float64} (created): The Euclidean distance between the log of the fraction of the skeleton genes of each metacell and each of its nearest neighbor metacells.
+</strong>::Union{Float32, Float64} (created): The Euclidean distance between the log of the fraction of the skeleton genes of each metacell and each of its nearest neighbor metacells. It must be stored sparse.
 </p>
 </div>
 </section>
@@ -942,7 +942,7 @@
 </p>
 <p>
 <strong>gene, cell @ UMIs
-</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of UMIs collected for each gene for each cell.
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of UMIs collected for each gene for each cell. It must be stored sparse.
 </p>
 <p>
 <strong>gene, metacell @ UMIs
@@ -1060,7 +1060,7 @@
 </p>
 <p>
 <strong>gene, cell @ UMIs
-</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of UMIs collected for each gene for each cell.
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of UMIs collected for each gene for each cell. It must be stored sparse.
 </p>
 <p>
 <strong>gene, metacell @ UMIs
@@ -1315,7 +1315,7 @@
 </em>skeleton
 <em>fold
 </em>distance
-</strong>::Union{Float32, Float64} (required): The Euclidean distance between the log of the fraction of the skeleton genes of each metacell and each of its nearest neighbor metacells.
+</strong>::Union{Float32, Float64} (required): The Euclidean distance between the log of the fraction of the skeleton genes of each metacell and each of its nearest neighbor metacells. It must be stored sparse.
 </p>
 <p>
 <strong>Outputs
@@ -1443,7 +1443,7 @@
 </em>skeleton
 <em>fold
 </em>distance
-</strong>::Union{Float32, Float64} (required): The Euclidean distance between the log of the fraction of the skeleton genes of each metacell and each of its nearest neighbor metacells.
+</strong>::Union{Float32, Float64} (required): The Euclidean distance between the log of the fraction of the skeleton genes of each metacell and each of its nearest neighbor metacells. It must be stored sparse.
 </p>
 <p>
 <strong>Outputs

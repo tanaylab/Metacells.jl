@@ -36,6 +36,7 @@ using ..Defaults
 using ..Contracts
 
 import ..AnalyzeCells.fill_dense_column!
+import ..Contracts.get_sparse_matrix
 import Random.default_rng
 
 # Needed because of JET:
@@ -401,7 +402,7 @@ $(CONTRACT)
     @assert issorted(indices_of_grouped_cells; lt = <=)
     n_grouped_cells = length(indices_of_grouped_cells)
 
-    sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
+    sparse_UMIs_per_cell_per_gene = get_sparse_matrix(daf, "cell", "gene", "UMIs")
     UMIs_per_metacell_reader_per_worker =
         new_column_reader_per_worker(get_matrix(daf, "metacell", "gene", "UMIs"); n_positions = n_included_genes)
 
@@ -580,7 +581,7 @@ $(CONTRACT)
     is_punctuated_per_grouped_cell =
         metacell_per_cell[indices_of_grouped_cells] .== projected_metacell_per_cell[indices_of_grouped_cells]
 
-    sparse_UMIs_per_cell_per_gene = plain_array(get_matrix(daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
+    sparse_UMIs_per_cell_per_gene = get_sparse_matrix(daf, "cell", "gene", "UMIs")
     UMIs_per_metacell_reader_per_worker =
         new_column_reader_per_worker(get_matrix(daf, "metacell", "gene", "UMIs"); n_positions = n_included_genes)
 
@@ -769,7 +770,7 @@ in a per-gene-per-gene `matrix_name`.
         vector_of_is_marker_per_gene(RequiredInput),
         matrix_of_log_linear_fraction_per_gene_per_metacell(RequiredInput),
     ],
-) function compute_matrix_of_correlation_per_gene_per_gene_of_subset_of_metacells!(  # UNTESTED
+) function compute_matrix_of_correlation_per_gene_per_gene_of_subset_of_metacells!(
     daf::DafWriter;
     metacells_subset::Maybe{Union{QueryString, BitVector, AbstractVector{Bool}}} = nothing,
     matrix_name::AbstractString,
@@ -777,12 +778,11 @@ in a per-gene-per-gene `matrix_name`.
 )::Nothing
     indices_of_subset_metacells = if metacells_subset === nothing
         1:axis_length(daf, "metacell")
+    elseif metacells_subset isa QueryString
+        @assert is_axis_query(metacells_subset)
+        @assert query_axis_name(metacells_subset) == "metacell"
+        axis_indices(daf, "metacell", get_query(daf, metacells_subset))
     else
-        if metacells_subset isa QueryString
-            @assert is_axis_query(metacells_subset)
-            @assert query_axis_name(metacells_subset) == "metacell"
-            metacells_subset = get_query(daf, metacells_subset)
-        end
         findall(metacells_subset)
     end
 
@@ -924,9 +924,9 @@ end
 
 # The `n_neighbors` nearest neighbors of each metacell of `daf`, taken from the stored
 # `knn_euclidean_skeleton_fold_distance`, as a graph `UMAP` can fit from.
-function umap_knn_graph(daf::DafReader, n_neighbors::Integer)::UMAP.NND.HeapKNNGraph  # UNTESTED
+function umap_knn_graph(daf::DafReader, n_neighbors::Integer)::UMAP.NND.HeapKNNGraph
     knn_distance_per_metacell_per_metacell =
-        plain_array(get_matrix(daf, "metacell", "metacell", "knn_euclidean_skeleton_fold_distance"))
+        get_sparse_matrix(daf, "metacell", "metacell", "knn_euclidean_skeleton_fold_distance")
     n_metacells = size(knn_distance_per_metacell_per_metacell, 2)
     n_stored_neighbors = length(nzrange(knn_distance_per_metacell_per_metacell, 1))
     @assert 0 < n_neighbors <= n_stored_neighbors
@@ -1005,7 +1005,7 @@ $(CONTRACT2)
         vector_of_umap_x_per_metacell(RequiredInput),
         vector_of_umap_y_per_metacell(RequiredInput),
     ],
-) function compute_metacells_2d_umap!(  # UNTESTED
+) function compute_metacells_2d_umap!(
     daf::DafWriter;
     prev_daf::Maybe{DafReader} = nothing,
     min_dist::AbstractFloat = 0.5,
@@ -1018,8 +1018,8 @@ $(CONTRACT2)
         if prev_daf === nothing
             return UMAP.fit(knn_graph, 2; metric = :precomputed, min_dist, n_neighbors)
         else
-            init = PriorInitialization(compute_prior_position_per_metacell(; daf, prev_daf, rng))
-            return UMAP.fit(knn_graph, 2; metric = :precomputed, min_dist, n_neighbors, init, n_epochs = 200)
+            init = PriorInitialization(compute_prior_position_per_metacell(; daf, prev_daf, rng))  # UNTESTED
+            return UMAP.fit(knn_graph, 2; metric = :precomputed, min_dist, n_neighbors, init, n_epochs = 200)  # UNTESTED
         end
     end
     set_vector!(daf, "metacell", "umap_x", Float32[point[1] for point in result.embedding]; overwrite)

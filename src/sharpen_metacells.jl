@@ -30,6 +30,7 @@ import ..AnalyzeModules.compute_punctuated_distance_z_score_per_point!
 import ..AnalyzeModules.compute_std_fraction_regularization_per_block
 import ..AnalyzeModules.maximal_cells_dispersion_of_modules!
 import ..AnalyzeModules.setup_z_score_per_found_module_per_region_cell!
+import ..Contracts.get_sparse_matrix
 
 import ProgressMeter.next!
 import ProgressMeter.ProgressUnknown
@@ -420,7 +421,7 @@ $(CONTRACT2)
     name_per_block = axis_vector(prev_daf, "block")
 
     # All the steps below read the cell UMIs, so they are read once into plain storage, which is held until the end.
-    UMIs_per_gene_per_cell = plain_array(get_matrix(prev_daf, "gene", "cell", "UMIs"))::SparseMatrixCSC
+    UMIs_per_gene_per_cell = get_sparse_matrix(prev_daf, "gene", "cell", "UMIs")
     total_UMIs_per_cell = plain_array(densify(get_vector(prev_daf, "cell", "total_UMIs")))
 
     mean_linear_fraction_in_environment_cells_per_module_per_block =

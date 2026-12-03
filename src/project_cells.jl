@@ -29,6 +29,8 @@ import Metacells.AnalyzeCells.sparse_cell_reference_correlation_per_gene_per_gro
 import Metacells.AnalyzeModules.compute_std_fraction_regularization_per_block
 import Metacells.AnalyzeModules.floored_distance_variance
 import Metacells.AnalyzeModules.regularized_module_z_score
+import Metacells.Contracts.get_sparse_matrix
+import Metacells.Contracts.require_sparse_matrix
 import Metacells.SharpenMetacells.collect_total_found_modules
 import Metacells.SharpenMetacells.is_outlier_fold
 
@@ -291,7 +293,7 @@ $(CONTRACT2)
     is_excluded_per_query_cell = plain_array(get_vector(query_daf, "cell", "is_excluded"))
     total_UMIs_per_query_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
     UMIs_per_query_gene_per_query_cell = get_matrix(query_daf, "gene", "cell", "UMIs")
-    @assert issparse(UMIs_per_query_gene_per_query_cell)
+    require_sparse_matrix(query_daf, "gene", "cell", "UMIs", UMIs_per_query_gene_per_query_cell)
 
     n_query_cells = length(is_excluded_per_query_cell)
     indices_of_included_query_cells = findall(.!is_excluded_per_query_cell)
@@ -1098,7 +1100,7 @@ $(CONTRACT2)
 
     indices_of_included_query_cells = query_daf["@ cell [ ! is_excluded ] : index"].array
 
-    sparse_UMIs_per_query_cell_per_gene = plain_array(get_matrix(query_daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
+    sparse_UMIs_per_query_cell_per_gene = get_sparse_matrix(query_daf, "cell", "gene", "UMIs")
     total_UMIs_per_query_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
 
     projected_metacell_per_query_cell = plain_array(get_vector(query_daf, "cell", "projected_metacell"))
@@ -1256,7 +1258,7 @@ $(CONTRACT2)
     indices_of_common_included_atlas_genes = axis_indices(atlas_daf, "gene", common_included_genes)
     indices_of_common_included_query_genes = axis_indices(query_daf, "gene", common_included_genes)
 
-    sparse_UMIs_per_query_cell_per_gene = plain_array(get_matrix(query_daf, "cell", "gene", "UMIs"))::SparseMatrixCSC
+    sparse_UMIs_per_query_cell_per_gene = get_sparse_matrix(query_daf, "cell", "gene", "UMIs")
     total_UMIs_per_query_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
 
     projected_metacell_per_query_cell = plain_array(get_vector(query_daf, "cell", "projected_metacell"))

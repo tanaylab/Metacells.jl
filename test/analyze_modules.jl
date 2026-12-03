@@ -129,9 +129,22 @@ nested_test("analyze_modules") do
             for module_index in 1:2
                 expected_dispersion =
                     mean_per_module[module_index] >= threshold ? dispersion_per_module[module_index] : 0
-                @test cells_dispersion_per_module_per_metacell[module_index, metacell_index] ≈ expected_dispersion
+                @test isapprox(
+                    cells_dispersion_per_module_per_metacell[module_index, metacell_index],
+                    expected_dispersion,
+                )
             end
         end
+
+        # The same UMIs stored dense are an error naming the matrix.
+        set_matrix!(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell; overwrite = true)
+        @test_throws chomp("""
+                     the matrix: UMIs
+                     for the rows axis: gene
+                     for the columns axis: cell
+                     is not sparse
+                     in the daf data: dispersion!
+                     """) compute_matrix_of_cells_dispersion_per_metacell_per_module!(daf; overwrite = true)
     end
 
     # `UInt8` indices from 128 up are gathered as they are, not as negative numbers.

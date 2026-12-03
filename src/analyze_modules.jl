@@ -27,6 +27,7 @@ using ..Contracts
 using ..Defaults
 
 import ..AnalyzeCells.sum_cell_UMIs_per_position!
+import ..Contracts.get_sparse_matrix
 import Random.default_rng
 import TanayLabUtilities.ParallelLoops.is_stored_in_bits
 
@@ -218,7 +219,7 @@ $(CONTRACT)
         plain_array(get_matrix(daf, "module", "block", "std_linear_fraction_in_environment_cells"))
     is_in_neighborhood_per_other_block_per_base_block =
         plain_array(get_matrix(daf, "block", "block", "is_in_neighborhood"))
-    UMIs_per_gene_per_cell = plain_array(get_matrix(daf, "gene", "cell", "UMIs"))::SparseMatrixCSC
+    UMIs_per_gene_per_cell = get_sparse_matrix(daf, "gene", "cell", "UMIs")
     total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
     std_fraction_regularization_per_block = compute_std_fraction_regularization_per_block(daf; std_UMIs_regularization)
 
@@ -479,7 +480,7 @@ function compute_stats_of_linear_fraction_in_region_cells_per_module_per_block(
     n_modules = axis_length(daf, "module")
     n_genes = axis_length(daf, "gene")
 
-    UMIs_per_gene_per_cell = plain_array(get_matrix(daf, "gene", "cell", "UMIs"))::SparseMatrixCSC
+    UMIs_per_gene_per_cell = get_sparse_matrix(daf, "gene", "cell", "UMIs")
     total_UMIs_per_cell = plain_array(densify(get_vector(daf, "cell", "total_UMIs")))
     module_index_per_gene_per_block = get_query(daf, "@ gene @ block :: module ?? 0 : index").array
 
@@ -652,7 +653,7 @@ $(CONTRACT)
         plain_array(get_matrix(daf, "module", "block", "mean_linear_fraction_in_environment_cells"))
     std_linear_fraction_in_environment_cells_per_module_per_block =
         plain_array(get_matrix(daf, "module", "block", "std_linear_fraction_in_environment_cells"))
-    UMIs_per_gene_per_cell = plain_array(get_matrix(daf, "gene", "cell", "UMIs"))::SparseMatrixCSC
+    UMIs_per_gene_per_cell = get_sparse_matrix(daf, "gene", "cell", "UMIs")
     total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
     std_fraction_regularization_per_block = compute_std_fraction_regularization_per_block(daf; std_UMIs_regularization)
 
@@ -940,7 +941,7 @@ $(CONTRACT)
     module_index_per_gene_per_block = get_query(daf, "@ gene @ block :: module ?? 0 : index").array
     is_found_per_module_per_block = plain_array(get_matrix(daf, "module", "block", "is_found"))
 
-    UMIs_per_gene_per_cell = plain_array(get_matrix(daf, "gene", "cell", "UMIs"))::SparseMatrixCSC
+    UMIs_per_gene_per_cell = get_sparse_matrix(daf, "gene", "cell", "UMIs")
     total_UMIs_per_cell = plain_array(densify(get_vector(daf, "cell", "total_UMIs")))
     n_cells_per_metacell = plain_array(get_vector(daf, "metacell", "n_cells"))
     max_n_metacell_cells = maximum(n_cells_per_metacell)

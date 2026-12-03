@@ -20,7 +20,7 @@ The expected flow is as follows:
     [`import_cells_h5ad!`](@ref).
 
   - Create a type axis, and give each type its color, using [`import_type_colors_csv!`](@ref). If the data spells "no
-    type" as a value of its own, pass the property through `unify_empty_vector_values!` first.
+    type" as a value of its own, pass the property's values through `unify_empty_vector_values` first.
 
   - Any per-gene masks which name a type, which a metacells `h5ad` may hold, become a per-gene-per-type matrix
     using [`import_gene_masks_per_type!`](@ref).
@@ -504,8 +504,8 @@ allowed to add to it: the file may list types nothing has, but a type of some en
 mistake in one or the other of them, and saying so is more useful than silently accepting either.
 
 An empty `property` value means the entry has no type, and is the only value exempt from having to appear in the file.
-Data spelling that some other way - `Outliers`, `Doublet`, and the like - should be passed through
-`unify_empty_vector_values!` first, which is where that concept lives.
+Data spelling that some other way - `Outliers`, `Doublet`, and the like - should have its values passed through
+`unify_empty_vector_values` first, which is where that concept lives.
 
 Nothing is written until all of the above has been verified, so a rejected file leaves the data as it was.
 """

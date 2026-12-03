@@ -241,19 +241,21 @@ $(CONTRACT2)
     overwrite::Bool = false,
 )::Nothing
     @assert min_cells_in_metacell >= 4
-    set_vector!(metacells_daf, "cell", "metacell", metacell_per_cell; overwrite)
     if empty_metacells !== nothing
-        unify_empty_vector_values!(metacells_daf; axis = "cell", property = "metacell", empty_values = empty_metacells)
+        metacell_per_cell = unify_empty_vector_values(metacell_per_cell; empty_values = empty_metacells)
     end
-    ungroup_small_metacells!(metacells_daf; min_cells_in_metacell)
+    metacell_per_cell = ungrouped_small_metacells(metacell_per_cell; min_cells_in_metacell)
+    set_vector!(metacells_daf, "cell", "metacell", metacell_per_cell; overwrite)
     compute_vector_of_is_base_outlier_per_cell!(; cells_daf, metacells_daf, overwrite)
     return nothing
 end
 
-# Leave the cells of each metacell with fewer than `min_cells_in_metacell` cells with no metacell. The vector is only
-# written again if there is such a metacell.
-function ungroup_small_metacells!(daf::DafWriter; min_cells_in_metacell::Integer)::Nothing
-    metacell_per_cell = get_vector(daf, "cell", "metacell").array
+# The metacell of each cell, with no metacell for the cells of each metacell with fewer than `min_cells_in_metacell`
+# cells.
+function ungrouped_small_metacells(
+    metacell_per_cell::AbstractVector{<:AbstractString};
+    min_cells_in_metacell::Integer,
+)::AbstractVector{<:AbstractString}
     n_cells_per_metacell = Dict{AbstractString, Int}()
     for metacell in metacell_per_cell
         if !isempty(metacell)
@@ -262,17 +264,11 @@ function ungroup_small_metacells!(daf::DafWriter; min_cells_in_metacell::Integer
     end
     small_metacells =
         Set{AbstractString}(metacell for (metacell, n_cells) in n_cells_per_metacell if n_cells < min_cells_in_metacell)
-    if !isempty(small_metacells)
-        set_vector!(
-            daf,
-            "cell",
-            "metacell",
-            String[metacell in small_metacells ? "" : metacell for metacell in metacell_per_cell];
-            overwrite = true,
-        )
-        @debug "Ungrouped small metacells: $(length(small_metacells))" _group = :mcs_results
+    if isempty(small_metacells)
+        return metacell_per_cell  # UNTESTED
     end
-    return nothing
+    @debug "Ungrouped small metacells: $(length(small_metacells))" _group = :mcs_results
+    return String[metacell in small_metacells ? "" : metacell for metacell in metacell_per_cell]
 end
 
 """
