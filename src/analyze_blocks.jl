@@ -531,7 +531,7 @@ $(CONTRACT)
     @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     n_cells = axis_length(daf, "cell")
-    indices_of_included_cells = findall(.!get_vector(daf, "cell", "is_excluded"; default = false).array)
+    indices_of_included_cells = findall(.!plain_array(get_vector(daf, "cell", "is_excluded"; default = false)))
     n_included_cells = length(indices_of_included_cells)
 
     total_UMIs_per_cell = plain_array(densify(get_vector(daf, "cell", "total_UMIs")))

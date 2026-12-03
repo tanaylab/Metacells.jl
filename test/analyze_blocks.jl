@@ -262,6 +262,13 @@ nested_test("analyze_blocks") do
             compute_vector_of_block_closest_by_pertinent_markers_per_cell!(daf)
             @test get_vector(daf, "cell", "block.closest_by_pertinent_markers").array == ["B1", "", "B2", ""]
         end
+
+        # A sparse mask of fewer than 64 cells with `UInt64` indices has `UInt64` axes.
+        nested_test("excluded cells with UInt64 indices") do
+            set_vector!(daf, "cell", "is_excluded", SparseVector{Bool, UInt64}(4, UInt64[2, 4], [true, true]))
+            compute_vector_of_block_closest_by_pertinent_markers_per_cell!(daf)
+            @test get_vector(daf, "cell", "block.closest_by_pertinent_markers").array == ["B1", "", "B2", ""]
+        end
     end
 
     nested_test("excluded genes are never markers") do
