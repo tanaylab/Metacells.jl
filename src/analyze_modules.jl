@@ -1143,7 +1143,7 @@ function setup_z_score_per_found_module_per_region_cell!(;  # UNTESTED
     return nothing
 end
 
-function compute_z_score_per_found_module_per_region_cell!(;  # UNTESTED
+function compute_z_score_per_found_module_per_region_cell!(;
     z_score_per_found_module_per_region_cell::AbstractMatrix{<:AbstractFloat},
     module_UMIs_per_found_module_per_region_cell::AbstractMatrix{UInt32},
     UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
@@ -1161,10 +1161,8 @@ function compute_z_score_per_found_module_per_region_cell!(;  # UNTESTED
     @assert size(z_score_per_found_module_per_region_cell) == (n_found_modules, n_region_cells)
     @assert size(module_UMIs_per_found_module_per_region_cell) == (n_found_modules, n_region_cells)
     @assert !is_stored_in_bits(total_UMIs_per_cell) "the gathered total_UMIs_per_cell can't be stored in bits"
-    @assert eltype(indices_of_region_cells) <: Signed ||
-            length(total_UMIs_per_cell) <= typemax(signed(eltype(indices_of_region_cells)))
     if n_found_modules == 0
-        return nothing
+        return nothing  # UNTESTED
     end
 
     # Each region cell's stored (gene) values are read once, and added to the sum of the gene's found module.
@@ -1185,7 +1183,8 @@ function compute_z_score_per_found_module_per_region_cell!(;  # UNTESTED
         std_linear_fraction = std_linear_fraction_in_environment_cells_per_module[module_index]
         @assert std_linear_fraction > 0
         @turbo for region_cell_position in 1:n_region_cells
-            cell_index = indices_of_region_cells[region_cell_position]
+            # `@turbo` would sign extend a narrow unsigned index.
+            cell_index = Int(indices_of_region_cells[region_cell_position])
             z_score_per_found_module_per_region_cell[found_module_position, region_cell_position] =
                 regularized_module_z_score(
                     module_UMIs_per_found_module_per_region_cell[found_module_position, region_cell_position],

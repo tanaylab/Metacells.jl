@@ -715,8 +715,6 @@ function fill_z_score_per_metacell_per_gene!(
 )::Nothing
     n_metacells = length(metacell_indices)
     @assert size(z_score_per_metacell_per_gene) == (n_metacells, length(gene_indices))
-    @assert eltype(metacell_indices) <: Signed ||
-            size(log_fraction_per_metacell_per_gene, 1) <= typemax(signed(eltype(metacell_indices)))
     @check_turbo_matrix(z_score_per_metacell_per_gene)
     @check_turbo_matrix(log_fraction_per_metacell_per_gene)
     @check_turbo_vector(metacell_indices)
@@ -724,7 +722,8 @@ function fill_z_score_per_metacell_per_gene!(
     for (gene_position, gene_index) in enumerate(gene_indices)
         sum_log_fractions = 0.0
         @turbo for metacell_position in 1:n_metacells
-            log_fraction = log_fraction_per_metacell_per_gene[metacell_indices[metacell_position], gene_index]
+            # `@turbo` would sign extend a narrow unsigned index.
+            log_fraction = log_fraction_per_metacell_per_gene[Int(metacell_indices[metacell_position]), gene_index]
             z_score_per_metacell_per_gene[metacell_position, gene_position] = Float32(log_fraction)
             sum_log_fractions += Float64(log_fraction)
         end

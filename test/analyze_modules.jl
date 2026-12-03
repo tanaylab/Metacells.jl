@@ -1,5 +1,6 @@
 import Metacells.AnalyzeModules.compute_punctuated_distance_z_score_per_point!
 import Metacells.AnalyzeModules.compute_stats_of_linear_fraction_in_region_cells_per_module_per_block
+import Metacells.AnalyzeModules.compute_z_score_per_found_module_per_region_cell!
 import Metacells.AnalyzeModules.PunctuatedDistanceBuffers
 
 # The punctuated z score by its definition, in `Float64`: each point's distance from the center of the other points,
@@ -131,6 +132,37 @@ nested_test("analyze_modules") do
                 @test cells_dispersion_per_module_per_metacell[module_index, metacell_index] ≈ expected_dispersion
             end
         end
+    end
+
+    # `UInt8` indices from 128 up are gathered as they are, not as negative numbers.
+    nested_test("compute_z_score_per_found_module_per_region_cell takes narrow unsigned indices") do
+        rng = MersenneTwister(123)
+        n_cells = 250
+        UMIs_per_gene_per_cell = sparse(UInt32.(rand(rng, 0:5, 6, n_cells)))
+        total_UMIs_per_cell = vec(sum(UMIs_per_gene_per_cell; dims = 1)) .+ UInt32(10)
+        # Of the three modules, the second isn't found. The fifth gene is in no found module.
+        is_found_per_module = BitVector([true, false, true])
+        found_position_per_gene = [1, 1, 2, 2, 0, 1]
+        indices_of_region_cells = collect(2:2:n_cells)
+        z_score_per_found_module_per_region_cell_per_index_type = Matrix{Float32}[]
+        for indices in (indices_of_region_cells, UInt8.(indices_of_region_cells))
+            z_score_per_found_module_per_region_cell = Matrix{Float32}(undef, 2, length(indices))
+            compute_z_score_per_found_module_per_region_cell!(;
+                z_score_per_found_module_per_region_cell,
+                module_UMIs_per_found_module_per_region_cell = Matrix{UInt32}(undef, 2, length(indices)),
+                UMIs_per_gene_per_cell,
+                total_UMIs_per_cell,
+                is_found_per_module,
+                found_position_per_gene,
+                indices_of_region_cells = indices,
+                mean_linear_fraction_in_environment_cells_per_module = Float32[0.3, 0.5, 0.2],
+                std_linear_fraction_in_environment_cells_per_module = Float32[0.1, 0.2, 0.05],
+                std_fraction_regularization = 0.01,
+            )
+            push!(z_score_per_found_module_per_region_cell_per_index_type, z_score_per_found_module_per_region_cell)
+        end
+        @test z_score_per_found_module_per_region_cell_per_index_type[2] ==
+              z_score_per_found_module_per_region_cell_per_index_type[1]
     end
 
     nested_test("compute_punctuated_distance_z_score_per_point") do

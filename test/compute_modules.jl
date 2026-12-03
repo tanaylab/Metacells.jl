@@ -139,6 +139,29 @@ nested_test("compute_modules") do
         @test maximum(abs.(z_score_per_metacell_per_gene .- (values .- means) ./ stds)) < 1e-5
     end
 
+    # `UInt8` indices from 128 up are gathered as they are, not as negative numbers.
+    nested_test("fill_z_score_per_metacell_per_gene takes narrow unsigned indices") do
+        rng = MersenneTwister(123)
+        log_fraction_per_metacell_per_gene = Float32.(randn(rng, 250, 4))
+        metacell_indices = collect(250:-2:2)
+        gene_indices = [4, 1]
+        expected = Matrix{Float32}(undef, length(metacell_indices), length(gene_indices))
+        fill_z_score_per_metacell_per_gene!(
+            expected,
+            log_fraction_per_metacell_per_gene,
+            metacell_indices,
+            gene_indices,
+        )
+        z_score_per_metacell_per_gene = similar(expected)
+        fill_z_score_per_metacell_per_gene!(
+            z_score_per_metacell_per_gene,
+            log_fraction_per_metacell_per_gene,
+            UInt8.(metacell_indices),
+            gene_indices,
+        )
+        @test z_score_per_metacell_per_gene == expected
+    end
+
     nested_test("closest_column_position") do
         value_per_row_per_column = Float32[0 1 1 1000.25; 0 0 1 1000]
         value_per_row = Float32[1000, 1000.5]
