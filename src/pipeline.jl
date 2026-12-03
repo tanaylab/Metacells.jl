@@ -9,6 +9,7 @@ case.
 """
 module Pipeline
 
+export absorb_cells!
 export analyze_metacells!
 export focus_metacells!
 export import_base_metacells!
@@ -359,6 +360,95 @@ $(CONTRACT)
     compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!(daf; std_UMIs_regularization, overwrite)
     compute_stats_of_euclidean_modules_cells_distance_per_metacell!(daf; std_UMIs_regularization, overwrite)
     compute_tensor_of_UMIs_per_block_per_module_per_metacell!(daf; overwrite)
+    return nothing
+end
+
+"""
+    function absorb_cells!(;
+        full_daf::DafWriter,
+        focus_daf::DafReader,
+        overwrite::Bool = $(DEFAULT.overwrite),
+    )::Nothing
+
+Absorb all the cells of `full_daf` into the metacells of `focus_daf`, and recompute the statistics of the metacells from
+their new cells. This assigns the cells to the metacells
+([`compute_vector_of_metacell_per_cell_by_absorption!`](@ref)). It then aggregates the cells of each metacell, as
+[`prepare_metacells!`](@ref) does, without the markers. It recomputes the aggregates of the blocks, the sums of their
+neighborhoods and environments, the statistics of the modules in the environment cells, and the dispersion of the cells
+of each metacell in the modules.
+
+Everything else is kept as the analysis of `focus_daf` left it: the skeleton genes, the kNN graph, the UMAP, the blocks,
+their distances and confusion, the neighborhoods, the environments, the markers, the gene masks of the blocks, and the
+modules. To serve as an atlas, the result still needs [`prepare_atlas!`](@ref).
+
+The `full_daf` is typically a chain of two views and a writable repository on top. The first view is of all the cells,
+with their projection on `focus_daf`. The second is of `focus_daf`, without its cells, and without the statistics this
+recomputes.
+
+# Full
+
+$(CONTRACT1)
+
+# Focus
+
+$(CONTRACT2)
+"""
+@logged :mcs_ops @computation renamed_contract(
+    function_contract(compute_vector_of_metacell_per_cell_by_absorption!, 1) |>
+    optional_contract(function_contract(compute_vector_of_type_per_metacell_by_cells!)) |>
+    function_contract(compute_matrix_of_UMIs_per_gene_per_metacell!) |>
+    function_contract(compute_vector_of_total_UMIs_per_metacell!) |>
+    function_contract(compute_vector_of_n_cells_per_metacell!) |>
+    function_contract(compute_matrix_of_linear_fraction_per_gene_per_metacell!) |>
+    function_contract(compute_matrix_of_log_linear_fraction_per_gene_per_metacell!) |>
+    function_contract(compute_vector_of_n_cells_per_block!) |>
+    function_contract(compute_matrix_of_UMIs_per_gene_per_block!) |>
+    function_contract(compute_vector_of_total_UMIs_per_block!) |>
+    function_contract(compute_matrix_of_linear_fraction_per_gene_per_block!) |>
+    function_contract(compute_matrix_of_log_linear_fraction_per_gene_per_block!) |>
+    optional_contract(function_contract(compute_vector_of_type_per_block_by_metacells!)) |>
+    function_contract(compute_vector_of_n_neighborhood_cells_per_block!) |>
+    function_contract(compute_vector_of_total_neighborhood_UMIs_per_block!) |>
+    function_contract(compute_vector_of_n_environment_cells_per_block!) |>
+    function_contract(compute_vector_of_total_environment_UMIs_per_block!) |>
+    function_contract(compute_stats_of_linear_fraction_in_environment_cells_per_module_per_block!) |>
+    function_contract(compute_matrix_of_cells_dispersion_per_metacell_per_module!),
+    "full_daf",
+) renamed_contract(function_contract(compute_vector_of_metacell_per_cell_by_absorption!, 2), "focus_daf") function absorb_cells!(;  # UNTESTED
+    full_daf::DafWriter,
+    focus_daf::DafReader,
+    overwrite::Bool = false,
+)::Nothing
+    compute_vector_of_metacell_per_cell_by_absorption!(; full_daf, focus_daf, overwrite)
+
+    # The types of the metacells come from the types of their cells, so without the one there is not the other.
+    if has_vector(full_daf, "cell", "type")
+        compute_vector_of_type_per_metacell_by_cells!(full_daf; overwrite)
+    end
+    compute_matrix_of_UMIs_per_gene_per_metacell!(full_daf; overwrite)
+    compute_vector_of_total_UMIs_per_metacell!(full_daf; overwrite)
+    compute_vector_of_n_cells_per_metacell!(full_daf; overwrite)
+    compute_matrix_of_linear_fraction_per_gene_per_metacell!(full_daf; overwrite)
+    compute_matrix_of_log_linear_fraction_per_gene_per_metacell!(full_daf; overwrite)
+
+    compute_vector_of_n_cells_per_block!(full_daf; overwrite)
+    compute_matrix_of_UMIs_per_gene_per_block!(full_daf; overwrite)
+    compute_vector_of_total_UMIs_per_block!(full_daf; overwrite)
+    compute_matrix_of_linear_fraction_per_gene_per_block!(full_daf; overwrite)
+    compute_matrix_of_log_linear_fraction_per_gene_per_block!(full_daf; overwrite)
+
+    # A block has a type only when the metacells have one, which is optional data.
+    if has_vector(full_daf, "metacell", "type")
+        compute_vector_of_type_per_block_by_metacells!(full_daf; overwrite)
+    end
+
+    compute_vector_of_n_neighborhood_cells_per_block!(full_daf; overwrite)
+    compute_vector_of_total_neighborhood_UMIs_per_block!(full_daf; overwrite)
+    compute_vector_of_n_environment_cells_per_block!(full_daf; overwrite)
+    compute_vector_of_total_environment_UMIs_per_block!(full_daf; overwrite)
+
+    compute_stats_of_linear_fraction_in_environment_cells_per_module_per_block!(full_daf; overwrite)
+    compute_matrix_of_cells_dispersion_per_metacell_per_module!(full_daf; overwrite)
     return nothing
 end
 

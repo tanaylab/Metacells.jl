@@ -152,6 +152,12 @@
 </a>
 </li>
 <li>
+<a class="tocitem" href="#Absorbing">
+<span>Absorbing
+</span>
+</a>
+</li>
+<li>
 <a class="tocitem" href="#Index">
 <span>Index
 </span>
@@ -2377,6 +2383,298 @@ end
 </section>
 </details>
 </article>
+<h2 id="Absorbing">
+<a class="docs-heading-anchor" href="#Absorbing">Absorbing
+</a>
+<a id="Absorbing-1">
+</a>
+<a class="docs-heading-anchor-permalink" href="#Absorbing" title="Permalink">
+</a>
+</h2>
+<article>
+<details class="docstring" open="true">
+<summary id="Metacells.Pipeline.absorb_cells!">
+<a class="docstring-binding" href="#Metacells.Pipeline.absorb_cells!">
+<code>Metacells.Pipeline.absorb_cells!
+</code>
+</a> — 
+<span class="docstring-category">Function
+</span>
+</summary>
+<section>
+<div>
+<pre>
+<code class="language-julia hljs">function absorb_cells!(;
+    full_daf::DafWriter,
+    focus_daf::DafReader,
+    overwrite::Bool = ```false```,
+)::Nothing
+</code>
+</pre>
+<p>Absorb all the cells of 
+<code>full_daf
+</code> into the metacells of 
+<code>focus_daf
+</code>, and recompute the statistics of the metacells from their new cells. This assigns the cells to the metacells (
+<a href="analyze_cells.html#Metacells.AnalyzeCells.compute_vector_of_metacell_per_cell_by_absorption!">
+<code>compute_vector_of_metacell_per_cell_by_absorption!
+</code>
+</a>). It then aggregates the cells of each metacell, as 
+<a href="pipeline.html#Metacells.Pipeline.prepare_metacells!">
+<code>prepare_metacells!
+</code>
+</a> does, without the markers. It recomputes the aggregates of the blocks, the sums of their neighborhoods and environments, the statistics of the modules in the environment cells, and the dispersion of the cells of each metacell in the modules.
+</p>
+<p>Everything else is kept as the analysis of 
+<code>focus_daf
+</code> left it: the skeleton genes, the kNN graph, the UMAP, the blocks, their distances and confusion, the neighborhoods, the environments, the markers, the gene masks of the blocks, and the modules. To serve as an atlas, the result still needs 
+<a href="pipeline.html#Metacells.Pipeline.prepare_atlas!">
+<code>prepare_atlas!
+</code>
+</a>.
+</p>
+<p>The 
+<code>full_daf
+</code> is typically a chain of two views and a writable repository on top. The first view is of all the cells, with their projection on 
+<code>focus_daf
+</code>. The second is of 
+<code>focus_daf
+</code>, without its cells, and without the statistics this recomputes.
+</p>
+<p>
+<strong>Full
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>metacell
+</strong> (required): Minimal-sized groups of cells for robust point estimates.
+</p>
+<p>
+<strong>gene
+</strong> (required): Sequenced genes.
+</p>
+<p>
+<strong>block
+</strong> (required): Distinct groups of metacells with &quot;very close&quot; cell state.
+</p>
+<p>
+<strong>module
+</strong> (required): Groups of non-lateral genes that together predict the rest of the genes at a specific region of the manifold.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ is_excluded
+</strong>::Bool (required): A mask of cells that are totally excluded from the analysis.
+</p>
+<p>
+<strong>cell @ is
+<em>base
+</em>outlier
+</strong>::Bool (required): A mask of cells that were outliers at the original input.
+</p>
+<p>
+<strong>cell @ projected_metacell
+</strong>::AbstractString (required): The projected atlas metacell for each cell.
+</p>
+<p>
+<strong>cell @ is_deviant
+</strong>::Bool (required): A mask of query cells that fit no atlas metacell well.
+</p>
+<p>
+<strong>cell @ type
+</strong>::AbstractString (optional): The type each cell belongs to.
+</p>
+<p>
+<strong>gene @ is_excluded
+</strong>::Bool (required): A mask of genes that are excluded from consideration.
+</p>
+<p>
+<strong>metacell @ block
+</strong>::AbstractString (required): The unique block each metacell belongs to.
+</p>
+<p>
+<strong>cell @ total_UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of all the non-excluded genes in each cell.
+</p>
+<p>
+<strong>Matrices
+</strong>
+</p>
+<p>
+<strong>gene, cell @ UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of UMIs collected for each gene for each cell.
+</p>
+<p>
+<strong>block, block @ is
+<em>in
+</em>neighborhood
+</strong>::Bool (required): For each (column) block, whether each (row) block is in its immediate neighborhood.
+</p>
+<p>
+<strong>metacell, block @ is
+<em>in
+</em>environment
+</strong>::Bool (required): For each block, whether each metacell is in its environment.
+</p>
+<p>
+<strong>block, gene @ module
+</strong>::AbstractString (required): The module each gene belongs to in each block.
+</p>
+<p>
+<strong>block, module @ is_found
+</strong>::Bool (required): A mask of the modules that were found for each block.
+</p>
+<p>
+<strong>Outputs
+</strong>
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>metacell @ type
+</strong>::AbstractString (optional): The type each metacell belongs to.
+</p>
+<p>
+<strong>metacell @ total_UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The total number of UMIs of all the non-excluded genes in each metacell.
+</p>
+<p>
+<strong>metacell @ n_cells
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The number of cells in each metacell.
+</p>
+<p>
+<strong>block @ n_cells
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The number of cells in each block.
+</p>
+<p>
+<strong>block @ total_UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The total number of UMIs of all the non-excluded genes in each block.
+</p>
+<p>
+<strong>block @ type
+</strong>::AbstractString (optional): The type each block belongs to.
+</p>
+<p>
+<strong>block @ n
+<em>neighborhood
+</em>cells
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The total number of cells in the metacells in each block&#39;s neighborhood.
+</p>
+<p>
+<strong>block @ total
+<em>neighborhood
+</em>UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The total number of non-excluded gene UMIs in the cells in the metacells in each block&#39;s neighborhood.
+</p>
+<p>
+<strong>block @ n
+<em>environment
+</em>cells
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The total number of cells in the metacells in each block&#39;s environment.
+</p>
+<p>
+<strong>block @ total
+<em>environment
+</em>UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The total number of non-excluded gene UMIs in the cells in the metacells in each block&#39;s environment.
+</p>
+<p>
+<strong>Matrices
+</strong>
+</p>
+<p>
+<strong>gene, metacell @ UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The total number of UMIs of each gene in the cells of each metacell.
+</p>
+<p>
+<strong>gene, metacell @ linear_fraction
+</strong>::Union{Float32, Float64} (created): The linear fraction of the UMIs of each non-excluded gene in each metacell, out of the total UMIs.
+</p>
+<p>
+<strong>gene, metacell @ log
+<em>linear
+</em>fraction
+</strong>::Union{Float32, Float64} (created): The log base 2 of the linear fraction of the UMIs of each non-excluded gene in each metacell, out of the total UMIs.
+</p>
+<p>
+<strong>gene, block @ UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The total number of UMIs of each gene in each block.
+</p>
+<p>
+<strong>gene, block @ linear_fraction
+</strong>::Union{Float32, Float64} (created): The linear fraction of the UMIs of each non-excluded gene out of the total UMIs in each block.
+</p>
+<p>
+<strong>gene, block @ log
+<em>linear
+</em>fraction
+</strong>::Union{Float32, Float64} (created): The log base 2 of the linear fraction of the UMIs of each non-excluded gene out of the total UMIs in each block.
+</p>
+<p>
+<strong>block, module @ mean
+<em>linear
+</em>fraction
+<em>in
+</em>environment_cells
+</strong>::Union{Float32, Float64} (created): The mean of the linear fraction of each module in the cells of the environment of each block.
+</p>
+<p>
+<strong>block, module @ std
+<em>linear
+</em>fraction
+<em>in
+</em>environment_cells
+</strong>::Union{Float32, Float64} (created): The standard deviation of the linear fraction of each module in the cells of the environment of each block.
+</p>
+<p>
+<strong>module, metacell @ cells_dispersion
+</strong>::Union{Float32, Float64} (created): The ratio between the actual standard deviation of the (normalized) UMIs of each gene module in the cells of each metacell, and the expected standard deviation assuming all the noise is technical multinomial sampling noise.
+</p>
+<p>
+<strong>Focus
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ metacell
+</strong>::AbstractString (required): The unique metacell each cell belongs to.
+</p>
+</div>
+</section>
+</details>
+</article>
 <h2 id="Index">
 <a class="docs-heading-anchor" href="#Index">Index
 </a>
@@ -2401,6 +2699,12 @@ end
 <li>
 <a href="pipeline.html#Metacells.Pipeline.SharpeningRounds">
 <code>Metacells.Pipeline.SharpeningRounds
+</code>
+</a>
+</li>
+<li>
+<a href="pipeline.html#Metacells.Pipeline.absorb_cells!">
+<code>Metacells.Pipeline.absorb_cells!
 </code>
 </a>
 </li>

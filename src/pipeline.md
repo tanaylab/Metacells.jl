@@ -50,6 +50,12 @@ Metacells.Pipeline.run!
 Metacells.Pipeline.prepare_atlas!
 ```
 
+## Absorbing
+
+```@docs
+Metacells.Pipeline.absorb_cells!
+```
+
 ## Index
 
 ```@index

@@ -350,6 +350,124 @@
 </section>
 </details>
 </article>
+<article>
+<details class="docstring" open="true">
+<summary id="Metacells.AnalyzeCells.compute_vector_of_metacell_per_cell_by_absorption!">
+<a class="docstring-binding" href="#Metacells.AnalyzeCells.compute_vector_of_metacell_per_cell_by_absorption!">
+<code>Metacells.AnalyzeCells.compute_vector_of_metacell_per_cell_by_absorption!
+</code>
+</a> — 
+<span class="docstring-category">Function
+</span>
+</summary>
+<section>
+<div>
+<pre>
+<code class="language-julia hljs">function compute_vector_of_metacell_per_cell_by_absorption!(;
+    full_daf::DafWriter,
+    focus_daf::DafReader,
+    overwrite::Bool = ```false```,
+)::Nothing
+</code>
+</pre>
+<p>Compute and set 
+<a href="contracts.html#Metacells.Contracts.vector_of_metacell_per_cell">
+<code>vector_of_metacell_per_cell
+</code>
+</a> of the cells of the 
+<code>full_daf
+</code>, by absorbing them into the metacells of the 
+<code>focus_daf
+</code>. The 
+<code>focus_daf
+</code> is typically the last sharpening round of a focus set. The 
+<code>full_daf
+</code> holds all the cells, with their projection on that round.
+</p>
+<p>A cell that has a metacell in the 
+<code>focus_daf
+</code> keeps it. The cells of the 
+<code>focus_daf
+</code> are found in the 
+<code>full_daf
+</code> by name. Any other cell takes its 
+<a href="contracts.html#Metacells.Contracts.vector_of_projected_metacell_per_cell">
+<code>vector_of_projected_metacell_per_cell
+</code>
+</a>, unless it is excluded, a base outlier, or deviant. Such cells have no metacell. A cell of the 
+<code>focus_daf
+</code> that has no metacell there (an outlier of the round) is absorbed like any other cell.
+</p>
+<p>
+<strong>Full
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>metacell
+</strong> (required): Minimal-sized groups of cells for robust point estimates.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ is_excluded
+</strong>::Bool (required): A mask of cells that are totally excluded from the analysis.
+</p>
+<p>
+<strong>cell @ is
+<em>base
+</em>outlier
+</strong>::Bool (required): A mask of cells that were outliers at the original input.
+</p>
+<p>
+<strong>cell @ projected_metacell
+</strong>::AbstractString (required): The projected atlas metacell for each cell.
+</p>
+<p>
+<strong>cell @ is_deviant
+</strong>::Bool (required): A mask of query cells that fit no atlas metacell well.
+</p>
+<p>
+<strong>Focus
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ metacell
+</strong>::AbstractString (required): The unique metacell each cell belongs to.
+</p>
+</div>
+</section>
+</details>
+</article>
 <h2 id="Index">
 <a class="docs-heading-anchor" href="#Index">Index
 </a>
@@ -368,6 +486,12 @@
 <li>
 <a href="analyze_cells.html#Metacells.AnalyzeCells.compute_vector_of_is_base_outlier_per_cell!">
 <code>Metacells.AnalyzeCells.compute_vector_of_is_base_outlier_per_cell!
+</code>
+</a>
+</li>
+<li>
+<a href="analyze_cells.html#Metacells.AnalyzeCells.compute_vector_of_metacell_per_cell_by_absorption!">
+<code>Metacells.AnalyzeCells.compute_vector_of_metacell_per_cell_by_absorption!
 </code>
 </a>
 </li>

@@ -5,6 +5,7 @@ module AnalyzeCells
 
 export cell_group_membership_from_block_neighborhoods
 export compute_vector_of_is_base_outlier_per_cell!
+export compute_vector_of_metacell_per_cell_by_absorption!
 export compute_vector_of_total_UMIs_per_cell!
 export own_block_punctuated_correlation_per_gene_per_block!
 export sparse_cell_reference_correlation_per_gene_per_group!
@@ -21,10 +22,13 @@ using ..Contracts
 import Metacells.Contracts.cell_axis
 import Metacells.Contracts.gene_axis
 import Metacells.Contracts.matrix_of_UMIs_per_gene_per_cell
+import Metacells.Contracts.metacell_axis
 import Metacells.Contracts.vector_of_is_base_outlier_per_cell
+import Metacells.Contracts.vector_of_is_deviant_per_cell
 import Metacells.Contracts.vector_of_is_excluded_per_cell
 import Metacells.Contracts.vector_of_is_excluded_per_gene
 import Metacells.Contracts.vector_of_metacell_per_cell
+import Metacells.Contracts.vector_of_projected_metacell_per_cell
 import Metacells.Contracts.vector_of_total_UMIs_per_cell
 
 """
@@ -100,6 +104,99 @@ $(CONTRACT2)
     set_vector!(cells_daf, "cell", "is_base_outlier", is_base_outlier_per_cell; overwrite)
     @debug "Base outlier cells: $(sum(is_base_outlier_per_cell)) out of $(length(is_base_outlier_per_cell))" _group =
         :mcs_results
+    return nothing
+end
+
+const ABSORPTION_FOCUS_CONTRACT = Contract(;
+    name = "focus_daf",
+    axes = [cell_axis(RequiredInput)],
+    data = [vector_of_metacell_per_cell(RequiredInput)],
+)
+
+"""
+    function compute_vector_of_metacell_per_cell_by_absorption!(;
+        full_daf::DafWriter,
+        focus_daf::DafReader,
+        overwrite::Bool = $(DEFAULT.overwrite),
+    )::Nothing
+
+Compute and set [`vector_of_metacell_per_cell`](@ref) of the cells of the `full_daf`, by absorbing them into the
+metacells of the `focus_daf`. The `focus_daf` is typically the last sharpening round of a focus set. The `full_daf`
+holds all the cells, with their projection on that round.
+
+A cell that has a metacell in the `focus_daf` keeps it. The cells of the `focus_daf` are found in the `full_daf` by
+name. Any other cell takes its [`vector_of_projected_metacell_per_cell`](@ref), unless it is excluded, a base outlier,
+or deviant. Such cells have no metacell. A cell of the `focus_daf` that has no metacell there (an outlier of the round)
+is absorbed like any other cell.
+
+# Full
+
+$(CONTRACT1)
+
+# Focus
+
+$(CONTRACT2)
+"""
+@logged :mcs_ops @computation Contract(;
+    name = "full_daf",
+    axes = [cell_axis(RequiredInput), metacell_axis(RequiredInput)],
+    data = [
+        vector_of_is_excluded_per_cell(RequiredInput),
+        vector_of_is_base_outlier_per_cell(RequiredInput),
+        vector_of_projected_metacell_per_cell(RequiredInput),
+        vector_of_is_deviant_per_cell(RequiredInput),
+        vector_of_metacell_per_cell(GuaranteedOutput),
+    ],
+) ABSORPTION_FOCUS_CONTRACT function compute_vector_of_metacell_per_cell_by_absorption!(;
+    full_daf::DafWriter,
+    focus_daf::DafReader,
+    overwrite::Bool = false,
+)::Nothing
+    is_excluded_per_full_cell = densify(get_vector(full_daf, "cell", "is_excluded").array)
+    is_base_outlier_per_full_cell = densify(get_vector(full_daf, "cell", "is_base_outlier").array)
+    is_deviant_per_full_cell = densify(get_vector(full_daf, "cell", "is_deviant").array)
+    projected_metacell_index_per_full_cell =
+        axis_indices(full_daf, "metacell", get_vector(full_daf, "cell", "projected_metacell").array; allow_empty = true)
+    is_projected_per_full_cell = projected_metacell_index_per_full_cell .> 0
+    @assert !any(is_projected_per_full_cell .& is_excluded_per_full_cell) "an excluded cell has a projected metacell"
+
+    full_cell_index_per_focus_cell = axis_indices(full_daf, "cell", axis_vector(focus_daf, "cell"))
+    metacell_index_per_focus_cell =
+        axis_indices(full_daf, "metacell", get_vector(focus_daf, "cell", "metacell").array; allow_empty = true)
+    is_kept_per_focus_cell = metacell_index_per_focus_cell .> 0
+    full_cell_index_per_kept_cell = full_cell_index_per_focus_cell[is_kept_per_focus_cell]
+
+    n_full_cells = length(is_excluded_per_full_cell)
+    is_kept_per_full_cell = zeros(Bool, n_full_cells)
+    is_kept_per_full_cell[full_cell_index_per_kept_cell] .= true
+    @assert !any(is_kept_per_full_cell .& is_excluded_per_full_cell) "an excluded cell has a focus metacell"
+
+    is_refused_per_full_cell = is_excluded_per_full_cell .| is_base_outlier_per_full_cell .| is_deviant_per_full_cell
+    is_absorbed_per_full_cell = .!is_kept_per_full_cell .& .!is_refused_per_full_cell
+    @assert all(is_projected_per_full_cell[is_absorbed_per_full_cell]) "a cell to absorb has no projected metacell"
+
+    metacell_index_per_full_cell = ifelse.(
+        is_absorbed_per_full_cell,
+        projected_metacell_index_per_full_cell,
+        zero(eltype(projected_metacell_index_per_full_cell)),
+    )
+    metacell_index_per_full_cell[full_cell_index_per_kept_cell] .= metacell_index_per_focus_cell[is_kept_per_focus_cell]
+
+    name_per_metacell = axis_vector(full_daf, "metacell")
+    metacell_per_full_cell = AbstractString[
+        metacell_index == 0 ? "" : name_per_metacell[metacell_index] for metacell_index in metacell_index_per_full_cell
+    ]
+    set_vector!(full_daf, "cell", "metacell", metacell_per_full_cell; overwrite)
+
+    is_left_per_full_cell = .!is_kept_per_full_cell .& .!is_absorbed_per_full_cell
+    n_excluded_cells = sum(is_left_per_full_cell .& is_excluded_per_full_cell)
+    n_base_outlier_cells = sum(is_left_per_full_cell .& .!is_excluded_per_full_cell .& is_base_outlier_per_full_cell)
+    n_deviant_cells = sum(is_left_per_full_cell) - n_excluded_cells - n_base_outlier_cells
+    @debug (
+        "Kept cells: $(length(full_cell_index_per_kept_cell)) absorbed: $(sum(is_absorbed_per_full_cell))" *
+        " deviant: $(n_deviant_cells) base outliers: $(n_base_outlier_cells) excluded: $(n_excluded_cells)" *
+        " out of $(n_full_cells)"
+    ) _group = :mcs_results
     return nothing
 end
 

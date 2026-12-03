@@ -14,6 +14,7 @@ test_prefixes(ARGS)
 abort_on_first_failure(true)
 
 include("analyze_blocks.jl")
+include("analyze_cells.jl")
 include("analyze_genes.jl")
 include("analyze_metacells.jl")
 include("analyze_modules.jl")
