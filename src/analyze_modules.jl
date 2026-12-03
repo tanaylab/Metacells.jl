@@ -238,6 +238,7 @@ $(CONTRACT)
         Vector{Float32}[Vector{Float32}(undef, max_n_block_modules) for _ in 1:n_workers]
     is_found_per_module_per_worker = BitVector[BitVector(undef, n_modules) for _ in 1:n_workers]
     found_position_per_gene_per_worker = Vector{Int}[Vector{Int}(undef, n_genes) for _ in 1:n_workers]
+    mean_cells_z_score_per_module_per_metacell_per_block = Vector{AbstractMatrix{Float32}}(undef, n_blocks)
 
     parallel_loop_wo_rng(
         1:n_blocks;
@@ -312,16 +313,22 @@ $(CONTRACT)
             first_position = last_position + 1
         end
 
-        block_name = name_per_block[block_index]
+        mean_cells_z_score_per_module_per_metacell_per_block[block_index] =
+            bestify(mean_cells_z_score_per_module_per_metacell)
+        return nothing
+    end
+
+    # Writing into a packed repository runs a parallel loop of its own, so the matrices are written after the loop.
+    for (block_name, mean_cells_z_score_per_module_per_metacell) in
+        zip(name_per_block, mean_cells_z_score_per_module_per_metacell_per_block)
         set_matrix!(
             daf,
             "module",
             "metacell",
             "$(block_name)_mean_cells_z_score",
-            bestify(mean_cells_z_score_per_module_per_metacell);
+            mean_cells_z_score_per_module_per_metacell;
             overwrite,
         )
-        return nothing
     end
 
     return nothing
