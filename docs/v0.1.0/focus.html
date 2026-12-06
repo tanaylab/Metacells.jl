@@ -436,6 +436,7 @@
     full_daf::DafReader,
     focus_daf::DafWriter,
     excluded_contract::Contract,
+    packed::Maybe{Bool} = ```nothing```,
 )::Nothing
 </code>
 </pre>
@@ -451,11 +452,21 @@
 <code>focus_daf
 </code> already has is kept. This includes the focus skeleton genes mask, and the gene masks if the 
 <code>focus_daf
-</code> rests on their repository.
+</code> rests on their repository. Each matrix is copied only in the layouts the 
+<code>full_daf
+</code> stores.
 </p>
 <p>The outputs of the 
 <code>excluded_contract
 </code> are not copied. These are typically the outputs of the computations that are redone for the focus metacells, because they depend on which metacells there are (e.g., the marker genes). Both layouts of an excluded matrix are excluded.
+</p>
+<p>If 
+<code>packed
+</code> is non-
+<code>nothing
+</code>, it decides whether the copied data is packed. Otherwise each copy keeps the packing of its source (see 
+<code>copy_all!
+</code>).
 </p>
 <p>
 <strong>Full

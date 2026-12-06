@@ -453,6 +453,7 @@ end
         full_daf::DafWriter,
         focus_daf::DafWriter,
         max_redundant_fold::Real = $(DEFAULT.max_redundant_fold),
+        packed::Maybe{Bool} = $(DEFAULT.packed),
         overwrite::Bool = $(DEFAULT.overwrite),
     )::Nothing
 
@@ -464,7 +465,8 @@ focus metacells and their cells, except for what [`prepare_metacells!`](@ref) co
 ([`copy_focus_metacells_data!`](@ref)). Finally, it prepares the focus metacells ([`prepare_metacells!`](@ref)).
 
 The `full_daf` is typically a chain of the prepared metacells and the gene masks, with a writable repository on top to
-hold the skeleton genes. If `focus_daf` rests on the repository of gene masks, the masks are not copied into it.
+hold the skeleton genes. If `focus_daf` rests on the repository of gene masks, the masks are not copied into it. The
+`packed` is passed to [`copy_focus_metacells_data!`](@ref).
 
 # Full
 
@@ -486,11 +488,12 @@ $(CONTRACT2)
     full_daf::DafWriter,
     focus_daf::DafWriter,
     max_redundant_fold::Real = function_default(compute_focus_metacells!, :max_redundant_fold),
+    packed::Maybe{Bool} = function_default(copy_focus_metacells_data!, :packed),
     overwrite::Bool = false,
 )::Nothing
     compute_vector_of_is_skeleton_per_gene!(full_daf; overwrite)
     compute_focus_metacells!(; full_daf, focus_daf, max_redundant_fold, overwrite)
-    copy_focus_metacells_data!(; full_daf, focus_daf, excluded_contract = function_contract(prepare_metacells!))
+    copy_focus_metacells_data!(; full_daf, focus_daf, excluded_contract = function_contract(prepare_metacells!), packed)
     prepare_metacells!(focus_daf; overwrite)
     return nothing
 end
@@ -758,7 +761,7 @@ function run!(  # UNTESTED
         new_daf = FilesDaf(joinpath(sharpening_round.directory, name), "w"; name),
         name,
     )
-    sharpen_round!(;  # NOJET
+    sharpen_round!(;
         sharp_daf,
         prev_daf = sharpening_round.previous_daf,
         score_daf = sharpening_round.score_daf,

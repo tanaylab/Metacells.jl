@@ -480,6 +480,7 @@
     full_daf::DafWriter,
     focus_daf::DafWriter,
     max_redundant_fold::Real = ```0.5```,
+    packed::Maybe{Bool} = ```nothing```,
     overwrite::Bool = ```false```,
 )::Nothing
 </code>
@@ -520,7 +521,13 @@
 <code>full_daf
 </code> is typically a chain of the prepared metacells and the gene masks, with a writable repository on top to hold the skeleton genes. If 
 <code>focus_daf
-</code> rests on the repository of gene masks, the masks are not copied into it.
+</code> rests on the repository of gene masks, the masks are not copied into it. The 
+<code>packed
+</code> is passed to 
+<a href="focus.html#Metacells.Focus.copy_focus_metacells_data!">
+<code>copy_focus_metacells_data!
+</code>
+</a>.
 </p>
 <p>
 <strong>Full

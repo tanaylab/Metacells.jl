@@ -316,15 +316,20 @@ end
         full_daf::DafReader,
         focus_daf::DafWriter,
         excluded_contract::Contract,
+        packed::Maybe{Bool} = $(DEFAULT.packed),
     )::Nothing
 
 Copy the data of the `full_daf` into the `focus_daf`, restricted to the focus metacells and cells that
 [`compute_focus_metacells!`](@ref) chose. Data the `focus_daf` already has is kept. This includes the focus skeleton
-genes mask, and the gene masks if the `focus_daf` rests on their repository.
+genes mask, and the gene masks if the `focus_daf` rests on their repository. Each matrix is copied only in the layouts
+the `full_daf` stores.
 
 The outputs of the `excluded_contract` are not copied. These are typically the outputs of the computations that are
 redone for the focus metacells, because they depend on which metacells there are (e.g., the marker genes). Both layouts
 of an excluded matrix are excluded.
+
+If `packed` is non-`nothing`, it decides whether the copied data is packed. Otherwise each copy keeps the packing of its
+source (see `copy_all!`).
 
 # Full
 
@@ -346,6 +351,7 @@ $(CONTRACT2)
     full_daf::DafReader,
     focus_daf::DafWriter,
     excluded_contract::Contract,
+    packed::Maybe{Bool} = nothing,
 )::Nothing
     view_data = Pair[VIEW_ALL_DATA...]
     for (key, (expectation, _, _)) in something(excluded_contract.data, [])
@@ -357,7 +363,13 @@ $(CONTRACT2)
             end
         end
     end
-    copy_all!(; source = viewer(full_daf; data = view_data), destination = focus_daf, insist = false)
+    copy_all!(;
+        source = viewer(full_daf; data = view_data),
+        destination = focus_daf,
+        insist = false,
+        relayout = false,
+        packed,
+    )
     return nothing
 end
 

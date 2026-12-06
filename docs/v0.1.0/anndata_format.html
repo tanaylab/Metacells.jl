@@ -291,6 +291,7 @@
     min_sparse_saving_fraction::AbstractFloat = ```0.25```,
     overwrite::Bool = ```false```,
     insist::Bool = ```false```,
+    packed::Maybe{Bool} = ```nothing```,
 )::Maybe{AbstractVector{&lt;:AbstractString}}
 </code>
 </pre>
@@ -332,8 +333,10 @@
 <code>min_sparse_saving_fraction
 </code>, 
 <code>overwrite
-</code>, and 
+</code>, 
 <code>insist
+</code> and 
+<code>packed
 </code> have their usual meaning from 
 <code>Daf
 </code>&#39;s copying functions.
@@ -524,6 +527,7 @@
     min_sparse_saving_fraction::AbstractFloat = ```0.25```,
     overwrite::Bool = ```false```,
     insist::Bool = ```false```,
+    packed::Maybe{Bool} = ```nothing```,
 )::Nothing
 </code>
 </pre>

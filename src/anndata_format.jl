@@ -134,6 +134,7 @@ const METACELL_SQUARE_DATA =
         min_sparse_saving_fraction::AbstractFloat = $(DEFAULT.min_sparse_saving_fraction),
         overwrite::Bool = $(DEFAULT.overwrite),
         insist::Bool = $(DEFAULT.insist),
+        packed::Maybe{Bool} = $(DEFAULT.packed),
     )::Maybe{AbstractVector{<:AbstractString}}
 
 Returns the `metacell_name` per cell of the `h5ad`, or `nothing` if it has none. That is not imported - which metacell a
@@ -152,7 +153,7 @@ properties that exist only for clean cells and/or genes. Or, you can skip copyin
 the clean data into the base cells repository, though this is less recommended as you are needlessly discarding data
 that may prove to be useful later.
 
-The `bestify`, `min_sparse_saving_fraction`, `overwrite`, and `insist` have their usual meaning from `Daf`'s
+The `bestify`, `min_sparse_saving_fraction`, `overwrite`, `insist` and `packed` have their usual meaning from `Daf`'s
 copying functions.
 
 When copying, we apply the following general rules:
@@ -212,6 +213,7 @@ Per-cell:
     min_sparse_saving_fraction::AbstractFloat = function_default(copy_matrix!, :min_sparse_saving_fraction),
     overwrite::Bool = false,
     insist::Bool = false,
+    packed::Maybe{Bool} = nothing,
 )::Maybe{AbstractVector{<:AbstractString}}
     if ensembl_property !== nothing
         ensembl_key = ("gene", ensembl_property)
@@ -239,6 +241,7 @@ Per-cell:
         min_sparse_saving_fraction,
         overwrite,
         insist,
+        packed,
     )
     import_vectors_data(
         daf,
@@ -250,6 +253,7 @@ Per-cell:
         min_sparse_saving_fraction,
         overwrite,
         insist,
+        packed,
     )
 
     import_matrices_data(
@@ -263,6 +267,7 @@ Per-cell:
         min_sparse_saving_fraction,
         overwrite,
         insist,
+        packed,
     )
     import_matrices_data(
         daf,
@@ -275,6 +280,7 @@ Per-cell:
         min_sparse_saving_fraction,
         overwrite,
         insist,
+        packed,
     )
 
     return get_vector(cells_daf, "cell", "metacell_name"; default = nothing)
@@ -290,6 +296,7 @@ end
         min_sparse_saving_fraction::AbstractFloat = $(DEFAULT.min_sparse_saving_fraction),
         overwrite::Bool = $(DEFAULT.overwrite),
         insist::Bool = $(DEFAULT.insist),
+        packed::Maybe{Bool} = $(DEFAULT.packed),
     )::Nothing
 
 Import an `AnnData` based metacells dataset into a destination `daf` data set. It is expected that you have first
@@ -350,13 +357,14 @@ Per-metacell-per-metacell:
     min_sparse_saving_fraction::AbstractFloat = function_default(copy_matrix!, :min_sparse_saving_fraction),
     overwrite::Bool = false,
     insist::Bool = false,
+    packed::Maybe{Bool} = nothing,
 )::Nothing
     metacells_daf = anndata_as_daf(metacells_h5ad; name = "metacells", obs_is = "metacell", var_is = "gene", X_is = "X")
 
     copy_axis!(; destination = daf, source = metacells_daf, axis = "metacell", overwrite, insist)
     copy_axis!(; destination = daf, source = metacells_daf, axis = "gene", overwrite, insist)
 
-    copy_metacells_of_cells(daf, cells_h5ad; bestify, overwrite, insist)
+    copy_metacells_of_cells(daf, cells_h5ad; bestify, overwrite, insist, packed)
 
     import_scalars_data(daf, metacells_daf; copy_data, overwrite, insist)
 
@@ -370,6 +378,7 @@ Per-metacell-per-metacell:
         min_sparse_saving_fraction,
         overwrite,
         insist,
+        packed,
     )
     import_vectors_data(
         daf,
@@ -381,6 +390,7 @@ Per-metacell-per-metacell:
         min_sparse_saving_fraction,
         overwrite,
         insist,
+        packed,
     )
 
     import_matrices_data(
@@ -394,6 +404,7 @@ Per-metacell-per-metacell:
         min_sparse_saving_fraction,
         overwrite,
         insist,
+        packed,
     )
     import_matrices_data(
         daf,
@@ -406,6 +417,7 @@ Per-metacell-per-metacell:
         min_sparse_saving_fraction,
         overwrite,
         insist,
+        packed,
     )
 
     import_matrices_data(
@@ -419,6 +431,7 @@ Per-metacell-per-metacell:
         min_sparse_saving_fraction,
         overwrite,
         insist,
+        packed,
     )
 
     return nothing
@@ -599,6 +612,7 @@ function import_vectors_data(
     min_sparse_saving_fraction::AbstractFloat,
     overwrite::Bool,
     insist::Bool,
+    packed::Maybe{Bool},
 )::Nothing
     for vector_name in vectors_set(source, axis)
         data = nothing
@@ -681,6 +695,7 @@ function import_vectors_data(
             min_sparse_saving_fraction,
             overwrite,
             insist,
+            packed,
         )
     end
 
@@ -698,6 +713,7 @@ function import_matrices_data(
     min_sparse_saving_fraction::AbstractFloat,
     overwrite::Bool,
     insist::Bool,
+    packed::Maybe{Bool},
 )::Nothing
     for matrix_name in matrices_set(source, rows_axis, columns_axis; relayout = false)
         data = nothing
@@ -769,6 +785,7 @@ function import_matrices_data(
             overwrite,
             insist,
             relayout,
+            packed,
         )
     end
 
@@ -787,6 +804,7 @@ function copy_metacells_of_cells(
     bestify::Bool,
     overwrite::Bool,
     insist::Bool,
+    packed::Maybe{Bool},
 )::Nothing
     cells_adata = flame_timed("readh5ad") do
         return readh5ad(cells_h5ad)  # NOJET
@@ -836,7 +854,7 @@ function copy_metacells_of_cells(
         end
 
         @debug "copy cell vector: $(vector) to: $(rename)" _group = :mcs_details
-        set_vector!(daf, "cell", rename, data; overwrite)
+        set_vector!(daf, "cell", rename, data; overwrite, packed)
     end
 
     if overwrite || insist || !has_vector(daf, "cell", "is_base_outlier")

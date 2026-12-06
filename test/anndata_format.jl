@@ -177,6 +177,35 @@ nested_test("anndata_format") do
                     ensembl_property = "gene_ids",
                 )
             end
+
+            # With a 1 KB threshold, a gene column of the UMIs of 512 cells (2 KB) clears it.
+            nested_test("packed") do
+                many_cells_h5ad = "$(directory)/many_cells.h5ad"
+                many_cells = MemoryDaf(; name = "many_cells!")
+                add_axis!(many_cells, "obs", ["C$(index)" for index in 1:512])
+                add_axis!(many_cells, "var", ["G1", "G2", "G3"])
+                set_matrix!(many_cells, "obs", "var", "X", ones(Int32, 512, 3); relayout = true)
+                daf_as_anndata(many_cells; h5ad = many_cells_h5ad)
+                saved_target = DataAxesFormats.PackedFormat.DAF_PACKED_TARGET_CHUNK_KB
+                try
+                    DataAxesFormats.PackedFormat.DAF_PACKED_TARGET_CHUNK_KB = 1
+
+                    nested_test("default") do
+                        files = FilesDaf("$(directory)/flat", "w"; name = "flat!")
+                        @test import_cells_h5ad!(files; cells_h5ad = many_cells_h5ad) === nothing
+                        @test !matrix_metadata(files, "cell", "gene", "UMIs").is_packed
+                    end
+
+                    nested_test("true") do
+                        files = FilesDaf("$(directory)/packed", "w"; name = "packed!")
+                        @test import_cells_h5ad!(files; cells_h5ad = many_cells_h5ad, packed = true) === nothing
+                        @test matrix_metadata(files, "cell", "gene", "UMIs").is_packed
+                        @test get_matrix(files, "cell", "gene", "UMIs"; relayout = false) == ones(UInt32, 512, 3)
+                    end
+                finally
+                    DataAxesFormats.PackedFormat.DAF_PACKED_TARGET_CHUNK_KB = saved_target
+                end
+            end
         end
 
         metacells_h5ad = "$(directory)/metacells.h5ad"
