@@ -848,12 +848,13 @@ $(CONTRACT2)
     overwrite::Bool = false,
 )::Nothing
     knn_graph = umap_knn_graph(daf, n_neighbors)
+    options = (; metric = :precomputed, min_dist, n_neighbors)
     result = with_global_rng(rng) do
         if prev_daf === nothing
-            return UMAP.fit(knn_graph, 2; metric = :precomputed, min_dist, n_neighbors)
+            return UMAP.fit(knn_graph, 2; options...)
         else
             init = PriorInitialization(compute_prior_position_per_metacell(; daf, prev_daf, rng))  # UNTESTED
-            return UMAP.fit(knn_graph, 2; metric = :precomputed, min_dist, n_neighbors, init, n_epochs = 200)  # UNTESTED
+            return UMAP.fit(knn_graph, 2; options..., init, n_epochs = 200)  # UNTESTED
         end
     end
     set_vector!(daf, "metacell", "umap_x", Float32[point[1] for point in result.embedding]; overwrite)

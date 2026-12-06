@@ -542,8 +542,8 @@ $(CONTRACT)
     # The distances use `log2(1 + fraction / regularization)`. This differs from `log2(fraction + regularization)` by
     # the same constant for every entry, so the Euclidean distances are the same, but zero fractions stay zero. Each
     # cell's column is read through a view of the pertinent marker rows, so the work for a cell is proportional to its
-    # non-zero UMIs of these markers. The squared distance to a block is `|cell|² + |block|² - 2 cell · block`; the
-    # `|cell|²` term is the same for all blocks, so it is skipped when picking the closest block.
+    # non-zero UMIs of these markers. The squared distance to a block is `|cell|^2 + |block|^2 - 2 dot(cell, block)`.
+    # The `|cell|^2` term is the same for all blocks, so it is skipped when picking the closest block.
     UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs").array
     require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
     UMIs_per_pertinent_marker_per_cell = view(UMIs_per_gene_per_cell, indices_of_pertinent_markers, :)
@@ -602,7 +602,10 @@ $(CONTRACT)
 end
 
 """
-    compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
+    compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block!(
+        daf::DafWriter;
+        overwrite::Bool = false,
+    )::Nothing
 
 Compute and set [`matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block`](@ref).
 $(CONTRACT)
@@ -650,7 +653,10 @@ $(CONTRACT)
 end
 
 """
-    compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_metacell_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
+    compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_metacell_per_block!(
+        daf::DafWriter;
+        overwrite::Bool = false,
+    )::Nothing
 
 Compute and set [`matrix_of_confusion_by_closest_by_pertinent_markers_per_metacell_per_block`](@ref).
 $(CONTRACT)
@@ -2050,7 +2056,10 @@ end
 # repositories share the cell axis (the kernel then reads the base blocks positionally, which is cheaper); otherwise
 # maps each of the other repository's cells to its base block by name (the other cells being a subset of the base
 # cells).
-function base_block_index_per_other_cell(base_daf::DafReader, other_daf::DafReader)::Maybe{Vector{<:Integer}}  # UNTESTED
+function base_block_index_per_other_cell(  # UNTESTED
+    base_daf::DafReader,
+    other_daf::DafReader,
+)::Maybe{Vector{<:Integer}}
     if is_equal_array(axis_vector(base_daf, "cell"), axis_vector(other_daf, "cell"))
         return nothing
     end
@@ -2799,7 +2808,10 @@ end
 # A cell counts when it has a metacell in both repositories, and it counts for every base block whose neighborhood
 # holds the base block the cell is in - so the neighborhoods overlapping means a cell counts for several of them, as it
 # does for the correlation these numbers accompany.
-function base_neighborhood_cells_of_base_blocks(base_daf::DafReader, other_daf::DafReader)::BaseNeighborhoodCells  # UNTESTED
+function base_neighborhood_cells_of_base_blocks(  # UNTESTED
+    base_daf::DafReader,
+    other_daf::DafReader,
+)::BaseNeighborhoodCells
     n_blocks = axis_length(other_daf, "block")
     n_base_blocks = axis_length(base_daf, "block")
 

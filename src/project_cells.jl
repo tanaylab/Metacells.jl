@@ -183,7 +183,7 @@ the cell's own UMIs from the metacell's UMIs. Its z-score is its [`vector_of_met
 instead of the z-score of its distance.
 
 Each cell is projected on its own, reading only its own column of the query's `UMIs`. The cells are read in a single
-pass over the gene × cell layout.
+pass over the gene x cell layout.
 
 The provisional block is picked using the log (base 2) of the expression of the marker genes, using the
 `gene_fraction_regularization` to handle zero fractions. Unlike other fold factors, this does not require each gene to
@@ -500,7 +500,7 @@ function load_projection_atlas(;  # UNTESTED
 
     # As in `compute_vector_of_block_closest_by_pertinent_markers_per_cell!`: the distances use
     # `log2(1 + fraction / regularization)`, so zero fractions stay zero and each query cell's work is proportional to
-    # its non-zero UMIs, and the `|cell|²` term of the squared distance is skipped as it is the same for all blocks.
+    # its non-zero UMIs, and the `|cell|^2` term of the squared distance is skipped as it is the same for all blocks.
     linear_fraction_per_block_per_pertinent_marker =
         atlas_daf["@ block @ gene [ is_marker & ! is_lateral ] :: linear_fraction"].array
     shifted_log_linear_fraction_per_block_per_pertinent_marker =
@@ -1158,7 +1158,9 @@ $(CONTRACT2)
     end
     @debug (
         "Mean correlation of $(qualifier) pertinent marker genes between cells and their projected metacells: " *
-        "$(mean(correlation_between_cells_and_projected_metacells_per_query_gene[index_in_query_per_common_pertinent_marker]))"
+        "$(mean(correlation_between_cells_and_projected_metacells_per_query_gene[
+            index_in_query_per_common_pertinent_marker
+        ]))"
     ) _group = :mcs_results
 
     return nothing
