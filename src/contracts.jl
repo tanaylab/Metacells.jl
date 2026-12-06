@@ -153,6 +153,8 @@ using TanayLabUtilities
 
 # The whole matrix `name` of the `rows_axis` and `columns_axis` of the `daf`, which its contract says must be stored
 # sparse (the `UMIs` of the cells, the knn distances of the metacells). Any other storage is an error naming the matrix.
+# The callers read the columns of groups (e.g. of the cells of each block), so a memory-mapped matrix is first read in
+# its order.
 function get_sparse_matrix(
     daf::DafReader,
     rows_axis::AbstractString,
@@ -161,6 +163,7 @@ function get_sparse_matrix(
 )::SparseMatrixCSC
     matrix = plain_array(get_matrix(daf, rows_axis, columns_axis, name))
     require_sparse_matrix(daf, rows_axis, columns_axis, name, matrix)
+    touch_mapped_pages(matrix)
     return matrix
 end
 
