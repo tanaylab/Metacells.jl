@@ -55,16 +55,14 @@ using ..AnalyzeGenes
 using ..Defaults
 using ..Contracts
 
-import ..AnalyzeCells.cell_group_membership_from_block_neighborhoods
 import ..AnalyzeCells.fill_dense_column!
-import ..AnalyzeCells.sparse_cell_reference_correlation_per_gene_per_group!
+import ..AnalyzeCells.n_neighborhood_cells_per_target_block
 import ..AnalyzeGenes.compute_is_marker_per_region_per_gene
 import ..AnalyzeGenes.fill_vector_of_is_correlated_with_skeleton_per_gene!
 import ..AnalyzeGenes.is_significant_UMIs
 import ..AnalyzeGenes.significant_fold
 import ..AnalyzeMetacells.new_log_linear_fraction_per_skeleton_per_metacell
 import ..ComputeBlocks.fill_centroid_per_skeleton!
-import ..Contracts.get_sparse_matrix
 import ..Contracts.require_sparse_matrix
 
 # Needed because of JET:
@@ -1987,8 +1985,8 @@ $(CONTRACT)
     # Only marker genes are correlated (the neighborhood-marker means use a subset); zero for non-marker genes.
     indices_of_included_genes = get_query(daf, "@ gene [ is_marker ] : index").array
 
-    sparse_UMIs_per_cell_per_gene = get_sparse_matrix(daf, "cell", "gene", "UMIs")
-    UMIs_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "UMIs")
+    UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs").array
+    UMIs_per_gene_per_metacell = get_matrix(daf, "gene", "metacell", "UMIs").array
 
     total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
@@ -2010,10 +2008,10 @@ $(CONTRACT)
         correlation_per_gene_per_block,
         own_block_index_per_cell,
         is_in_neighborhood_per_other_block_per_base_block,
-        sparse_UMIs_per_cell_per_gene,
+        UMIs_per_gene_per_cell,
         total_UMIs_per_cell,
         metacell_index_per_cell,
-        UMIs_per_metacell_per_gene,
+        UMIs_per_gene_per_metacell,
         total_UMIs_per_metacell,
         indices_of_included_genes,
         gene_fraction_regularization;
@@ -2085,9 +2083,9 @@ function correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_
     base_daf::DafReader,
     metacell_index_per_cell::AbstractVector{<:Integer},
     total_UMIs_per_cell::AbstractVector{<:Integer},
-    sparse_UMIs_per_cell_per_gene::SparseMatrixCSC{<:Integer},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
     total_UMIs_per_metacell::AbstractVector{<:Integer},
-    UMIs_per_metacell_per_gene::AbstractMatrix{<:Integer},
+    UMIs_per_gene_per_metacell::AbstractMatrix{<:Integer},
     punctuate::Bool,
     gene_fraction_regularization::AbstractFloat,
     base_block_index_per_cell::Maybe{AbstractVector{<:Integer}} = nothing,
@@ -2116,74 +2114,51 @@ function correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_
     @assert length(metacell_index_per_cell) == n_cells
     @assert length(total_UMIs_per_cell) == n_cells
 
-    # Both kernels below walk the gene columns of the cell UMIs, rather than reading `[cell, gene]` element by element.
+    # Each base block's neighborhood is a union of whole base blocks, so both kernels accumulate the Pearson sufficient
+    # statistics per base block once, and combine each base block's neighborhood base blocks.
+    own_block_index_per_cell = own_block_indices(base_block_index_per_cell, metacell_index_per_cell)
+    correlation_per_gene_per_base_block = zeros(Float32, n_genes, n_base_blocks)
     if !punctuate && is_punctuated_per_cell === nothing
-        # Projected metacells are never the cell's own (no leave-one-out), so each metacell's log expression fraction is
-        # constant per metacell. Use the sparse gene-parallel kernel - walk each gene's cell column once and fold the
-        # zero-UMI background in closed form - instead of the dense per-block gather below (which the punctuated case,
-        # whose per-cell leave-one-out makes the fraction vary per cell, still needs).
-        is_participating_per_cell = (metacell_index_per_cell .> 0) .& (base_block_index_per_cell .> 0)
-        is_member_per_base_block_per_cell = cell_group_membership_from_block_neighborhoods(
-            base_block_index_per_cell,
-            is_in_neighborhood_per_other_block_per_base_block,
-            is_participating_per_cell,
-        )
-        correlation_per_gene_per_base_block = zeros(Float32, n_genes, n_base_blocks)
-        sparse_cell_reference_correlation_per_gene_per_group!(
+        # Projected metacells are never the cell's own (no leave-one-out), so each metacell's log fraction of a gene is
+        # the same for all its cells.
+        own_block_reference_correlation_per_gene_per_block!(
             correlation_per_gene_per_base_block,
-            is_member_per_base_block_per_cell,
-            sparse_UMIs_per_cell_per_gene,
+            own_block_index_per_cell,
+            is_in_neighborhood_per_other_block_per_base_block,
+            UMIs_per_gene_per_cell,
             total_UMIs_per_cell,
             metacell_index_per_cell,
-            UMIs_per_metacell_per_gene,
+            UMIs_per_gene_per_metacell,
             total_UMIs_per_metacell,
             indices_of_included_genes,
             indices_of_included_genes,
             gene_fraction_regularization;
             name = "correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block",
         )
-        n_participating_cells_per_base_block = Vector{Int}(vec(sum(is_member_per_base_block_per_cell; dims = 2)))
-        return (correlation_per_gene_per_base_block, n_participating_cells_per_base_block)
+    else
+        # With `is_punctuated_per_cell`, leave-one-out is applied only to the flagged cells (members of their projected
+        # metacell); the rest use the full metacell.
+        own_block_punctuated_correlation_per_gene_per_block!(
+            correlation_per_gene_per_base_block,
+            own_block_index_per_cell,
+            is_in_neighborhood_per_other_block_per_base_block,
+            UMIs_per_gene_per_cell,
+            total_UMIs_per_cell,
+            metacell_index_per_cell,
+            UMIs_per_gene_per_metacell,
+            total_UMIs_per_metacell,
+            indices_of_included_genes,
+            gene_fraction_regularization;
+            is_punctuated_per_cell,
+            name = "correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block",
+        )
     end
-
-    # Punctuated: leave-one-out makes each cell's metacell log fraction vary per cell, so the constant-per-metacell
-    # background collapse above does not apply. Each cell's `x`, `y` are per-(cell, gene) and each base block's
-    # neighborhood is a union of whole base blocks, so `own_block_punctuated_correlation_per_gene_per_block!`
-    # accumulates the Pearson sufficient statistics per base block once and combines each target's neighborhood base
-    # blocks - exact, and far cheaper than the dense per-block gather. With `is_punctuated_per_cell`, leave-one-out is
-    # applied only to the flagged cells (members of their projected metacell); the rest use the full metacell.
-    own_block_index_per_cell = own_block_indices(base_block_index_per_cell, metacell_index_per_cell)
-    correlation_per_gene_per_base_block = zeros(Float32, n_genes, n_base_blocks)
-    own_block_punctuated_correlation_per_gene_per_block!(
-        correlation_per_gene_per_base_block,
-        own_block_index_per_cell,
-        is_in_neighborhood_per_other_block_per_base_block,
-        sparse_UMIs_per_cell_per_gene,
-        total_UMIs_per_cell,
-        metacell_index_per_cell,
-        UMIs_per_metacell_per_gene,
-        total_UMIs_per_metacell,
-        indices_of_included_genes,
-        gene_fraction_regularization;
-        is_punctuated_per_cell,
-        name = "correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block",
-    )
 
     # Each base block's participating cell count, combined over its neighborhood base blocks (gene independent).
-    n_cells_per_own_block = zeros(Int, n_base_blocks)
-    for cell in 1:n_cells
-        if own_block_index_per_cell[cell] > 0
-            n_cells_per_own_block[own_block_index_per_cell[cell]] += 1
-        end
-    end
-    n_participating_cells_per_base_block = zeros(Int, n_base_blocks)
-    for base_block_index in 1:n_base_blocks
-        for own_block in 1:n_base_blocks
-            if is_in_neighborhood_per_other_block_per_base_block[own_block, base_block_index]
-                n_participating_cells_per_base_block[base_block_index] += n_cells_per_own_block[own_block]
-            end
-        end
-    end
+    n_participating_cells_per_base_block = n_neighborhood_cells_per_target_block(
+        own_block_index_per_cell,
+        is_in_neighborhood_per_other_block_per_base_block,
+    )
 
     return (correlation_per_gene_per_base_block, n_participating_cells_per_base_block)
 end
@@ -2355,17 +2330,17 @@ $(CONTRACT2)
     metacell_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : index").array
     total_UMIs_per_cell = plain_array(get_vector(other_daf, "cell", "total_UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(other_daf, "metacell", "total_UMIs"))
-    sparse_UMIs_per_cell_per_gene = get_sparse_matrix(other_daf, "cell", "gene", "UMIs")
-    UMIs_per_metacell_per_gene = get_matrix(other_daf, "metacell", "gene", "UMIs")
+    UMIs_per_gene_per_cell = get_matrix(other_daf, "gene", "cell", "UMIs").array
+    UMIs_per_gene_per_metacell = get_matrix(other_daf, "gene", "metacell", "UMIs").array
 
     correlation_per_gene_per_base_block, n_participating_cells_per_base_block =
         correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_base_block(;
             base_daf,
             metacell_index_per_cell,
             total_UMIs_per_cell,
-            sparse_UMIs_per_cell_per_gene,
+            UMIs_per_gene_per_cell,
             total_UMIs_per_metacell,
-            UMIs_per_metacell_per_gene,
+            UMIs_per_gene_per_metacell,
             punctuate = true,
             gene_fraction_regularization,
             base_block_index_per_cell,
@@ -3024,17 +2999,17 @@ $(CONTRACT2)
 
     total_UMIs_per_cell = plain_array(get_vector(other_daf, "cell", "total_UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(other_daf, "metacell", "total_UMIs"))
-    sparse_UMIs_per_cell_per_gene = get_sparse_matrix(other_daf, "cell", "gene", "UMIs")
-    UMIs_per_metacell_per_gene = get_matrix(other_daf, "metacell", "gene", "UMIs")
+    UMIs_per_gene_per_cell = get_matrix(other_daf, "gene", "cell", "UMIs").array
+    UMIs_per_gene_per_metacell = get_matrix(other_daf, "gene", "metacell", "UMIs").array
 
     correlation_per_gene_per_base_block, n_participating_cells_per_base_block =
         correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_base_block(;
             base_daf,
             metacell_index_per_cell,
             total_UMIs_per_cell,
-            sparse_UMIs_per_cell_per_gene,
+            UMIs_per_gene_per_cell,
             total_UMIs_per_metacell,
-            UMIs_per_metacell_per_gene,
+            UMIs_per_gene_per_metacell,
             punctuate = false,
             gene_fraction_regularization,
             base_block_index_per_cell,
@@ -3183,17 +3158,17 @@ $(CONTRACT2)
 
     total_UMIs_per_cell = plain_array(get_vector(other_daf, "cell", "total_UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(other_daf, "metacell", "total_UMIs"))
-    sparse_UMIs_per_cell_per_gene = get_sparse_matrix(other_daf, "cell", "gene", "UMIs")
-    UMIs_per_metacell_per_gene = get_matrix(other_daf, "metacell", "gene", "UMIs")
+    UMIs_per_gene_per_cell = get_matrix(other_daf, "gene", "cell", "UMIs").array
+    UMIs_per_gene_per_metacell = get_matrix(other_daf, "gene", "metacell", "UMIs").array
 
     correlation_per_gene_per_base_block, n_participating_cells_per_base_block =
         correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_base_block(;
             base_daf,
             metacell_index_per_cell,
             total_UMIs_per_cell,
-            sparse_UMIs_per_cell_per_gene,
+            UMIs_per_gene_per_cell,
             total_UMIs_per_metacell,
-            UMIs_per_metacell_per_gene,
+            UMIs_per_gene_per_metacell,
             punctuate = false,
             gene_fraction_regularization,
             base_block_index_per_cell,

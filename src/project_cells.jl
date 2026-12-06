@@ -23,13 +23,11 @@ using ..Contracts
 using ..Defaults
 using ..SharpenMetacells
 
-import Metacells.AnalyzeCells.cell_group_membership_from_block_neighborhoods
 import Metacells.AnalyzeCells.fill_dense_column!
-import Metacells.AnalyzeCells.sparse_cell_reference_correlation_per_gene_per_group!
+import Metacells.AnalyzeCells.n_neighborhood_cells_per_target_block
 import Metacells.AnalyzeModules.compute_std_fraction_regularization_per_block
 import Metacells.AnalyzeModules.floored_distance_variance
 import Metacells.AnalyzeModules.regularized_module_z_score
-import Metacells.Contracts.get_sparse_matrix
 import Metacells.Contracts.require_sparse_matrix
 import Metacells.SharpenMetacells.collect_total_found_modules
 import Metacells.SharpenMetacells.is_outlier_fold
@@ -1100,40 +1098,32 @@ $(CONTRACT2)
 
     indices_of_included_query_cells = query_daf["@ cell [ ! is_excluded ] : index"].array
 
-    sparse_UMIs_per_query_cell_per_gene = get_sparse_matrix(query_daf, "cell", "gene", "UMIs")
+    UMIs_per_gene_per_query_cell = get_matrix(query_daf, "gene", "cell", "UMIs").array
     total_UMIs_per_query_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
 
     projected_metacell_per_query_cell = plain_array(get_vector(query_daf, "cell", "projected_metacell"))
     atlas_metacell_index_per_query_cell =
         axis_indices(atlas_daf, "metacell", projected_metacell_per_query_cell; allow_empty = true, allow_missing = true)
 
-    UMIs_per_atlas_metacell_per_gene = get_matrix(atlas_daf, "metacell", "gene", "UMIs")
+    UMIs_per_atlas_gene_per_atlas_metacell = get_matrix(atlas_daf, "gene", "metacell", "UMIs").array
     total_UMIs_per_atlas_metacell = plain_array(get_vector(atlas_daf, "metacell", "total_UMIs"))
 
-    # All included query cells form a single group, each mapped to its projected atlas metacell (cells without one do
-    # not participate); the sparse kernel then correlates each gene over these cells against their projected metacells.
+    # All included query cells form a single block, each mapped to its projected atlas metacell (cells without one do
+    # not participate); the kernel then correlates each gene over these cells against their projected metacells.
     n_query_cells = axis_length(query_daf, "cell")
-    is_participating_per_query_cell = falses(n_query_cells)
-    is_participating_per_query_cell[indices_of_included_query_cells] .= true
-    is_participating_per_query_cell .&= atlas_metacell_index_per_query_cell .> 0
-    participating_query_cell_indices = findall(is_participating_per_query_cell)
-    is_member_per_group_per_query_cell = sparse(
-        ones(Int32, length(participating_query_cell_indices)),
-        participating_query_cell_indices,
-        trues(length(participating_query_cell_indices)),
-        1,
-        n_query_cells,
-    )
+    own_block_index_per_query_cell = zeros(Int, n_query_cells)
+    own_block_index_per_query_cell[indices_of_included_query_cells] .= 1
 
     correlation_between_cells_and_projected_metacells_per_query_gene_per_group = zeros(Float32, n_genes_in_query, 1)
 
-    sparse_cell_reference_correlation_per_gene_per_group!(
+    own_block_reference_correlation_per_gene_per_block!(
         correlation_between_cells_and_projected_metacells_per_query_gene_per_group,
-        is_member_per_group_per_query_cell,
-        sparse_UMIs_per_query_cell_per_gene,
+        own_block_index_per_query_cell,
+        trues(1, 1),
+        UMIs_per_gene_per_query_cell,
         total_UMIs_per_query_cell,
         atlas_metacell_index_per_query_cell,
-        UMIs_per_atlas_metacell_per_gene,
+        UMIs_per_atlas_gene_per_atlas_metacell,
         total_UMIs_per_atlas_metacell,
         indices_of_common_included_query_genes,
         indices_of_common_included_atlas_genes,
@@ -1258,7 +1248,7 @@ $(CONTRACT2)
     indices_of_common_included_atlas_genes = axis_indices(atlas_daf, "gene", common_included_genes)
     indices_of_common_included_query_genes = axis_indices(query_daf, "gene", common_included_genes)
 
-    sparse_UMIs_per_query_cell_per_gene = get_sparse_matrix(query_daf, "cell", "gene", "UMIs")
+    UMIs_per_gene_per_query_cell = get_matrix(query_daf, "gene", "cell", "UMIs").array
     total_UMIs_per_query_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
 
     projected_metacell_per_query_cell = plain_array(get_vector(query_daf, "cell", "projected_metacell"))
@@ -1269,7 +1259,7 @@ $(CONTRACT2)
     atlas_block_index_per_query_cell =
         axis_indices(atlas_daf, "block", projected_block_per_query_cell; allow_empty = true, allow_missing = true)
 
-    UMIs_per_atlas_metacell_per_gene = get_matrix(atlas_daf, "metacell", "gene", "UMIs")
+    UMIs_per_atlas_gene_per_atlas_metacell = get_matrix(atlas_daf, "gene", "metacell", "UMIs").array
     total_UMIs_per_atlas_metacell = plain_array(get_vector(atlas_daf, "metacell", "total_UMIs"))
 
     is_lateral_per_atlas_gene = plain_array(get_vector(atlas_daf, "gene", "is_lateral"))
@@ -1339,30 +1329,31 @@ $(CONTRACT2)
     end
 
     # Correlate each query gene's expression across each atlas block's neighborhood query cells against those cells'
-    # projected metacells, filling the (gene, block) matrix. Each query cell (in the atlas block it projected onto)
-    # belongs to the neighborhoods (groups) of the atlas blocks whose neighborhood includes that block; a cell without a
-    # projected metacell or block participates in no group.
-    is_participating_per_query_cell =
-        (atlas_block_index_per_query_cell .> 0) .& (atlas_metacell_index_per_query_cell .> 0)
-    is_member_per_atlas_block_per_query_cell = cell_group_membership_from_block_neighborhoods(
-        atlas_block_index_per_query_cell,
+    # projected metacells, filling the (gene, block) matrix. Each query cell's own block is the atlas block it projected
+    # onto, so it is in the neighborhoods of the atlas blocks whose neighborhood includes that block; a cell without a
+    # projected metacell or block participates in none.
+    own_block_index_per_query_cell = Int[
+        atlas_metacell_index > 0 ? atlas_block_index : 0 for (atlas_block_index, atlas_metacell_index) in
+        zip(atlas_block_index_per_query_cell, atlas_metacell_index_per_query_cell)
+    ]
+    n_neighborhood_query_cells_per_atlas_block = n_neighborhood_cells_per_target_block(
+        own_block_index_per_query_cell,
         is_in_neighborhood_per_other_block_per_base_block,
-        is_participating_per_query_cell,
     )
-    n_neighborhood_query_cells_per_atlas_block = vec(sum(is_member_per_atlas_block_per_query_cell; dims = 2))
 
-    sparse_cell_reference_correlation_per_gene_per_group!(
+    own_block_reference_correlation_per_gene_per_block!(
         correlation_between_neighborhood_query_cells_and_projected_metacells_per_query_gene_per_atlas_block,
-        is_member_per_atlas_block_per_query_cell,
-        sparse_UMIs_per_query_cell_per_gene,
+        own_block_index_per_query_cell,
+        is_in_neighborhood_per_other_block_per_base_block,
+        UMIs_per_gene_per_query_cell,
         total_UMIs_per_query_cell,
         atlas_metacell_index_per_query_cell,
-        UMIs_per_atlas_metacell_per_gene,
+        UMIs_per_atlas_gene_per_atlas_metacell,
         total_UMIs_per_atlas_metacell,
         indices_of_common_included_query_genes,
         indices_of_common_included_atlas_genes,
         gene_fraction_regularization;
-        min_group_cells = min_neighborhood_query_cells,
+        min_block_cells = min_neighborhood_query_cells,
         name = "correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block",
     )
 

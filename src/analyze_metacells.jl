@@ -396,108 +396,27 @@ $(CONTRACT)
 
     # Only marker genes are correlated (every consumer uses a subset of the markers); zero for non-marker genes.
     index_per_included_gene = get_query(daf, "@ gene [ is_marker ] : index").array
-    n_included_genes = length(index_per_included_gene)
 
-    indices_of_grouped_cells = get_query(daf, "@ cell [ metacell ] : index").array
-    @assert issorted(indices_of_grouped_cells; lt = <=)
-    n_grouped_cells = length(indices_of_grouped_cells)
+    # The grouped cells form a single block, each correlated against its own metacell without its own UMIs.
+    metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
+    own_block_index_per_cell = Int[metacell_index > 0 ? 1 : 0 for metacell_index in metacell_index_per_cell]
 
-    sparse_UMIs_per_cell_per_gene = get_sparse_matrix(daf, "cell", "gene", "UMIs")
-    UMIs_per_metacell_reader_per_worker =
-        new_column_reader_per_worker(get_matrix(daf, "metacell", "gene", "UMIs"); n_positions = n_included_genes)
-
-    total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
-    total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
-    total_UMIs_per_grouped_cell = total_UMIs_per_cell[indices_of_grouped_cells]
-
-    metacell_index_per_grouped_cell = daf["@ cell : metacell ?? : index"].array
-
-    total_punctuated_metacell_UMIs_per_grouped_cell =
-        total_UMIs_per_metacell[metacell_index_per_grouped_cell] .- total_UMIs_per_grouped_cell
-    @assert all(>(0), total_punctuated_metacell_UMIs_per_grouped_cell)  # Each metacell has other cells.
-
-    correlation_between_cells_and_punctuated_metacells_per_gene = zeros(Float32, n_genes)
-
-    n_workers = max_worker_id(n_included_genes)
-    gene_UMIs_per_metacell_per_worker = undef_vectors_per_worker(Float32, length(total_UMIs_per_metacell), n_workers)
-    gene_cell_log_fraction_per_grouped_cell_per_worker = undef_vectors_per_worker(Float32, n_grouped_cells, n_workers)
-    gene_punctuated_metacell_log_fraction_per_grouped_cell_per_worker =
-        undef_vectors_per_worker(Float32, n_grouped_cells, n_workers)
-
-    parallel_loop_wo_rng(
-        1:n_included_genes;
-        progress = DebugProgress(
-            n_included_genes;
-            group = :mcs_loops,
-            desc = "correlation_between_cells_and_punctuated_metacells_per_gene",
-        ),
-        progress_chunk = 100,
-    ) do included_gene_position
-        worker_id = current_worker_id(included_gene_position, n_included_genes)
-        gene_index = index_per_included_gene[included_gene_position]
-
-        gene_cell_log_fraction_per_grouped_cell = gene_cell_log_fraction_per_grouped_cell_per_worker[worker_id]
-        gene_punctuated_metacell_log_fraction_per_grouped_cell =
-            gene_punctuated_metacell_log_fraction_per_grouped_cell_per_worker[worker_id]
-
-        # Gather this gene's cell UMIs (CSC column walk) into the cell buffer; all-zero => correlation 0.
-        any_grouped_cell_UMIs = gather_sparse_column_at_sorted_rows!(
-            gene_cell_log_fraction_per_grouped_cell,
-            sparse_UMIs_per_cell_per_gene,
-            gene_index,
-            indices_of_grouped_cells,
-        )
-        if !any_grouped_cell_UMIs
-            return nothing
-        end
-
-        gene_UMIs_per_metacell = gene_UMIs_per_metacell_per_worker[worker_id]
-        fill_dense_column!(
-            gene_UMIs_per_metacell,
-            read_column(UMIs_per_metacell_reader_per_worker[worker_id], gene_index),
-        )
-
-        all_zero_grouped_punctuated_metacell_UMIs = true
-        for grouped_cell_position in 1:n_grouped_cells
-            metacell_index = metacell_index_per_grouped_cell[grouped_cell_position]
-            if gene_UMIs_per_metacell[metacell_index] > gene_cell_log_fraction_per_grouped_cell[grouped_cell_position]
-                all_zero_grouped_punctuated_metacell_UMIs = false
-                break
-            end
-        end
-        if all_zero_grouped_punctuated_metacell_UMIs
-            return nothing  # UNTESTED
-        end
-
-        # `gene_cell_log_fraction` holds the gathered cell UMIs; derive the punctuated metacell from the metacell total.
-        for grouped_cell_position in 1:n_grouped_cells
-            metacell_index = metacell_index_per_grouped_cell[grouped_cell_position]
-            gene_punctuated_metacell_log_fraction_per_grouped_cell[grouped_cell_position] =
-                gene_UMIs_per_metacell[metacell_index] - gene_cell_log_fraction_per_grouped_cell[grouped_cell_position]
-        end
-        @check_turbo_vector(gene_cell_log_fraction_per_grouped_cell)
-        @check_turbo_vector(total_UMIs_per_grouped_cell)
-        @check_turbo_vector(gene_punctuated_metacell_log_fraction_per_grouped_cell)
-        @check_turbo_vector(total_punctuated_metacell_UMIs_per_grouped_cell)
-        @turbo for grouped_cell_position in 1:n_grouped_cells
-            gene_cell_log_fraction_per_grouped_cell[grouped_cell_position] = log2(
-                gene_cell_log_fraction_per_grouped_cell[grouped_cell_position] /
-                total_UMIs_per_grouped_cell[grouped_cell_position] + gene_fraction_regularization,
-            )
-            gene_punctuated_metacell_log_fraction_per_grouped_cell[grouped_cell_position] = log2(
-                gene_punctuated_metacell_log_fraction_per_grouped_cell[grouped_cell_position] /
-                total_punctuated_metacell_UMIs_per_grouped_cell[grouped_cell_position] +
-                gene_fraction_regularization,
-            )
-        end
-
-        correlation_between_cells_and_punctuated_metacells_per_gene[gene_index] = zero_cor_between_vectors(
-            gene_cell_log_fraction_per_grouped_cell,
-            gene_punctuated_metacell_log_fraction_per_grouped_cell,
-        )
-
-        return nothing
-    end
+    correlation_between_cells_and_punctuated_metacells_per_gene_per_block = zeros(Float32, n_genes, 1)
+    own_block_punctuated_correlation_per_gene_per_block!(
+        correlation_between_cells_and_punctuated_metacells_per_gene_per_block,
+        own_block_index_per_cell,
+        trues(1, 1),
+        get_matrix(daf, "gene", "cell", "UMIs").array,
+        plain_array(get_vector(daf, "cell", "total_UMIs")),
+        metacell_index_per_cell,
+        get_matrix(daf, "gene", "metacell", "UMIs").array,
+        plain_array(get_vector(daf, "metacell", "total_UMIs")),
+        index_per_included_gene,
+        gene_fraction_regularization;
+        name = "correlation_between_cells_and_punctuated_metacells_per_gene",
+    )
+    correlation_between_cells_and_punctuated_metacells_per_gene =
+        vec(correlation_between_cells_and_punctuated_metacells_per_gene_per_block)
 
     set_vector!(
         daf,
@@ -564,118 +483,33 @@ $(CONTRACT)
 
     # Only marker genes are correlated (every consumer uses a subset of the markers); zero for non-marker genes.
     index_per_included_gene = get_query(daf, "@ gene [ is_marker ] : index").array
-    n_included_genes = length(index_per_included_gene)
 
-    # The cells which were projected onto some metacell; one which was not is correlated with nothing.
+    # The cells which were projected onto some metacell form a single block; one which was not is correlated with
+    # nothing. Where a cell was projected onto the metacell it belongs to, its own UMIs are what have to come out; where
+    # it was projected elsewhere, it is not a part of that metacell to begin with.
     projected_metacell_per_cell = plain_array(get_vector(daf, "cell", "projected_metacell"))
     metacell_per_cell = plain_array(get_vector(daf, "cell", "metacell"))
-    indices_of_grouped_cells = findall(!isempty, projected_metacell_per_cell)
-    @assert issorted(indices_of_grouped_cells; lt = <=)
-    n_grouped_cells = length(indices_of_grouped_cells)
+    projected_metacell_index_per_cell = axis_indices(daf, "metacell", projected_metacell_per_cell; allow_empty = true)
+    own_block_index_per_cell = Int[metacell_index > 0 ? 1 : 0 for metacell_index in projected_metacell_index_per_cell]
+    is_punctuated_per_cell = metacell_per_cell .== projected_metacell_per_cell
 
-    projected_metacell_index_per_grouped_cell =
-        axis_indices(daf, "metacell", projected_metacell_per_cell[indices_of_grouped_cells])
-
-    # Where a cell was projected onto the metacell it belongs to, its own UMIs are what have to come out; where it was
-    # projected elsewhere, it is not a part of that metacell to begin with.
-    is_punctuated_per_grouped_cell =
-        metacell_per_cell[indices_of_grouped_cells] .== projected_metacell_per_cell[indices_of_grouped_cells]
-
-    sparse_UMIs_per_cell_per_gene = get_sparse_matrix(daf, "cell", "gene", "UMIs")
-    UMIs_per_metacell_reader_per_worker =
-        new_column_reader_per_worker(get_matrix(daf, "metacell", "gene", "UMIs"); n_positions = n_included_genes)
-
-    total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
-    total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
-    total_UMIs_per_grouped_cell = total_UMIs_per_cell[indices_of_grouped_cells]
-
-    total_projected_metacell_UMIs_per_grouped_cell =
-        total_UMIs_per_metacell[projected_metacell_index_per_grouped_cell] .-
-        total_UMIs_per_grouped_cell .* is_punctuated_per_grouped_cell
-    @assert all(>(0), total_projected_metacell_UMIs_per_grouped_cell)  # Each metacell has other cells.
-
-    correlation_between_cells_and_projected_punctuated_metacells_per_gene = zeros(Float32, n_genes)
-
-    n_workers = max_worker_id(n_included_genes)
-    gene_UMIs_per_metacell_per_worker = undef_vectors_per_worker(Float32, length(total_UMIs_per_metacell), n_workers)
-    gene_cell_log_fraction_per_grouped_cell_per_worker = undef_vectors_per_worker(Float32, n_grouped_cells, n_workers)
-    gene_projected_metacell_log_fraction_per_grouped_cell_per_worker =
-        undef_vectors_per_worker(Float32, n_grouped_cells, n_workers)
-
-    parallel_loop_wo_rng(
-        1:n_included_genes;
-        progress = DebugProgress(
-            n_included_genes;
-            group = :mcs_loops,
-            desc = "correlation_between_cells_and_projected_punctuated_metacells_per_gene",
-        ),
-        progress_chunk = 100,
-    ) do included_gene_position
-        worker_id = current_worker_id(included_gene_position, n_included_genes)
-        gene_index = index_per_included_gene[included_gene_position]
-
-        gene_cell_log_fraction_per_grouped_cell = gene_cell_log_fraction_per_grouped_cell_per_worker[worker_id]
-        gene_projected_metacell_log_fraction_per_grouped_cell =
-            gene_projected_metacell_log_fraction_per_grouped_cell_per_worker[worker_id]
-
-        # Gather this gene's cell UMIs (CSC column walk) into the cell buffer; all-zero => correlation 0.
-        any_grouped_cell_UMIs = gather_sparse_column_at_sorted_rows!(
-            gene_cell_log_fraction_per_grouped_cell,
-            sparse_UMIs_per_cell_per_gene,
-            gene_index,
-            indices_of_grouped_cells,
-        )
-        if !any_grouped_cell_UMIs
-            return nothing
-        end
-
-        gene_UMIs_per_metacell = gene_UMIs_per_metacell_per_worker[worker_id]
-        fill_dense_column!(
-            gene_UMIs_per_metacell,
-            read_column(UMIs_per_metacell_reader_per_worker[worker_id], gene_index),
-        )
-
-        # `gene_cell_log_fraction` holds the gathered cell UMIs; derive the projected metacell from its total, taking
-        # the cell out of it only where the cell is a part of it.
-        all_zero_grouped_projected_metacell_UMIs = true
-        for grouped_cell_position in 1:n_grouped_cells
-            metacell_index = projected_metacell_index_per_grouped_cell[grouped_cell_position]
-            metacell_UMIs = gene_UMIs_per_metacell[metacell_index]
-            if is_punctuated_per_grouped_cell[grouped_cell_position]
-                metacell_UMIs -= gene_cell_log_fraction_per_grouped_cell[grouped_cell_position]
-            end
-            gene_projected_metacell_log_fraction_per_grouped_cell[grouped_cell_position] = metacell_UMIs
-            if metacell_UMIs > 0
-                all_zero_grouped_projected_metacell_UMIs = false
-            end
-        end
-        if all_zero_grouped_projected_metacell_UMIs
-            return nothing
-        end
-
-        @check_turbo_vector(gene_cell_log_fraction_per_grouped_cell)
-        @check_turbo_vector(total_UMIs_per_grouped_cell)
-        @check_turbo_vector(gene_projected_metacell_log_fraction_per_grouped_cell)
-        @check_turbo_vector(total_projected_metacell_UMIs_per_grouped_cell)
-        @turbo for grouped_cell_position in 1:n_grouped_cells
-            gene_cell_log_fraction_per_grouped_cell[grouped_cell_position] = log2(
-                gene_cell_log_fraction_per_grouped_cell[grouped_cell_position] /
-                total_UMIs_per_grouped_cell[grouped_cell_position] + gene_fraction_regularization,
-            )
-            gene_projected_metacell_log_fraction_per_grouped_cell[grouped_cell_position] = log2(
-                gene_projected_metacell_log_fraction_per_grouped_cell[grouped_cell_position] /
-                total_projected_metacell_UMIs_per_grouped_cell[grouped_cell_position] +
-                gene_fraction_regularization,
-            )
-        end
-
-        correlation_between_cells_and_projected_punctuated_metacells_per_gene[gene_index] = zero_cor_between_vectors(
-            gene_cell_log_fraction_per_grouped_cell,
-            gene_projected_metacell_log_fraction_per_grouped_cell,
-        )
-
-        return nothing
-    end
+    correlation_between_cells_and_projected_punctuated_metacells_per_gene_per_block = zeros(Float32, n_genes, 1)
+    own_block_punctuated_correlation_per_gene_per_block!(
+        correlation_between_cells_and_projected_punctuated_metacells_per_gene_per_block,
+        own_block_index_per_cell,
+        trues(1, 1),
+        get_matrix(daf, "gene", "cell", "UMIs").array,
+        plain_array(get_vector(daf, "cell", "total_UMIs")),
+        projected_metacell_index_per_cell,
+        get_matrix(daf, "gene", "metacell", "UMIs").array,
+        plain_array(get_vector(daf, "metacell", "total_UMIs")),
+        index_per_included_gene,
+        gene_fraction_regularization;
+        is_punctuated_per_cell,
+        name = "correlation_between_cells_and_projected_punctuated_metacells_per_gene",
+    )
+    correlation_between_cells_and_projected_punctuated_metacells_per_gene =
+        vec(correlation_between_cells_and_projected_punctuated_metacells_per_gene_per_block)
 
     set_vector!(
         daf,
