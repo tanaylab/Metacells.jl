@@ -109,7 +109,7 @@ struct DispersionScratches
     normalized_factor_per_cluster_cell::Vector{Float32}
 end
 
-function DispersionScratches(; n_points::Integer, n_modules::Integer)  # UNTESTED
+function DispersionScratches(; n_points::Integer, n_modules::Integer)
     return DispersionScratches(
         Vector{Int}(undef, n_points),
         Vector{Int}(undef, n_points),
@@ -120,7 +120,7 @@ function DispersionScratches(; n_points::Integer, n_modules::Integer)  # UNTESTE
     )
 end
 
-function KmeansSizesBuffers{T}(; n_dims::Integer, max_k::Integer, n_points::Integer) where {T <: AbstractFloat}  # UNTESTED
+function KmeansSizesBuffers{T}(; n_dims::Integer, max_k::Integer, n_points::Integer) where {T <: AbstractFloat}
     return KmeansSizesBuffers{T}(
         Vector{Int}(undef, n_points),         # max_best_assignments
         Vector{Int}(undef, max_k),            # max_best_counts
@@ -2849,8 +2849,9 @@ end
 #     (global gene index per column). It is the union of the pertinent neighborhood markers of the affected prev blocks.
 #   * `pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position][prev_block_index]`:
 #     per (block, prev block), the block's pertinent-marker column for each of the prev block's series genes.
-#   * `block_cell_position_per_point_per_prev_block_per_walkable_block[walkable_position][prev_block_index]`: per (block, prev block), the block's
-#     `block_cell_position`s of the cells in the prev block's neighborhood, in the block's canonical block-cell order.
+#   * `block_cell_position_per_point_per_prev_block_per_walkable_block[walkable_position][prev_block_index]`:
+#     per (block, prev block), the block's `block_cell_position`s of the cells in the prev block's neighborhood, in
+#     the block's canonical block-cell order.
 #     Row indirection for the indirect-gather query.
 function precompute_walkable_indirection(  # UNTESTED
     walkable_block_indices::AbstractVector{<:Integer},
@@ -2986,7 +2987,7 @@ function compute_block_indirection(;  # UNTESTED
 end
 
 # Copy all fields and the active-range data from source to target.
-function copy_solution!(target::KmeansSolution{T}, source::KmeansSolution{T})::Nothing where {T <: AbstractFloat}  # UNTESTED
+function copy_solution!(target::KmeansSolution{T}, source::KmeansSolution{T})::Nothing where {T <: AbstractFloat}
     @assert source.is_filled
     target.is_filled = true
     target.n_dims = source.n_dims
@@ -3005,7 +3006,7 @@ function copy_solution!(target::KmeansSolution{T}, source::KmeansSolution{T})::N
 end
 
 # Recompute weight_per_cluster from the active assignments.
-function compute_weight_per_cluster!(solution::KmeansSolution, weight_per_point::AbstractVector{<:Real})::Nothing  # UNTESTED
+function compute_weight_per_cluster!(solution::KmeansSolution, weight_per_point::AbstractVector{<:Real})::Nothing
     @views fill!(solution.weight_per_cluster[1:solution.k], 0.0)
     @inbounds for point_index in eachindex(weight_per_point)
         cluster_index = solution.assignments[point_index]
@@ -3017,7 +3018,7 @@ end
 # Recompute the maximal cells_dispersion (across the dispersion context's found modules) for a single cluster and store
 # it in solution.cells_dispersion_per_cluster. `dispersion_scratches` is the per-call scratch the caller obtained from
 # the `Channel{DispersionScratches}` pool (held for the duration of this call and released by the caller).
-function compute_cluster_dispersion!(  # UNTESTED
+function compute_cluster_dispersion!(
     solution::KmeansSolution,
     cluster_index::Integer,
     dispersion_scratches::DispersionScratches,
@@ -3091,7 +3092,7 @@ end
 # from the `DispersionScratches` pool); unchanged clusters copy their dispersion from the reference. The
 # change-detection sweep is serial and writes to a locally-allocated `is_changed_per_cluster` (small `BitVector`); the
 # `BitVector` is read-only inside the parallel inner tasks.
-function compute_changed_dispersions!(  # UNTESTED
+function compute_changed_dispersions!(
     solution::KmeansSolution,
     reference_assignments::AbstractVector{<:Integer},
     reference_cells_dispersion_per_cluster::AbstractVector{<:AbstractFloat},
@@ -3103,8 +3104,8 @@ function compute_changed_dispersions!(  # UNTESTED
         new_cluster = solution.assignments[point_index]
         old_cluster = reference_assignments[point_index]
         if new_cluster != old_cluster
-            is_changed_per_cluster[new_cluster] = true
-            is_changed_per_cluster[old_cluster] = true
+            is_changed_per_cluster[new_cluster] = true  # UNTESTED
+            is_changed_per_cluster[old_cluster] = true  # UNTESTED
         end
     end
     parallel_loop_wo_rng(
@@ -3114,11 +3115,16 @@ function compute_changed_dispersions!(  # UNTESTED
         name = "compute_changed_dispersions",
     ) do cluster_index
         if is_changed_per_cluster[cluster_index]
-            dispersion_scratches = take!(dispersion_scratches_pool)
-            try
-                compute_cluster_dispersion!(solution, cluster_index, dispersion_scratches, dispersion_context)
+            dispersion_scratches = take!(dispersion_scratches_pool)  # UNTESTED
+            try  # UNTESTED
+                compute_cluster_dispersion!(  # UNTESTED
+                    solution,
+                    cluster_index,
+                    dispersion_scratches,
+                    dispersion_context,
+                )
             finally
-                put!(dispersion_scratches_pool, dispersion_scratches)
+                put!(dispersion_scratches_pool, dispersion_scratches)  # UNTESTED
             end
         else
             solution.cells_dispersion_per_cluster[cluster_index] = reference_cells_dispersion_per_cluster[cluster_index]
@@ -3129,7 +3135,7 @@ function compute_changed_dispersions!(  # UNTESTED
 end
 
 # Fill `variable_per_block_cell_per_pertinent_marker` and `is_active_per_block_cell` with `candidate`'s punctuated
-# cluster-mean log-fractions over the walkable block's cells × pertinent markers; cells in single-cell or
+# cluster-mean log-fractions over the walkable block's cells x pertinent markers; cells in single-cell or
 # zero-punctuated-total clusters are masked off and their variable values zeroed. Uses `delta_context`'s per-worker
 # cluster-aggregate scratches and reads the walkable block's UMIs out of the pre-filled per-walkable sparse
 # `UMI_per_pertinent_marker_per_block_cell` cache (a column per block cell) - no scattered indexing into the global UMI
@@ -3278,7 +3284,7 @@ function query_delta_correlation_from_scratches(delta_context::DeltaCorrelationC
     return delta
 end
 
-function update_size_statistics!(  # UNTESTED
+function update_size_statistics!(
     solution::KmeansSolution,
     min_cluster_size::Real,
     max_cluster_size::Real,
@@ -3293,14 +3299,14 @@ function update_size_statistics!(  # UNTESTED
     @inbounds for cluster_index in 1:solution.k
         if solution.counts[cluster_index] < min_cluster_size ||
            solution.weight_per_cluster[cluster_index] < min_cluster_weight
-            n_too_small += 1
+            n_too_small += 1  # UNTESTED
         end
         if solution.counts[cluster_index] > max_cluster_size
             n_too_large += 1
         end
         max_dispersion = solution.cells_dispersion_per_cluster[cluster_index]
         if max_dispersion < dispersion_context.min_cells_dispersion
-            n_too_tight += 1
+            n_too_tight += 1  # UNTESTED
         end
         if max_dispersion > dispersion_context.max_cells_dispersion
             n_too_wide += 1
@@ -3324,7 +3330,7 @@ end
 # Split a single cluster into two using a 2-cluster kmeans on its points. Replaces the split cluster's center with one
 # sub-center, appends the other at a fresh last position (incrementing `candidate_solution.k`), reassigns the points,
 # and updates the counts of both sub-clusters.
-function split_one_cluster!(  # UNTESTED
+function split_one_cluster!(
     candidate_solution::KmeansSolution{T},
     old_cluster_index::Integer,
     values_of_points::AbstractMatrix{<:AbstractFloat},
@@ -3391,7 +3397,7 @@ end
 # only when its count and weight are at least twice the respective minimums (so that each half can plausibly clear
 # them), and only when its bit in `is_rejected_for_split_per_cluster` is false. Returns the chosen cluster index in
 # `current_solution`, or 0 if no eligible cluster remains.
-function split_largest_cluster!(  # UNTESTED
+function split_largest_cluster!(
     candidate_solution::KmeansSolution{T},
     current_solution::KmeansSolution{T},
     is_rejected_for_split_per_cluster::AbstractVector{Bool},
@@ -3419,8 +3425,8 @@ function split_largest_cluster!(  # UNTESTED
            current_solution.counts[cluster_index] > target_size &&
            current_solution.counts[cluster_index] >= min_splittable_size &&
            current_solution.weight_per_cluster[cluster_index] >= min_splittable_weight
-            target_cluster = cluster_index
-            target_size = current_solution.counts[cluster_index]
+            target_cluster = cluster_index  # UNTESTED
+            target_size = current_solution.counts[cluster_index]  # UNTESTED
         end
     end
     if target_cluster == 0
@@ -3477,7 +3483,7 @@ end
 # Run kmeans (in rounds), overwrite `rerun_solution` with the result, and if the new solution is perfect push a copy
 # into `perfect_candidates`. Every K-means run by the Phase 1 walk flows through here, so this is the single point
 # that collects perfect candidates for the block's `SolutionCandidates`.
-function rerun_kmeans!(  # UNTESTED
+function rerun_kmeans!(
     rerun_solution::KmeansSolution{T},
     perfect_candidates::Vector{SolutionCandidate},
     values_of_points::AbstractMatrix{<:AbstractFloat},
@@ -3619,7 +3625,7 @@ end
 # the per-worker max-k buffers), so that the candidate survives subsequent `rerun_kmeans!` overwrites of the working
 # buffers. The solution's too-small clusters are dissolved into the surviving ones, so a candidate never contains a
 # too-small cluster. A perfect solution has none to dissolve; only the imperfect compromise solution does.
-function build_candidate_from_solution(  # UNTESTED
+function build_candidate_from_solution(
     solution::KmeansSolution,
     values_of_points::AbstractMatrix{<:AbstractFloat},
     weight_per_point::AbstractVector{<:Real},
@@ -3644,8 +3650,8 @@ function build_candidate_from_solution(  # UNTESTED
         )
     end
 
-    cluster_index_per_point = copy(@view(solution.assignments[1:n_points]))
-    relocate_dissolved_points!(;
+    cluster_index_per_point = copy(@view(solution.assignments[1:n_points]))  # UNTESTED
+    relocate_dissolved_points!(;  # UNTESTED
         cluster_index_per_point,
         value_per_dim_per_point = values_of_points,
         is_dissolved_per_cluster,
@@ -3653,31 +3659,31 @@ function build_candidate_from_solution(  # UNTESTED
     )
 
     # Renumber the assignments to the surviving clusters, and recompute their sizes and weights.
-    new_cluster_index_per_cluster = zeros(Int, k)
-    n_new_clusters = 0
-    for cluster_index in 1:k
-        if !is_dissolved_per_cluster[cluster_index]
-            n_new_clusters += 1
-            new_cluster_index_per_cluster[cluster_index] = n_new_clusters
+    new_cluster_index_per_cluster = zeros(Int, k)  # UNTESTED
+    n_new_clusters = 0  # UNTESTED
+    for cluster_index in 1:k  # UNTESTED
+        if !is_dissolved_per_cluster[cluster_index]  # UNTESTED
+            n_new_clusters += 1  # UNTESTED
+            new_cluster_index_per_cluster[cluster_index] = n_new_clusters  # UNTESTED
         end
     end
 
-    counts = zeros(Int, n_new_clusters)
-    weight_per_cluster = zeros(Float64, n_new_clusters)
-    for point_index in 1:n_points
-        new_cluster_index = new_cluster_index_per_cluster[cluster_index_per_point[point_index]]
-        cluster_index_per_point[point_index] = new_cluster_index
-        counts[new_cluster_index] += 1
-        weight_per_cluster[new_cluster_index] += weight_per_point[point_index]
+    counts = zeros(Int, n_new_clusters)  # UNTESTED
+    weight_per_cluster = zeros(Float64, n_new_clusters)  # UNTESTED
+    for point_index in 1:n_points  # UNTESTED
+        new_cluster_index = new_cluster_index_per_cluster[cluster_index_per_point[point_index]]  # UNTESTED
+        cluster_index_per_point[point_index] = new_cluster_index  # UNTESTED
+        counts[new_cluster_index] += 1  # UNTESTED
+        weight_per_cluster[new_cluster_index] += weight_per_point[point_index]  # UNTESTED
     end
 
-    return SolutionCandidate(n_new_clusters, counts, weight_per_cluster, cluster_index_per_point)
+    return SolutionCandidate(n_new_clusters, counts, weight_per_cluster, cluster_index_per_point)  # UNTESTED
 end
 
 # The clusters to dissolve: the too-small ones, with fewer than `min_cluster_size` points or less than
 # `min_cluster_weight` weight. The last cluster is never dissolved - there would be nowhere to relocate its points to -
 # so if all the clusters are too small, the largest one survives to absorb the rest.
-function pick_dissolved_clusters(  # UNTESTED
+function pick_dissolved_clusters(
     counts::AbstractVector{<:Integer},
     weight_per_cluster::AbstractVector{<:Real},
     min_cluster_size::Real,
@@ -3685,7 +3691,7 @@ function pick_dissolved_clusters(  # UNTESTED
 )::BitVector
     is_dissolved_per_cluster = (counts .< min_cluster_size) .| (weight_per_cluster .< min_cluster_weight)
     if all(is_dissolved_per_cluster)
-        is_dissolved_per_cluster[argmax(counts)] = false
+        is_dissolved_per_cluster[argmax(counts)] = false  # UNTESTED
     end
     return is_dissolved_per_cluster
 end
@@ -3753,7 +3759,7 @@ end
 # it improves further). Terminates naturally once `best_solution` becomes perfect (the next call to
 # `split_largest_cluster!` returns 0 because no cluster is too-large or too-wide) or all candidate clusters have been
 # rejected.
-function walk_split!(  # UNTESTED
+function walk_split!(
     best_solution::KmeansSolution{T},
     current_solution::KmeansSolution{T},
     candidate_solution::KmeansSolution{T},
@@ -3798,6 +3804,8 @@ function walk_split!(  # UNTESTED
 
         if penalty(candidate_solution) < penalty(best_solution)
             copy_solution!(best_solution, candidate_solution)
+            # The split appended a cluster, which isn't rejected.
+            is_rejected_for_split_per_max_cluster[best_solution.k] = false
             if is_perfect(best_solution)
                 push!(
                     perfect_candidates,
@@ -3838,13 +3846,13 @@ function walk_split!(  # UNTESTED
             )
 
             if penalty(current_solution) < penalty(best_solution)
-                copy_solution!(best_solution, current_solution)
+                copy_solution!(best_solution, current_solution)  # UNTESTED
                 # Cluster indices were reshuffled by K-means; rejected mask no longer corresponds.
-                @views fill!(is_rejected_for_split_per_max_cluster[1:best_solution.k], false)
+                @views fill!(is_rejected_for_split_per_max_cluster[1:best_solution.k], false)  # UNTESTED
             end
         else
             # The split did not improve over the unsplit best: revert and mark this cluster rejected.
-            is_rejected_for_split_per_max_cluster[split_cluster_index] = true
+            is_rejected_for_split_per_max_cluster[split_cluster_index] = true  # UNTESTED
         end
     end
     return nothing

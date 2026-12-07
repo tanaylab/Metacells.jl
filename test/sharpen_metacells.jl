@@ -1,13 +1,21 @@
 import Metacells.SharpenMetacells.collect_outlier_certificates
 import Metacells.SharpenMetacells.compute_baseline_metacell_aggregates
 import Metacells.SharpenMetacells.compute_outlier_certificates!
+import Metacells.SharpenMetacells.DispersionContext
+import Metacells.SharpenMetacells.DispersionScratches
 import Metacells.SharpenMetacells.forget_dissolved_metacells!
+import Metacells.SharpenMetacells.KmeansSizesBuffers
+import Metacells.SharpenMetacells.KmeansSolution
 import Metacells.SharpenMetacells.LocalClusters
 import Metacells.SharpenMetacells.new_outlier_certificates_context
 import Metacells.SharpenMetacells.OutlierCertificatesContext
+import Metacells.SharpenMetacells.penalty
 import Metacells.SharpenMetacells.pick_dissolved_metacells
 import Metacells.SharpenMetacells.relocate_dissolved_metacell_cells!
 import Metacells.SharpenMetacells.relocate_dissolved_points!
+import Metacells.SharpenMetacells.rerun_kmeans!
+import Metacells.SharpenMetacells.SolutionCandidate
+import Metacells.SharpenMetacells.walk_split!
 
 nested_test("sharpen_metacells") do
     nested_test("compute_baseline_metacell_aggregates sums totals past 32 bits") do
@@ -181,5 +189,99 @@ nested_test("sharpen_metacells") do
         for field_name in fieldnames(typeof(full_certificates))
             @test getfield(later_certificates, field_name) == getfield(full_certificates, field_name)
         end
+    end
+
+    nested_test("walk_split splits a cluster appended by an accepted split") do
+        # Points 1-40 are a wide blob B, made of two compact halves with different module UMIs. Points 41-80 are a
+        # compact blob A. Splitting the single cluster appends B as cluster 2. That split is accepted, and K-means from
+        # its centers doesn't improve it, so B must still be split, whatever the reject bits held before.
+        rng = MersenneTwister(1)
+        n_points = 80
+        values_of_points = Matrix{Float32}(undef, 2, n_points)
+        module_UMIs_per_found_module_per_block_cell = Matrix{UInt32}(undef, 2, n_points)
+        for point_index in 1:n_points
+            center, module_UMIs = if point_index <= 20
+                (Float32[20, 0], UInt32[190, 10])
+            elseif point_index <= 40
+                (Float32[20, 3], UInt32[10, 190])
+            else
+                (Float32[0, 0], UInt32[100, 100])
+            end
+            values_of_points[:, point_index] .= center .+ 0.1f0 .* randn(rng, Float32, 2)
+            module_UMIs_per_found_module_per_block_cell[:, point_index] .=
+                module_UMIs .+ rand(rng, UInt32(0):UInt32(20), 2)
+        end
+        weight_per_point = fill(1000, n_points)
+        max_k = 6
+        dispersion_context = DispersionContext(;
+            total_UMIs_per_cell = fill(UInt32(1000), n_points),
+            block_cell_indices = collect(1:n_points),
+            module_UMIs_per_found_module_per_block_cell,
+            is_found_per_module = trues(2),
+            normalized_UMIs_quantile = 0.1,
+            min_module_UMIs = 1,
+            min_cells_dispersion = 0.0,
+            max_cells_dispersion = 2.0,
+            min_cluster_size = 5,
+        )
+        sizes_buffers = KmeansSizesBuffers{Float32}(; n_dims = 2, max_k, n_points)
+        sizes_buffers.is_rejected_for_split_per_max_cluster .= true
+        kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(1)
+        put!(kmeans_buffer_pool, KMeansBuffers{Float32}(; n_dims = 2, max_k, n_points, pruning = true))
+        dispersion_scratches_pool = Channel{DispersionScratches}(1)
+        put!(dispersion_scratches_pool, DispersionScratches(; n_points, n_modules = 2))
+        best_solution, current_solution, candidate_solution = [
+            KmeansSolution{Float32}(;
+                is_filled = false,
+                n_dims = 2,
+                n_points,
+                k = 0,
+                n_too_tight = 0,
+                n_too_small = 0,
+                n_too_wide = 0,
+                n_too_large = 0,
+                centers = Matrix{Float32}(undef, 2, max_k),
+                assignments = Vector{Int}(undef, n_points),
+                counts = Vector{Int}(undef, max_k),
+                weight_per_cluster = Vector{Float64}(undef, max_k),
+                cells_dispersion_per_cluster = Vector{Float32}(undef, max_k),
+            ) for _ in 1:3
+        ]
+        perfect_candidates = SolutionCandidate[]
+        rerun_kmeans!(
+            best_solution,
+            perfect_candidates,
+            values_of_points,
+            weight_per_point,
+            nothing,
+            1,
+            5,
+            50,
+            1,
+            2,
+            kmeans_buffer_pool,
+            dispersion_scratches_pool,
+            dispersion_context,
+            rng,
+        )
+        walk_split!(
+            best_solution,
+            current_solution,
+            candidate_solution,
+            perfect_candidates,
+            values_of_points,
+            weight_per_point,
+            max_k,
+            5,
+            50,
+            1,
+            2,
+            sizes_buffers,
+            kmeans_buffer_pool,
+            dispersion_scratches_pool,
+            dispersion_context,
+            rng,
+        )
+        @test penalty(best_solution) == (0, 0, 3)
     end
 end
