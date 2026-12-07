@@ -1,13 +1,17 @@
+import Metacells.SharpenMetacells.chunk_instances
+import Metacells.SharpenMetacells.ChunkedGeneInstances
 import Metacells.SharpenMetacells.collect_outlier_certificates
 import Metacells.SharpenMetacells.compute_baseline_metacell_aggregates
 import Metacells.SharpenMetacells.compute_outlier_certificates!
 import Metacells.SharpenMetacells.DispersionContext
 import Metacells.SharpenMetacells.DispersionScratches
 import Metacells.SharpenMetacells.forget_dissolved_metacells!
+import Metacells.SharpenMetacells.is_outlier_fold
 import Metacells.SharpenMetacells.KmeansSizesBuffers
 import Metacells.SharpenMetacells.KmeansSolution
 import Metacells.SharpenMetacells.LocalClusters
 import Metacells.SharpenMetacells.new_outlier_certificates_context
+import Metacells.SharpenMetacells.outlier_fold
 import Metacells.SharpenMetacells.OutlierCertificatesContext
 import Metacells.SharpenMetacells.penalty
 import Metacells.SharpenMetacells.pick_dissolved_metacells
@@ -123,7 +127,7 @@ nested_test("sharpen_metacells") do
             UMIs_per_gene_per_cell,
             total_UMIs_per_cell,
             min_outlier_fold = 0.5,
-            min_foreign_outlier_fold = 0.5,
+            min_foreign_outlier_fold = 1.0,
             outlier_UMIs_regularization = 1.0,
             outlier_min_significant_UMIs = 1,
         )
@@ -137,6 +141,7 @@ nested_test("sharpen_metacells") do
                 n_sharp_metacells,
                 n_cells = 12,
                 n_genes = 6,
+                max_chunk_instances = 3,
             )
         end
 
@@ -188,6 +193,58 @@ nested_test("sharpen_metacells") do
         @test any(full_certificates.is_outlier_per_cell[7:12])
         for field_name in fieldnames(typeof(full_certificates))
             @test getfield(later_certificates, field_name) == getfield(full_certificates, field_name)
+        end
+
+        # Each cell's certificate, testing every module instance in order, with no chunks.
+        for (sharp_metacell_index, cell_indices) in enumerate(cells_of_sharp_metacells)
+            metacell_block_index = block_index_per_sharp_metacell[sharp_metacell_index]
+            metacell_total_UMIs = sum(total_UMIs_per_cell[cell_indices])
+            for cell_index in cell_indices
+                cell_total_UMIs = total_UMIs_per_cell[cell_index]
+                certificate = ("", "", 0.0f0, UInt32(0))
+                certificate_fold = 0.0
+                for block_index in 1:2, module_index in 1:2
+                    gene_indices = findall(==(module_index), module_index_per_gene_per_block[:, block_index])
+                    module_UMIs = sum(UMIs_per_gene_per_cell[gene_indices, cell_indices])
+                    actual_UMIs = sum(UMIs_per_gene_per_cell[gene_indices, cell_index])
+                    expected_UMIs =
+                        (module_UMIs - actual_UMIs) * (cell_total_UMIs / (metacell_total_UMIs - cell_total_UMIs))
+                    min_fold_ratio = exp2(block_index == metacell_block_index ? 0.5 : 1.0)
+                    if is_outlier_fold(actual_UMIs, expected_UMIs, min_fold_ratio, 1.0, 1)
+                        fold = outlier_fold(; actual_UMIs, expected_UMIs, outlier_UMIs_regularization = 1.0)
+                        if fold > certificate_fold
+                            certificate_fold = fold
+                            certificate =
+                                ("B$(block_index)", "M$(module_index)", Float32(expected_UMIs), UInt32(actual_UMIs))
+                        end
+                    end
+                end
+                @test (
+                    full_certificates.by_prev_block_name_per_cell[cell_index],
+                    full_certificates.by_prev_module_name_per_cell[cell_index],
+                    full_certificates.expected_UMIs_per_cell[cell_index],
+                    full_certificates.actual_UMIs_per_cell[cell_index],
+                ) == certificate
+            end
+        end
+    end
+
+    nested_test("ChunkedGeneInstances") do
+        nested_test("()") do
+            # Chunks of 3 instances, the last of 2. Gene 2 is in no instance.
+            chunked_gene_instances =
+                ChunkedGeneInstances([[1, 3, 4, 5], Int[], [2, 5]]; n_instances = 5, max_chunk_instances = 3)
+            @test chunked_gene_instances.n_chunks == 2
+            @test chunk_instances(chunked_gene_instances, 1) == 1:3
+            @test chunk_instances(chunked_gene_instances, 2) == 4:5
+            @test chunked_gene_instances.offset_in_chunk_per_entry == UInt16[0, 2, 0, 1, 1, 1]
+            @test chunked_gene_instances.first_entry_per_chunk_per_gene == Int32[1 5 5; 3 5 6; 5 5 7]
+        end
+
+        nested_test("empty") do
+            chunked_gene_instances = ChunkedGeneInstances([Int[]]; n_instances = 0)
+            @test chunked_gene_instances.n_chunks == 1
+            @test isempty(chunk_instances(chunked_gene_instances, 1))
         end
     end
 

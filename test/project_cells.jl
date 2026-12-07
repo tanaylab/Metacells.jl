@@ -4,6 +4,7 @@ import Metacells.ProjectCells.ProjectionAtlas
 import Metacells.ProjectCells.is_any_module_fold_deviant
 import Metacells.ProjectCells.projected_metacell_of_query_cell
 import Metacells.ProjectCells.sum_module_UMIs_per_projected_metacell
+import Metacells.SharpenMetacells.ChunkedGeneInstances
 import Metacells.SharpenMetacells.outlier_fold
 
 # Project a query cell with 50 UMIs in each of 2 module genes (100 in total) on an atlas of 2 blocks with 1 found module
@@ -42,7 +43,7 @@ function project_test_query_cell(
         ones(Float32, 4),
         UInt32[1, 2],
         module_UMIs_per_total_found_module_per_metacell,
-        [[1], [2]],
+        ChunkedGeneInstances([[1], [2]]; n_instances = 2, max_chunk_instances = 1),
         total_UMIs_per_metacell,
     )
     return projected_metacell_of_query_cell(
@@ -54,7 +55,7 @@ function project_test_query_cell(
         total_UMIs = 100,
         own_metacell_index,
         own_modules_z_score = 0.0f0,
-        actual_UMIs_per_total_found_module = UInt32[50, 50],
+        actual_UMIs_per_chunk_instance = zeros(UInt32, 1),
         module_UMIs_per_found_module = Vector{UInt32}(undef, 1),
         z_score_per_found_module = Vector{Float32}(undef, 1),
         squared_distance_per_candidate_metacell = Vector{Float64}(undef, 4),
@@ -182,21 +183,35 @@ nested_test("project_cells") do
     nested_test("is_any_module_fold_deviant") do
         rng = MersenneTwister(123)
         n_modules = 1000
+        n_genes = 200
         min_outlier_fold = 2.0
         min_foreign_outlier_fold = 3.0
         outlier_UMIs_regularization = 1.0
         outlier_min_significant_UMIs = 40
         block_index_per_total_found_module = rand(rng, 1:5, n_modules)
+        # Each gene is in up to 20 modules.
+        total_found_module_indices_per_gene =
+            Vector{Int32}[sort!(Int32.(randperm(rng, n_modules)[1:rand(rng, 0:20)])) for _ in 1:n_genes]
         n_deviant_cells = 0
         n_cells = 0
         for is_own in (false, true), trial in 1:200
+            chunked_query_gene_instances = ChunkedGeneInstances(
+                total_found_module_indices_per_gene;
+                n_instances = n_modules,
+                max_chunk_instances = (1, 3, 64, n_modules, 2 * n_modules)[mod1(trial, 5)],
+            )
             scale = 0.001 + 0.01 * rand(rng)
-            module_UMIs_per_total_found_module = UInt32.(rand(rng, 0:20_000, n_modules))
+            gene_index_per_stored = sort!(randperm(rng, n_genes)[1:rand(rng, 0:50)])
+            UMIs_per_stored = UInt32.(rand(rng, 1:10, length(gene_index_per_stored)))
+            actual_UMIs_per_total_found_module = zeros(UInt32, n_modules)
+            for (gene_index, UMIs) in zip(gene_index_per_stored, UMIs_per_stored)
+                actual_UMIs_per_total_found_module[total_found_module_indices_per_gene[gene_index]] .+= UMIs
+            end
             if isodd(trial)
-                actual_UMIs_per_total_found_module = UInt32.(rand(rng, 0:60, n_modules))
+                module_UMIs_per_total_found_module = UInt32.(rand(rng, 0:20_000, n_modules))
             else
                 # Close to the expected UMIs, so the cell isn't deviant.
-                actual_UMIs_per_total_found_module = UInt32.(round.(module_UMIs_per_total_found_module .* scale))
+                module_UMIs_per_total_found_module = UInt32.(round.(actual_UMIs_per_total_found_module ./ scale))
             end
             if is_own
                 module_UMIs_per_total_found_module .+= actual_UMIs_per_total_found_module
@@ -221,8 +236,12 @@ nested_test("project_cells") do
                     outlier_fold(; actual_UMIs, expected_UMIs, outlier_UMIs_regularization) > min_fold
             end
 
+            actual_UMIs_per_chunk_instance = zeros(UInt32, chunked_query_gene_instances.n_chunk_instances)
             @test is_any_module_fold_deviant(;
-                actual_UMIs_per_total_found_module,
+                query_gene_index_per_stored = gene_index_per_stored,
+                UMIs_per_stored,
+                chunked_query_gene_instances,
+                actual_UMIs_per_chunk_instance,
                 module_UMIs_per_total_found_module,
                 block_index_per_total_found_module,
                 metacell_block_index,
@@ -233,6 +252,7 @@ nested_test("project_cells") do
                 outlier_UMIs_regularization,
                 outlier_min_significant_UMIs,
             ) == expected_is_deviant
+            @test all(iszero, actual_UMIs_per_chunk_instance)
             n_deviant_cells += expected_is_deviant
             n_cells += 1
         end

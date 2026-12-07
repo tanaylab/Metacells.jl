@@ -29,6 +29,9 @@ import Metacells.AnalyzeModules.compute_std_fraction_regularization_per_block
 import Metacells.AnalyzeModules.floored_distance_variance
 import Metacells.AnalyzeModules.regularized_module_z_score
 import Metacells.Contracts.require_sparse_matrix
+import Metacells.SharpenMetacells.add_chunk_instance_UMIs!
+import Metacells.SharpenMetacells.chunk_instances
+import Metacells.SharpenMetacells.ChunkedGeneInstances
 import Metacells.SharpenMetacells.collect_total_found_modules
 import Metacells.SharpenMetacells.is_outlier_fold
 
@@ -303,7 +306,6 @@ $(CONTRACT2)
         own_metacells_of_query_cells(; query_daf, atlas_daf, n_query_cells)
 
     n_blocks = length(projection_atlas.squared_norm_per_block)
-    n_total_found_modules = length(projection_atlas.block_index_per_total_found_module)
     max_n_found_modules = maximum(projection_atlas.n_found_modules_per_block)
     n_included_query_cells = length(indices_of_included_query_cells)
     n_workers = max_worker_id(n_included_query_cells)
@@ -315,7 +317,9 @@ $(CONTRACT2)
     squared_distance_per_candidate_metacell_per_worker =
         undef_vectors_per_worker(Float64, max_n_candidate_metacells, n_workers)
     visited_block_indices_per_worker = Vector{Int}[Int[] for _ in 1:n_workers]
-    actual_UMIs_per_total_found_module_per_worker = undef_vectors_per_worker(UInt32, n_total_found_modules, n_workers)
+    actual_UMIs_per_chunk_instance_per_worker = Vector{UInt32}[
+        zeros(UInt32, projection_atlas.chunked_query_gene_instances.n_chunk_instances) for _ in 1:n_workers
+    ]
     is_visited_per_block_per_worker = Vector{Bool}[zeros(Bool, n_blocks) for _ in 1:n_workers]
 
     parallel_foreach_column_wo_rng(
@@ -338,13 +342,6 @@ $(CONTRACT2)
             gene_fraction_regularization,
             score_per_block = score_per_block_per_worker[worker_id],
         )
-        actual_UMIs_per_total_found_module = actual_UMIs_per_total_found_module_per_worker[worker_id]
-        fill_actual_UMIs_per_total_found_module!(
-            actual_UMIs_per_total_found_module,
-            projection_atlas;
-            query_gene_index_per_stored,
-            UMIs_per_stored,
-        )
         metacell_index, distance, is_deviant = projected_metacell_of_query_cell(
             projection_atlas,
             deviance_thresholds;
@@ -354,7 +351,7 @@ $(CONTRACT2)
             total_UMIs,
             own_metacell_index = own_metacell_index_per_query_cell[query_cell_index],
             own_modules_z_score = metacell_modules_z_score_per_query_cell[query_cell_index],
-            actual_UMIs_per_total_found_module,
+            actual_UMIs_per_chunk_instance = actual_UMIs_per_chunk_instance_per_worker[worker_id],
             module_UMIs_per_found_module = module_UMIs_per_found_module_per_worker[worker_id],
             z_score_per_found_module = z_score_per_found_module_per_worker[worker_id],
             squared_distance_per_candidate_metacell = squared_distance_per_candidate_metacell_per_worker[worker_id],
@@ -476,7 +473,7 @@ struct ProjectionAtlas
     block_index_per_total_found_module::Vector{UInt32}
     module_UMIs_per_total_found_module_per_metacell::Matrix{UInt32}
     # The total found modules each query gene is in.
-    total_found_module_indices_per_query_gene::Vector{Vector{Int}}
+    chunked_query_gene_instances::ChunkedGeneInstances
     total_UMIs_per_metacell::Vector{UInt64}
 end
 
@@ -535,7 +532,7 @@ function load_projection_atlas(;  # UNTESTED
     n_total_found_modules = sum(n_found_modules_per_block)
     block_index_per_total_found_module = Vector{UInt32}(undef, n_total_found_modules)
     module_UMIs_per_total_found_module_per_metacell = Matrix{UInt32}(undef, n_total_found_modules, n_metacells)
-    total_found_module_indices_per_query_gene = Vector{Int}[Int[] for _ in 1:n_query_genes]
+    total_found_module_indices_per_query_gene = Vector{Int32}[Int32[] for _ in 1:n_query_genes]
     first_total_found_module_index = 1
 
     found_module_position_per_module = zeros(UInt16, n_modules)
@@ -610,7 +607,7 @@ function load_projection_atlas(;  # UNTESTED
         Vector{Float32}(plain_array(get_vector(atlas_daf, "metacell", "std_euclidean_modules_cells_distance"))),
         block_index_per_total_found_module,
         module_UMIs_per_total_found_module_per_metacell,
-        total_found_module_indices_per_query_gene,
+        ChunkedGeneInstances(total_found_module_indices_per_query_gene; n_instances = n_total_found_modules),
         Vector{UInt64}(plain_array(get_vector(atlas_daf, "metacell", "total_UMIs"))),
     )
 end
@@ -725,25 +722,6 @@ struct DevianceThresholds
     max_modules_z_score::Float64
 end
 
-# Sum the UMIs of a query cell in each of the total found modules.
-function fill_actual_UMIs_per_total_found_module!(  # UNTESTED
-    actual_UMIs_per_total_found_module::AbstractVector{UInt32},
-    projection_atlas::ProjectionAtlas;
-    query_gene_index_per_stored::AbstractVector{<:Integer},
-    UMIs_per_stored::AbstractVector{<:Integer},
-)::Nothing
-    total_found_module_indices_per_query_gene = projection_atlas.total_found_module_indices_per_query_gene
-    actual_UMIs_per_total_found_module .= 0
-    @inbounds for stored_index in eachindex(UMIs_per_stored)
-        UMIs = UMIs_per_stored[stored_index]
-        for total_found_module_index in
-            total_found_module_indices_per_query_gene[query_gene_index_per_stored[stored_index]]
-            actual_UMIs_per_total_found_module[total_found_module_index] += UMIs
-        end
-    end
-    return nothing
-end
-
 # The z-score of the distance of a query cell from a metacell, relative to the distances of the metacell's own cells.
 function distance_modules_z_score(projection_atlas::ProjectionAtlas; metacell_index::Integer, distance::Real)::Float32
     # The metacell's std is also floored at the rounding error of the query cell's own distance.
@@ -770,8 +748,10 @@ function is_deviant_for_metacell(
     metacell_index::Integer,
     modules_z_score::Real,
     is_own::Bool,
+    query_gene_index_per_stored::AbstractVector{<:Integer},
+    UMIs_per_stored::AbstractVector{<:Integer},
     total_UMIs::Integer,
-    actual_UMIs_per_total_found_module::AbstractVector{UInt32},
+    actual_UMIs_per_chunk_instance::AbstractVector{UInt32},
 )::Bool
     if modules_z_score > deviance_thresholds.max_modules_z_score
         return true
@@ -788,7 +768,10 @@ function is_deviant_for_metacell(
     end
 
     return is_any_module_fold_deviant(;
-        actual_UMIs_per_total_found_module,
+        query_gene_index_per_stored,
+        UMIs_per_stored,
+        chunked_query_gene_instances = projection_atlas.chunked_query_gene_instances,
+        actual_UMIs_per_chunk_instance,
         module_UMIs_per_total_found_module = view(
             projection_atlas.module_UMIs_per_total_found_module_per_metacell,
             :,
@@ -820,7 +803,7 @@ function projected_metacell_of_query_cell(
     total_UMIs::Integer,
     own_metacell_index::Integer,
     own_modules_z_score::Real,
-    actual_UMIs_per_total_found_module::Vector{UInt32},
+    actual_UMIs_per_chunk_instance::Vector{UInt32},
     module_UMIs_per_found_module::Vector{UInt32},
     z_score_per_found_module::Vector{Float32},
     squared_distance_per_candidate_metacell::Vector{Float64},
@@ -925,8 +908,10 @@ function projected_metacell_of_query_cell(
                 metacell_index,
                 modules_z_score,
                 is_own,
+                query_gene_index_per_stored,
+                UMIs_per_stored,
                 total_UMIs,
-                actual_UMIs_per_total_found_module,
+                actual_UMIs_per_chunk_instance,
             )
                 return metacell_index, distance, false
             end
@@ -949,9 +934,14 @@ end
 
 # Whether any module flags a query cell as an outlier of a metacell, as `is_outlier_fold` decides for each.
 # The expected UMIs of a module are its UMIs in the metacell, without the cell's own UMIs if `is_own`, times the
-# `scale`.
+# `scale`. The cell's actual UMIs of the modules are summed from its stored genes, one chunk of the
+# `chunked_query_gene_instances` at a time, in the `actual_UMIs_per_chunk_instance`. This buffer is all zeros before and
+# after.
 function is_any_module_fold_deviant(;
-    actual_UMIs_per_total_found_module::AbstractVector{<:Unsigned},
+    query_gene_index_per_stored::AbstractVector{<:Integer},
+    UMIs_per_stored::AbstractVector{<:Integer},
+    chunked_query_gene_instances::ChunkedGeneInstances,
+    actual_UMIs_per_chunk_instance::AbstractVector{UInt32},
     module_UMIs_per_total_found_module::AbstractVector{<:Unsigned},
     block_index_per_total_found_module::AbstractVector{<:Integer},
     metacell_block_index::Integer,
@@ -962,8 +952,8 @@ function is_any_module_fold_deviant(;
     outlier_UMIs_regularization::AbstractFloat,
     outlier_min_significant_UMIs::Integer,
 )::Bool
-    @assert length(module_UMIs_per_total_found_module) == length(actual_UMIs_per_total_found_module)
-    @assert length(block_index_per_total_found_module) == length(actual_UMIs_per_total_found_module)
+    @assert length(block_index_per_total_found_module) == length(module_UMIs_per_total_found_module)
+    @assert chunked_query_gene_instances.n_instances == length(module_UMIs_per_total_found_module)
     own_factor = is_own ? 1.0 : 0.0
     scale = Float64(scale)
     regularization = Float64(outlier_UMIs_regularization)
@@ -972,21 +962,36 @@ function is_any_module_fold_deviant(;
     min_significant_UMIs = Float64(outlier_min_significant_UMIs)
     metacell_block_index = eltype(block_index_per_total_found_module)(metacell_block_index)
 
-    @check_turbo_vector(actual_UMIs_per_total_found_module)
-    @check_turbo_vector(module_UMIs_per_total_found_module)
-    @check_turbo_vector(block_index_per_total_found_module)
     n_flagged_modules = 0
-    @turbo for total_found_module_index in eachindex(actual_UMIs_per_total_found_module)
-        actual_UMIs = Float64(actual_UMIs_per_total_found_module[total_found_module_index])
-        expected_UMIs =
-            (Float64(module_UMIs_per_total_found_module[total_found_module_index]) - own_factor * actual_UMIs) * scale
-        min_fold_ratio = ifelse(
-            block_index_per_total_found_module[total_found_module_index] == metacell_block_index,
-            native_min_fold_ratio,
-            foreign_min_fold_ratio,
+    for chunk_index in 1:(chunked_query_gene_instances.n_chunks)
+        add_chunk_instance_UMIs!(
+            actual_UMIs_per_chunk_instance,
+            chunked_query_gene_instances;
+            chunk_index,
+            gene_index_per_stored = query_gene_index_per_stored,
+            UMIs_per_stored,
         )
-        is_flagged = is_outlier_fold(actual_UMIs, expected_UMIs, min_fold_ratio, regularization, min_significant_UMIs)
-        n_flagged_modules += ifelse(is_flagged, 1, 0)
+
+        total_found_module_indices = chunk_instances(chunked_query_gene_instances, chunk_index)
+        @views actual_UMIs_per_instance = actual_UMIs_per_chunk_instance[1:length(total_found_module_indices)]
+        @views module_UMIs_per_instance = module_UMIs_per_total_found_module[total_found_module_indices]
+        @views block_index_per_instance = block_index_per_total_found_module[total_found_module_indices]
+        @check_turbo_vector(actual_UMIs_per_instance)
+        @check_turbo_vector(module_UMIs_per_instance)
+        @check_turbo_vector(block_index_per_instance)
+        @turbo for instance_position in eachindex(actual_UMIs_per_instance)
+            actual_UMIs = Float64(actual_UMIs_per_instance[instance_position])
+            actual_UMIs_per_instance[instance_position] = UInt32(0)
+            expected_UMIs = (Float64(module_UMIs_per_instance[instance_position]) - own_factor * actual_UMIs) * scale
+            min_fold_ratio = ifelse(
+                block_index_per_instance[instance_position] == metacell_block_index,
+                native_min_fold_ratio,
+                foreign_min_fold_ratio,
+            )
+            is_flagged =
+                is_outlier_fold(actual_UMIs, expected_UMIs, min_fold_ratio, regularization, min_significant_UMIs)
+            n_flagged_modules += ifelse(is_flagged, 1, 0)
+        end
     end
     return n_flagged_modules > 0
 end

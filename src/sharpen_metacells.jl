@@ -1618,16 +1618,107 @@ struct OutlierCertificates
     actual_UMIs_per_cell::Vector{UInt32}
 end
 
+# The most module instances whose UMIs a cell sums at a time when testing it for outliers, or for deviance when
+# projecting it. Their counters take at most 128 KB. On 64 threads (two per core), with the real instances of mouse
+# focus.R0 (5 chunks of 27,993), summing a chunk at a time took 1.21 ns per visit, against 1.29 ns into an array of all
+# the instances.
+const OUTLIER_CHUNK_INSTANCES = 32 * 1024
+
+# The module instances of each gene, split into equal chunks, so a cell sums its UMIs of the instances one chunk at a
+# time. Each gene's entries hold the 0-based offsets of its instances in their chunk, in ascending order of the
+# instances. The entries of a gene in a chunk are from its first entry of the chunk to just before its first entry of
+# the next one.
+struct ChunkedGeneInstances
+    n_instances::Int
+    n_chunks::Int
+    n_chunk_instances::Int
+    offset_in_chunk_per_entry::Vector{UInt16}
+    first_entry_per_chunk_per_gene::Matrix{Int32}
+end
+
+# The `instances_per_gene` (each in ascending order) of `n_instances`, in equal chunks of at most `max_chunk_instances`.
+function ChunkedGeneInstances(
+    instances_per_gene::AbstractVector{<:AbstractVector{<:Integer}};
+    n_instances::Integer,
+    max_chunk_instances::Integer = OUTLIER_CHUNK_INSTANCES,
+)::ChunkedGeneInstances
+    @assert 0 < max_chunk_instances <= typemax(UInt16) + 1
+    n_entries = sum(length, instances_per_gene; init = 0)
+    @assert n_entries < typemax(Int32)
+    n_chunks = max(cld(n_instances, max_chunk_instances), 1)
+    n_chunk_instances = max(cld(n_instances, n_chunks), 1)
+
+    offset_in_chunk_per_entry = Vector{UInt16}(undef, n_entries)
+    first_entry_per_chunk_per_gene = Matrix{Int32}(undef, n_chunks + 1, length(instances_per_gene))
+    n_filled_entries = 0
+    for (gene_index, instances) in enumerate(instances_per_gene)
+        @assert issorted(instances)
+        instance_position = 1
+        for chunk_index in 1:n_chunks
+            first_entry_per_chunk_per_gene[chunk_index, gene_index] = n_filled_entries + 1
+            instance_before_chunk = (chunk_index - 1) * n_chunk_instances
+            last_chunk_instance = min(chunk_index * n_chunk_instances, n_instances)
+            while instance_position <= length(instances) && instances[instance_position] <= last_chunk_instance
+                n_filled_entries += 1
+                offset_in_chunk_per_entry[n_filled_entries] = instances[instance_position] - instance_before_chunk - 1
+                instance_position += 1
+            end
+        end
+        @assert instance_position > length(instances)
+        first_entry_per_chunk_per_gene[n_chunks + 1, gene_index] = n_filled_entries + 1
+    end
+    @assert n_filled_entries == n_entries
+
+    return ChunkedGeneInstances(
+        n_instances,
+        n_chunks,
+        n_chunk_instances,
+        offset_in_chunk_per_entry,
+        first_entry_per_chunk_per_gene,
+    )
+end
+
+# The instances of a chunk of the `chunked_gene_instances`.
+function chunk_instances(chunked_gene_instances::ChunkedGeneInstances, chunk_index::Integer)::UnitRange{Int}
+    n_chunk_instances = chunked_gene_instances.n_chunk_instances
+    return ((chunk_index - 1) * n_chunk_instances + 1):min(
+        chunk_index * n_chunk_instances,
+        chunked_gene_instances.n_instances,
+    )
+end
+
+# Add a cell's UMIs of each stored gene to the actual UMIs of each of the gene's module instances in a chunk, indexed by
+# their offsets in the chunk.
+@inline function add_chunk_instance_UMIs!(
+    actual_UMIs_per_chunk_instance::AbstractVector{UInt32},
+    chunked_gene_instances::ChunkedGeneInstances;
+    chunk_index::Integer,
+    gene_index_per_stored::AbstractVector{<:Integer},
+    UMIs_per_stored::AbstractVector{<:Integer},
+)::Nothing
+    @assert length(UMIs_per_stored) == length(gene_index_per_stored)
+    @assert length(actual_UMIs_per_chunk_instance) >= chunked_gene_instances.n_chunk_instances
+    offset_in_chunk_per_entry = chunked_gene_instances.offset_in_chunk_per_entry
+    first_entry_per_chunk_per_gene = chunked_gene_instances.first_entry_per_chunk_per_gene
+    @inbounds for stored_position in eachindex(gene_index_per_stored)
+        UMIs = UMIs_per_stored[stored_position]
+        gene_index = gene_index_per_stored[stored_position]
+        first_entry = first_entry_per_chunk_per_gene[chunk_index, gene_index]
+        last_entry = first_entry_per_chunk_per_gene[chunk_index + 1, gene_index] - 1
+        for entry_position in first_entry:last_entry
+            actual_UMIs_per_chunk_instance[offset_in_chunk_per_entry[entry_position] + 1] += UMIs
+        end
+    end
+    return nothing
+end
+
 # The state of the outlier detection that `eject_outliers!` keeps between its passes. The found module instances of the
 # previous round, the instances of each gene, and the buffers of each worker don't change while metacells are dissolved.
-# Each metacell keeps its cells and their total UMIs, in ascending order of the total UMIs (equal totals in ascending
-# order of the cells), and its own total UMIs. Each cell keeps the certificate of its metacell's fold test: the module
-# instance (0 for none), and the expected and actual UMIs of the instance's genes.
+# Each metacell keeps its total UMIs. Each cell keeps the certificate of its metacell's fold test: the module instance
+# (0 for none), and the expected and actual UMIs of the instance's genes.
 @kwdef struct OutlierCertificatesContext
     prev_total_modules::TotalFoundModules
-    total_found_module_indices_per_gene::Vector{Vector{Int32}}
-    sorted_cell_indices_per_sharp_metacell::Vector{Vector{Int}}
-    sorted_total_UMIs_per_sharp_metacell::Vector{Vector{Int}}
+    chunked_gene_instances::ChunkedGeneInstances
     total_UMIs_per_sharp_metacell::Vector{UInt64}
     total_found_module_index_per_cell::Vector{Int}
     expected_UMIs_per_cell::Vector{Float32}
@@ -1636,15 +1727,11 @@ end
     touched_genes_per_worker::Vector{Vector{Int32}}
     module_total_UMIs_per_total_found_module_per_worker::Vector{Vector{UInt64}}
     touched_total_found_modules_per_worker::Vector{Vector{Int32}}
-    first_position_per_touched_total_found_module_per_worker::Vector{Vector{Int32}}
-    n_ordered_total_found_modules_per_position_per_worker::Vector{Vector{Int32}}
-    ordered_total_found_modules_per_worker::Vector{Vector{Int32}}
-    actual_UMIs_per_total_found_module_per_worker::Vector{Vector{UInt32}}
-    is_touched_per_total_found_module_per_worker::Vector{BitVector}
-    cell_touched_total_found_modules_per_worker::Vector{Vector{Int32}}
+    actual_UMIs_per_chunk_instance_per_worker::Vector{Vector{UInt32}}
 end
 
-# A context for the outlier detection of `n_sharp_metacells` metacells, none of them tested yet.
+# A context for the outlier detection of `n_sharp_metacells` metacells, none of them tested yet. A cell sums its UMIs of
+# at most `max_chunk_instances` module instances at a time.
 function new_outlier_certificates_context(;
     is_found_per_module_per_block::AbstractMatrix{Bool},
     module_index_per_gene_per_block::AbstractMatrix{<:Integer},
@@ -1653,6 +1740,7 @@ function new_outlier_certificates_context(;
     n_sharp_metacells::Integer,
     n_cells::Integer,
     n_genes::Integer,
+    max_chunk_instances::Integer = OUTLIER_CHUNK_INSTANCES,
 )::OutlierCertificatesContext
     prev_total_modules = collect_total_found_modules(;
         is_found_per_module_per_block,
@@ -1669,14 +1757,17 @@ function new_outlier_certificates_context(;
             push!(total_found_module_indices_per_gene[gene_index], total_found_module_index)
         end
     end
+    chunked_gene_instances = ChunkedGeneInstances(
+        total_found_module_indices_per_gene;
+        n_instances = n_total_found_modules,
+        max_chunk_instances,
+    )
 
     # A later pass tests some of the metacells, so it has no more workers than the first.
     n_workers = max_worker_id(n_sharp_metacells)
     return OutlierCertificatesContext(;
         prev_total_modules,
-        total_found_module_indices_per_gene,
-        sorted_cell_indices_per_sharp_metacell = Vector{Int}[Int[] for _ in 1:n_sharp_metacells],
-        sorted_total_UMIs_per_sharp_metacell = Vector{Int}[Int[] for _ in 1:n_sharp_metacells],
+        chunked_gene_instances,
         total_UMIs_per_sharp_metacell = zeros(UInt64, n_sharp_metacells),
         total_found_module_index_per_cell = zeros(Int, n_cells),
         expected_UMIs_per_cell = zeros(Float32, n_cells),
@@ -1689,19 +1780,8 @@ function new_outlier_certificates_context(;
         touched_total_found_modules_per_worker = Vector{Int32}[
             Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers
         ],
-        first_position_per_touched_total_found_module_per_worker = Vector{Int32}[
-            Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers
-        ],
-        n_ordered_total_found_modules_per_position_per_worker = Vector{Int32}[Int32[] for _ in 1:n_workers],
-        ordered_total_found_modules_per_worker = Vector{Int32}[
-            Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers
-        ],
-        actual_UMIs_per_total_found_module_per_worker = Vector{UInt32}[
-            zeros(UInt32, n_total_found_modules) for _ in 1:n_workers
-        ],
-        is_touched_per_total_found_module_per_worker = BitVector[falses(n_total_found_modules) for _ in 1:n_workers],
-        cell_touched_total_found_modules_per_worker = Vector{Int32}[
-            Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers
+        actual_UMIs_per_chunk_instance_per_worker = Vector{UInt32}[
+            zeros(UInt32, chunked_gene_instances.n_chunk_instances) for _ in 1:n_workers
         ],
     )
 end
@@ -1712,10 +1792,7 @@ function forget_dissolved_metacells!(
     context::OutlierCertificatesContext,
     is_dissolved_per_sharp_metacell::BitVector,
 )::Nothing
-    is_kept_per_sharp_metacell = .!is_dissolved_per_sharp_metacell
-    keepat!(context.sorted_cell_indices_per_sharp_metacell, is_kept_per_sharp_metacell)
-    keepat!(context.sorted_total_UMIs_per_sharp_metacell, is_kept_per_sharp_metacell)
-    keepat!(context.total_UMIs_per_sharp_metacell, is_kept_per_sharp_metacell)
+    keepat!(context.total_UMIs_per_sharp_metacell, .!is_dissolved_per_sharp_metacell)
     return nothing
 end
 
@@ -1732,12 +1809,10 @@ end
 #
 # A metacell's certificates depend only on its cells, so a metacell whose cells didn't change keeps its certificates
 # from an earlier call. The loop is parallel over the metacells. Each metacell sums the UMIs of each module instance
-# over its cells, then tests each of its cells against each instance the cell expresses. A cell with no UMIs of a module
-# can only be an outlier if its metacell has some UMIs of the module, and its expected UMIs grow with its total UMIs. So
-# the cells are visited in ascending order of their total UMIs, and a binary search finds the first cell to test against
-# each instance, using the smaller of the two fold thresholds. A cell's certificate is the instance with its largest
-# fold. Equal folds go to the instance tested first, in a fixed order, so the certificate doesn't depend on the threads
-# or on the order of the metacell's cells.
+# over its cells. Then each of its cells sums its own UMIs of the instances, one chunk of the context's
+# `chunked_gene_instances` at a time, and is tested against every instance of the chunk. A cell's certificate is the
+# instance with its largest fold. Equal folds go to the lowest instance, so the certificate doesn't depend on the
+# threads or on the order of the metacell's cells.
 function compute_outlier_certificates!(
     context::OutlierCertificatesContext;
     cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
@@ -1751,18 +1826,16 @@ function compute_outlier_certificates!(
     outlier_min_significant_UMIs::Integer,
 )::Nothing
     n_tested_sharp_metacells = length(sharp_metacell_indices)
-    prev_total_modules = context.prev_total_modules
-    total_found_module_indices_per_gene = context.total_found_module_indices_per_gene
-    sorted_cell_indices_per_sharp_metacell = context.sorted_cell_indices_per_sharp_metacell
-    sorted_total_UMIs_per_sharp_metacell = context.sorted_total_UMIs_per_sharp_metacell
+    chunked_gene_instances = context.chunked_gene_instances
+    offset_in_chunk_per_entry = chunked_gene_instances.offset_in_chunk_per_entry
+    first_entry_per_chunk_per_gene = chunked_gene_instances.first_entry_per_chunk_per_gene
+    block_index_per_total_found_module = context.prev_total_modules.block_index_per_total_found_module
     total_UMIs_per_sharp_metacell = context.total_UMIs_per_sharp_metacell
     total_found_module_index_per_cell = context.total_found_module_index_per_cell
     expected_UMIs_per_cell = context.expected_UMIs_per_cell
     actual_UMIs_per_cell = context.actual_UMIs_per_cell
 
     # A metacell has at least `min_cells_in_metacell` cells, so each cell has a punctuated baseline to compare against.
-    # The expected UMIs of a cell with no UMIs of a module grow with its total UMIs, so a binary search over the sorted
-    # totals finds the cells that may be outliers.
     for sharp_metacell_index in sharp_metacell_indices
         cell_indices = cells_of_sharp_metacells[sharp_metacell_index]
         @assert length(cell_indices) > 1
@@ -1771,30 +1844,17 @@ function compute_outlier_certificates!(
             metacell_total_UMIs += total_UMIs_per_cell[cell_index]
         end
         total_UMIs_per_sharp_metacell[sharp_metacell_index] = metacell_total_UMIs
-        sorted_cell_indices = sort(cell_indices; by = cell_index -> (total_UMIs_per_cell[cell_index], cell_index))
-        sorted_cell_indices_per_sharp_metacell[sharp_metacell_index] = sorted_cell_indices
-        sorted_total_UMIs_per_sharp_metacell[sharp_metacell_index] = total_UMIs_per_cell[sorted_cell_indices]
-    end
-
-    max_cells_in_metacell = maximum(
-        sharp_metacell_index -> length(cells_of_sharp_metacells[sharp_metacell_index]),
-        sharp_metacell_indices;
-        init = 0,
-    )
-    for n_ordered_total_found_modules_per_position in context.n_ordered_total_found_modules_per_position_per_worker
-        if length(n_ordered_total_found_modules_per_position) <= max_cells_in_metacell
-            resize!(n_ordered_total_found_modules_per_position, max_cells_in_metacell + 1)
-        end
     end
 
     # Weight each metacell by the nonzeros of its cells' columns, so the heaviest metacells are dispatched first for
     # load balance.
-    weight_per_tested_sharp_metacell = map(sharp_metacell_indices) do sharp_metacell_index
-        return sum(
-            cell_index -> length(nzrange(UMIs_per_gene_per_cell, cell_index)),
-            cells_of_sharp_metacells[sharp_metacell_index];
-            init = 0,
-        )
+    weight_per_tested_sharp_metacell = Vector{Int}(undef, n_tested_sharp_metacells)
+    for (tested_position, sharp_metacell_index) in enumerate(sharp_metacell_indices)
+        weight = 0
+        for cell_index in cells_of_sharp_metacells[sharp_metacell_index]
+            weight += length(nzrange(UMIs_per_gene_per_cell, cell_index))
+        end
+        weight_per_tested_sharp_metacell[tested_position] = weight
     end
 
     gene_index_per_stored = rowvals(UMIs_per_gene_per_cell)
@@ -1804,24 +1864,11 @@ function compute_outlier_certificates!(
     touched_genes_per_worker = context.touched_genes_per_worker
     module_total_UMIs_per_total_found_module_per_worker = context.module_total_UMIs_per_total_found_module_per_worker
     touched_total_found_modules_per_worker = context.touched_total_found_modules_per_worker
-    first_position_per_touched_total_found_module_per_worker =
-        context.first_position_per_touched_total_found_module_per_worker
-    n_ordered_total_found_modules_per_position_per_worker =
-        context.n_ordered_total_found_modules_per_position_per_worker
-    ordered_total_found_modules_per_worker = context.ordered_total_found_modules_per_worker
-    actual_UMIs_per_total_found_module_per_worker = context.actual_UMIs_per_total_found_module_per_worker
-    is_touched_per_total_found_module_per_worker = context.is_touched_per_total_found_module_per_worker
-    cell_touched_total_found_modules_per_worker = context.cell_touched_total_found_modules_per_worker
+    actual_UMIs_per_chunk_instance_per_worker = context.actual_UMIs_per_chunk_instance_per_worker
 
     regularization = Float64(outlier_UMIs_regularization)
     native_min_fold_ratio = exp2(Float64(min_outlier_fold))
     foreign_min_fold_ratio = exp2(Float64(min_foreign_outlier_fold))
-
-    # A cell with no UMIs of a module must have at least this many expected UMIs to pass both the fold and the
-    # significance tests.
-    min_zero_cell_expected_UMIs = Float64(
-        max(outlier_min_significant_UMIs, regularization * (min(native_min_fold_ratio, foreign_min_fold_ratio) - 1)),
-    )
 
     parallel_loop_wo_rng(
         1:n_tested_sharp_metacells;
@@ -1839,23 +1886,15 @@ function compute_outlier_certificates!(
         touched_genes = touched_genes_per_worker[worker_id]
         module_total_UMIs_per_total_found_module = module_total_UMIs_per_total_found_module_per_worker[worker_id]
         touched_total_found_modules = touched_total_found_modules_per_worker[worker_id]
-        first_position_per_touched_total_found_module =
-            first_position_per_touched_total_found_module_per_worker[worker_id]
-        n_ordered_total_found_modules_per_position = n_ordered_total_found_modules_per_position_per_worker[worker_id]
-        ordered_total_found_modules = ordered_total_found_modules_per_worker[worker_id]
-        actual_UMIs_per_total_found_module = actual_UMIs_per_total_found_module_per_worker[worker_id]
-        is_touched_per_total_found_module = is_touched_per_total_found_module_per_worker[worker_id]
-        cell_touched_total_found_modules = cell_touched_total_found_modules_per_worker[worker_id]
+        actual_UMIs_per_chunk_instance = actual_UMIs_per_chunk_instance_per_worker[worker_id]
 
-        sorted_cell_indices = sorted_cell_indices_per_sharp_metacell[sharp_metacell_index]
-        sorted_total_UMIs = sorted_total_UMIs_per_sharp_metacell[sharp_metacell_index]
-        n_metacell_cells = length(sorted_cell_indices)
+        cell_indices = cells_of_sharp_metacells[sharp_metacell_index]
         metacell_total_UMIs = total_UMIs_per_sharp_metacell[sharp_metacell_index]
         metacell_block_index = block_index_per_sharp_metacell[sharp_metacell_index]
 
         # Sum each gene's UMIs over the metacell's cells, recording each gene once.
         n_touched_genes = 0
-        @inbounds for cell_index in sorted_cell_indices
+        @inbounds for cell_index in cell_indices
             for stored_index in nzrange(UMIs_per_gene_per_cell, cell_index)
                 gene_index = gene_index_per_stored[stored_index]
                 if UMIs_per_gene[gene_index] == 0
@@ -1872,117 +1911,74 @@ function compute_outlier_certificates!(
             gene_index = touched_genes[touched_gene_position]
             gene_UMIs = UMIs_per_gene[gene_index]
             UMIs_per_gene[gene_index] = 0
-            for total_found_module_index in total_found_module_indices_per_gene[gene_index]
-                if module_total_UMIs_per_total_found_module[total_found_module_index] == 0
-                    n_touched_total_found_modules += 1
-                    touched_total_found_modules[n_touched_total_found_modules] = total_found_module_index
+            for chunk_index in 1:(chunked_gene_instances.n_chunks)
+                instance_before_chunk = first(chunk_instances(chunked_gene_instances, chunk_index)) - 1
+                first_entry = first_entry_per_chunk_per_gene[chunk_index, gene_index]
+                last_entry = first_entry_per_chunk_per_gene[chunk_index + 1, gene_index] - 1
+                for entry_position in first_entry:last_entry
+                    total_found_module_index = instance_before_chunk + offset_in_chunk_per_entry[entry_position] + 1
+                    if module_total_UMIs_per_total_found_module[total_found_module_index] == 0
+                        n_touched_total_found_modules += 1
+                        touched_total_found_modules[n_touched_total_found_modules] = total_found_module_index
+                    end
+                    module_total_UMIs_per_total_found_module[total_found_module_index] += gene_UMIs
                 end
-                module_total_UMIs_per_total_found_module[total_found_module_index] += gene_UMIs
             end
         end
 
-        # Order the touched instances by the position of the first cell with no UMIs of the instance that may be an
-        # outlier. Only the cells whose total UMIs are at least the cutoff for `min_zero_cell_expected_UMIs` may be. The
-        # cutoff is rounded down, and each such cell is tested exactly. So the instances a cell is tested against are a
-        # prefix of the order.
-        @views n_ordered_total_found_modules_up_to_position =
-            n_ordered_total_found_modules_per_position[1:(n_metacell_cells + 1)]
-        fill!(n_ordered_total_found_modules_up_to_position, 0)
-        @inbounds for touched_position in 1:n_touched_total_found_modules
-            total_found_module_index = touched_total_found_modules[touched_position]
-            module_UMIs = module_total_UMIs_per_total_found_module[total_found_module_index]
-            min_cell_total_UMIs =
-                min_zero_cell_expected_UMIs * metacell_total_UMIs / (module_UMIs + min_zero_cell_expected_UMIs)
-            first_position = searchsortedfirst(sorted_total_UMIs, floor(min_cell_total_UMIs))
-            first_position_per_touched_total_found_module[touched_position] = first_position
-            n_ordered_total_found_modules_up_to_position[first_position] += 1
-        end
-        cumsum!(n_ordered_total_found_modules_up_to_position, n_ordered_total_found_modules_up_to_position)
-        @inbounds for touched_position in n_touched_total_found_modules:-1:1
-            first_position = first_position_per_touched_total_found_module[touched_position]
-            ordered_position = n_ordered_total_found_modules_up_to_position[first_position]
-            ordered_total_found_modules[ordered_position] = touched_total_found_modules[touched_position]
-            n_ordered_total_found_modules_up_to_position[first_position] = ordered_position - 1
-        end
-        # Now each entry holds the number of instances whose first position is before its own position.
-
-        @inbounds for position in 1:n_metacell_cells
-            cell_index = sorted_cell_indices[position]
-            cell_total_UMIs = sorted_total_UMIs[position]
+        @inbounds for cell_index in cell_indices
+            cell_total_UMIs = total_UMIs_per_cell[cell_index]
             punctuated_total_UMIs = metacell_total_UMIs - cell_total_UMIs
             @assert punctuated_total_UMIs > 0
+            cell_fraction_of_punctuated = cell_total_UMIs / punctuated_total_UMIs
 
-            # Sum the cell's UMIs of each module instance, recording each instance once.
-            n_cell_touched_total_found_modules = 0
-            for stored_index in nzrange(UMIs_per_gene_per_cell, cell_index)
-                UMIs = UMIs_per_stored[stored_index]
-                for total_found_module_index in total_found_module_indices_per_gene[gene_index_per_stored[stored_index]]
-                    if !is_touched_per_total_found_module[total_found_module_index]
-                        is_touched_per_total_found_module[total_found_module_index] = true
-                        n_cell_touched_total_found_modules += 1
-                        cell_touched_total_found_modules[n_cell_touched_total_found_modules] = total_found_module_index
-                    end
-                    actual_UMIs_per_total_found_module[total_found_module_index] += UMIs
-                end
-            end
+            cell_stored_range = nzrange(UMIs_per_gene_per_cell, cell_index)
+            cell_gene_index_per_stored = view(gene_index_per_stored, cell_stored_range)
+            cell_UMIs_per_stored = view(UMIs_per_stored, cell_stored_range)
 
             certificate_total_found_module_index = 0
             certificate_fold = 0.0
             certificate_expected_UMIs = 0.0f0
             certificate_actual_UMIs = UInt32(0)
 
-            # Punctuated fold (in either direction) per instance the cell expresses.
-            for cell_touched_position in 1:n_cell_touched_total_found_modules
-                total_found_module_index = cell_touched_total_found_modules[cell_touched_position]
-                actual_UMIs = actual_UMIs_per_total_found_module[total_found_module_index]
-                punctuated_module_UMIs =
-                    module_total_UMIs_per_total_found_module[total_found_module_index] - actual_UMIs
-                expected_UMIs = punctuated_module_UMIs * (cell_total_UMIs / punctuated_total_UMIs)
-                min_fold_ratio =
-                    if metacell_block_index ==
-                       prev_total_modules.block_index_per_total_found_module[total_found_module_index]
-                        native_min_fold_ratio
-                    else
-                        foreign_min_fold_ratio
-                    end
-                if is_outlier_fold(
-                    actual_UMIs,
-                    expected_UMIs,
-                    min_fold_ratio,
-                    regularization,
-                    outlier_min_significant_UMIs,
+            for chunk_index in 1:(chunked_gene_instances.n_chunks)
+                add_chunk_instance_UMIs!(
+                    actual_UMIs_per_chunk_instance,
+                    chunked_gene_instances;
+                    chunk_index,
+                    gene_index_per_stored = cell_gene_index_per_stored,
+                    UMIs_per_stored = cell_UMIs_per_stored,
                 )
-                    fold = outlier_fold(; actual_UMIs, expected_UMIs, outlier_UMIs_regularization = regularization)
-                    if fold > certificate_fold
-                        certificate_total_found_module_index = total_found_module_index
-                        certificate_fold = fold
-                        certificate_expected_UMIs = Float32(expected_UMIs)
-                        certificate_actual_UMIs = actual_UMIs
-                    end
-                end
-            end
 
-            # Punctuated fold per instance of the metacell the cell doesn't express, if the cell may be an outlier.
-            for ordered_position in 1:n_ordered_total_found_modules_up_to_position[position + 1]
-                total_found_module_index = ordered_total_found_modules[ordered_position]
-                if !is_touched_per_total_found_module[total_found_module_index]
-                    module_UMIs = module_total_UMIs_per_total_found_module[total_found_module_index]
-                    expected_UMIs = module_UMIs * (cell_total_UMIs / punctuated_total_UMIs)
-                    min_fold_ratio =
-                        if metacell_block_index ==
-                           prev_total_modules.block_index_per_total_found_module[total_found_module_index]
-                            native_min_fold_ratio
-                        else
-                            foreign_min_fold_ratio
-                        end
-                    if is_outlier_fold(0, expected_UMIs, min_fold_ratio, regularization, outlier_min_significant_UMIs)
-                        fold =
-                            outlier_fold(; actual_UMIs = 0, expected_UMIs, outlier_UMIs_regularization = regularization)
+                # Punctuated fold (in either direction) per instance of the chunk, including the ones the cell has no
+                # UMIs of.
+                total_found_module_indices = chunk_instances(chunked_gene_instances, chunk_index)
+                instance_before_chunk = first(total_found_module_indices) - 1
+                for total_found_module_index in total_found_module_indices
+                    chunk_position = total_found_module_index - instance_before_chunk
+                    actual_UMIs = actual_UMIs_per_chunk_instance[chunk_position]
+                    actual_UMIs_per_chunk_instance[chunk_position] = 0
+                    punctuated_module_UMIs =
+                        module_total_UMIs_per_total_found_module[total_found_module_index] - actual_UMIs
+                    expected_UMIs = punctuated_module_UMIs * cell_fraction_of_punctuated
+                    min_fold_ratio = ifelse(
+                        metacell_block_index == block_index_per_total_found_module[total_found_module_index],
+                        native_min_fold_ratio,
+                        foreign_min_fold_ratio,
+                    )
+                    if is_outlier_fold(
+                        actual_UMIs,
+                        expected_UMIs,
+                        min_fold_ratio,
+                        regularization,
+                        outlier_min_significant_UMIs,
+                    )
+                        fold = outlier_fold(; actual_UMIs, expected_UMIs, outlier_UMIs_regularization = regularization)
                         if fold > certificate_fold
                             certificate_total_found_module_index = total_found_module_index
                             certificate_fold = fold
                             certificate_expected_UMIs = Float32(expected_UMIs)
-                            certificate_actual_UMIs = UInt32(0)
+                            certificate_actual_UMIs = actual_UMIs
                         end
                     end
                 end
@@ -1991,12 +1987,6 @@ function compute_outlier_certificates!(
             total_found_module_index_per_cell[cell_index] = certificate_total_found_module_index
             expected_UMIs_per_cell[cell_index] = certificate_expected_UMIs
             actual_UMIs_per_cell[cell_index] = certificate_actual_UMIs
-
-            for cell_touched_position in 1:n_cell_touched_total_found_modules
-                total_found_module_index = cell_touched_total_found_modules[cell_touched_position]
-                actual_UMIs_per_total_found_module[total_found_module_index] = 0
-                is_touched_per_total_found_module[total_found_module_index] = false
-            end
         end
 
         @inbounds for touched_position in 1:n_touched_total_found_modules
