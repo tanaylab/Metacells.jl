@@ -1563,7 +1563,7 @@ struct TotalFoundModules
 end
 
 # Collect every found module instance across all blocks into a single flat enumeration.
-function collect_total_found_modules(;  # UNTESTED
+function collect_total_found_modules(;
     is_found_per_module_per_block::AbstractMatrix{Bool},
     module_index_per_gene_per_block::AbstractMatrix{<:Integer},
     name_per_block::AbstractVector{<:AbstractString},
@@ -1618,70 +1618,42 @@ struct OutlierCertificates
     actual_UMIs_per_cell::Vector{UInt32}
 end
 
-# Detect the outlier cells: cells whose expression of some prev found module wildly differs from what their metacell
-# predicts. For every found module instance in the previous round's repository (across all blocks, not just the modules
-# of a cell's own region), and for each grouped cell, compare the cell's actual UMIs of the module's genes to the
-# expected UMIs. The expectation is punctuated - the module's linear fraction in the cell's metacell excluding the cell
-# itself, times the cell's total UMIs - so a strong outlier cannot inflate its own baseline. The fold is absolute, so a
-# cell with too few UMIs of a module is an outlier as well as a cell with too many. A fold counts only if the actual
-# plus the expected UMIs are at least `outlier_min_significant_UMIs`. A counted fold flags the cell if it exceeds
-# `min_outlier_fold` for a module instance of the metacell's block, or `min_foreign_outlier_fold` for a module instance
-# of any other block. A flagged cell is an outlier, with the certificate of the flagging module instance that most
-# deviates. So is a cell in `is_modules_z_score_outlier_per_cell`, which has no module certificate unless a module also
-# flagged it. A metacell whose cells are all outliers keeps none of them, so it is dissolved.
-#
-# The loop is parallel over the metacells. Each metacell sums the UMIs of each module instance over its cells, then
-# tests each of its cells against each instance the cell expresses. A cell with no UMIs of a module can only be an
-# outlier if its metacell has some UMIs of the module, and its expected UMIs grow with its total UMIs. So the cells are
-# visited in ascending order of their total UMIs, and a binary search finds the first cell to test against each
-# instance, using the smaller of the two fold thresholds. A cell's certificate is the instance with its largest fold.
-# Equal folds go to the instance tested first, in a fixed order, so the certificate doesn't depend on the threads.
-function compute_outlier_certificates(;  # UNTESTED
-    cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
-    block_index_per_sharp_metacell::AbstractVector{<:Integer},
-    is_modules_z_score_outlier_per_cell::AbstractVector{Bool},
-    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
-    total_UMIs_per_cell::AbstractVector{<:Integer},
+# The state of the outlier detection that `eject_outliers!` keeps between its passes. The found module instances of the
+# previous round, the instances of each gene, and the buffers of each worker don't change while metacells are dissolved.
+# Each metacell keeps its cells and their total UMIs, in ascending order of the total UMIs (equal totals in ascending
+# order of the cells), and its own total UMIs. Each cell keeps the certificate of its metacell's fold test: the module
+# instance (0 for none), and the expected and actual UMIs of the instance's genes.
+@kwdef struct OutlierCertificatesContext
+    prev_total_modules::TotalFoundModules
+    total_found_module_indices_per_gene::Vector{Vector{Int32}}
+    sorted_cell_indices_per_sharp_metacell::Vector{Vector{Int}}
+    sorted_total_UMIs_per_sharp_metacell::Vector{Vector{Int}}
+    total_UMIs_per_sharp_metacell::Vector{UInt64}
+    total_found_module_index_per_cell::Vector{Int}
+    expected_UMIs_per_cell::Vector{Float32}
+    actual_UMIs_per_cell::Vector{UInt32}
+    UMIs_per_gene_per_worker::Vector{Vector{UInt32}}
+    touched_genes_per_worker::Vector{Vector{Int32}}
+    module_total_UMIs_per_total_found_module_per_worker::Vector{Vector{UInt64}}
+    touched_total_found_modules_per_worker::Vector{Vector{Int32}}
+    first_position_per_touched_total_found_module_per_worker::Vector{Vector{Int32}}
+    n_ordered_total_found_modules_per_position_per_worker::Vector{Vector{Int32}}
+    ordered_total_found_modules_per_worker::Vector{Vector{Int32}}
+    actual_UMIs_per_total_found_module_per_worker::Vector{Vector{UInt32}}
+    is_touched_per_total_found_module_per_worker::Vector{BitVector}
+    cell_touched_total_found_modules_per_worker::Vector{Vector{Int32}}
+end
+
+# A context for the outlier detection of `n_sharp_metacells` metacells, none of them tested yet.
+function new_outlier_certificates_context(;
     is_found_per_module_per_block::AbstractMatrix{Bool},
     module_index_per_gene_per_block::AbstractMatrix{<:Integer},
     name_per_block::AbstractVector{<:AbstractString},
     name_per_module::AbstractVector{<:AbstractString},
-    min_outlier_fold::AbstractFloat,
-    min_foreign_outlier_fold::AbstractFloat,
-    outlier_UMIs_regularization::AbstractFloat,
-    outlier_min_significant_UMIs::Integer,
+    n_sharp_metacells::Integer,
     n_cells::Integer,
     n_genes::Integer,
-)::OutlierCertificates
-    n_sharp_metacells = length(cells_of_sharp_metacells)
-
-    # Allocated once with the "not an outlier" defaults; the loop over the metacells below fills in the outlier cells.
-    is_outlier_per_cell = falses(n_cells)
-    in_metacell_index_per_cell = zeros(Int, n_cells)
-    by_prev_block_name_per_cell = fill("", n_cells)
-    by_prev_module_name_per_cell = fill("", n_cells)
-    expected_UMIs_per_cell = zeros(Float32, n_cells)
-    actual_UMIs_per_cell = zeros(UInt32, n_cells)
-
-    # Per-cell metacell membership (0 = ungrouped) and per-metacell total UMIs, both read-only inside the parallel loop.
-    # A metacell has at least `min_cells_in_metacell` cells, so each cell has a punctuated baseline to compare against.
-    metacell_index_per_cell = zeros(Int32, n_cells)
-    metacell_total_UMIs_per_metacell = zeros(UInt64, n_sharp_metacells)
-    # Each metacell's cells and their total UMIs, in ascending order of the total UMIs. The expected UMIs of a cell with
-    # no UMIs of a module grow with its total UMIs, so a binary search finds the ones that may be outliers.
-    sorted_cell_indices_per_metacell = Vector{Int}[Int[] for _ in 1:n_sharp_metacells]
-    sorted_total_UMIs_per_metacell = Vector{Int}[Int[] for _ in 1:n_sharp_metacells]
-    for (sharp_metacell_index, cell_indices) in enumerate(cells_of_sharp_metacells)
-        @assert length(cell_indices) > 1
-        for cell_index in cell_indices
-            metacell_index_per_cell[cell_index] = sharp_metacell_index
-            metacell_total_UMIs_per_metacell[sharp_metacell_index] += total_UMIs_per_cell[cell_index]
-        end
-        sorted_cell_indices = sort(cell_indices; by = cell_index -> total_UMIs_per_cell[cell_index])
-        sorted_cell_indices_per_metacell[sharp_metacell_index] = sorted_cell_indices
-        sorted_total_UMIs_per_metacell[sharp_metacell_index] = total_UMIs_per_cell[sorted_cell_indices]
-    end
-
+)::OutlierCertificatesContext
     prev_total_modules = collect_total_found_modules(;
         is_found_per_module_per_block,
         module_index_per_gene_per_block,
@@ -1698,38 +1670,148 @@ function compute_outlier_certificates(;  # UNTESTED
         end
     end
 
+    # A later pass tests some of the metacells, so it has no more workers than the first.
+    n_workers = max_worker_id(n_sharp_metacells)
+    return OutlierCertificatesContext(;
+        prev_total_modules,
+        total_found_module_indices_per_gene,
+        sorted_cell_indices_per_sharp_metacell = Vector{Int}[Int[] for _ in 1:n_sharp_metacells],
+        sorted_total_UMIs_per_sharp_metacell = Vector{Int}[Int[] for _ in 1:n_sharp_metacells],
+        total_UMIs_per_sharp_metacell = zeros(UInt64, n_sharp_metacells),
+        total_found_module_index_per_cell = zeros(Int, n_cells),
+        expected_UMIs_per_cell = zeros(Float32, n_cells),
+        actual_UMIs_per_cell = zeros(UInt32, n_cells),
+        UMIs_per_gene_per_worker = Vector{UInt32}[zeros(UInt32, n_genes) for _ in 1:n_workers],
+        touched_genes_per_worker = Vector{Int32}[Vector{Int32}(undef, n_genes) for _ in 1:n_workers],
+        module_total_UMIs_per_total_found_module_per_worker = Vector{UInt64}[
+            zeros(UInt64, n_total_found_modules) for _ in 1:n_workers
+        ],
+        touched_total_found_modules_per_worker = Vector{Int32}[
+            Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers
+        ],
+        first_position_per_touched_total_found_module_per_worker = Vector{Int32}[
+            Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers
+        ],
+        n_ordered_total_found_modules_per_position_per_worker = Vector{Int32}[Int32[] for _ in 1:n_workers],
+        ordered_total_found_modules_per_worker = Vector{Int32}[
+            Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers
+        ],
+        actual_UMIs_per_total_found_module_per_worker = Vector{UInt32}[
+            zeros(UInt32, n_total_found_modules) for _ in 1:n_workers
+        ],
+        is_touched_per_total_found_module_per_worker = BitVector[falses(n_total_found_modules) for _ in 1:n_workers],
+        cell_touched_total_found_modules_per_worker = Vector{Int32}[
+            Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers
+        ],
+    )
+end
+
+# Forget the dissolved metacells, keeping the others in their order, as `relocate_dissolved_metacell_cells!` compacts
+# them.
+function forget_dissolved_metacells!(
+    context::OutlierCertificatesContext,
+    is_dissolved_per_sharp_metacell::BitVector,
+)::Nothing
+    is_kept_per_sharp_metacell = .!is_dissolved_per_sharp_metacell
+    keepat!(context.sorted_cell_indices_per_sharp_metacell, is_kept_per_sharp_metacell)
+    keepat!(context.sorted_total_UMIs_per_sharp_metacell, is_kept_per_sharp_metacell)
+    keepat!(context.total_UMIs_per_sharp_metacell, is_kept_per_sharp_metacell)
+    return nothing
+end
+
+# Test the cells of the `sharp_metacell_indices` for outliers by their fold, and keep their certificates in the
+# `context`. Cells whose expression of some prev found module wildly differs from what their metacell predicts are
+# outliers. For every found module instance in the previous round's repository (across all blocks, not just the modules
+# of a cell's own region), and for each cell, compare the cell's actual UMIs of the module's genes to the expected UMIs.
+# The expectation is punctuated - the module's linear fraction in the cell's metacell excluding the cell itself, times
+# the cell's total UMIs - so a strong outlier cannot inflate its own baseline. The fold is absolute, so a cell with too
+# few UMIs of a module is an outlier as well as a cell with too many. A fold counts only if the actual plus the expected
+# UMIs are at least `outlier_min_significant_UMIs`. A counted fold flags the cell if it exceeds `min_outlier_fold` for a
+# module instance of the metacell's block, or `min_foreign_outlier_fold` for a module instance of any other block. A
+# flagged cell's certificate is the flagging module instance that most deviates.
+#
+# A metacell's certificates depend only on its cells, so a metacell whose cells didn't change keeps its certificates
+# from an earlier call. The loop is parallel over the metacells. Each metacell sums the UMIs of each module instance
+# over its cells, then tests each of its cells against each instance the cell expresses. A cell with no UMIs of a module
+# can only be an outlier if its metacell has some UMIs of the module, and its expected UMIs grow with its total UMIs. So
+# the cells are visited in ascending order of their total UMIs, and a binary search finds the first cell to test against
+# each instance, using the smaller of the two fold thresholds. A cell's certificate is the instance with its largest
+# fold. Equal folds go to the instance tested first, in a fixed order, so the certificate doesn't depend on the threads
+# or on the order of the metacell's cells.
+function compute_outlier_certificates!(
+    context::OutlierCertificatesContext;
+    cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
+    block_index_per_sharp_metacell::AbstractVector{<:Integer},
+    sharp_metacell_indices::AbstractVector{<:Integer},
+    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
+    total_UMIs_per_cell::AbstractVector{<:Integer},
+    min_outlier_fold::AbstractFloat,
+    min_foreign_outlier_fold::AbstractFloat,
+    outlier_UMIs_regularization::AbstractFloat,
+    outlier_min_significant_UMIs::Integer,
+)::Nothing
+    n_tested_sharp_metacells = length(sharp_metacell_indices)
+    prev_total_modules = context.prev_total_modules
+    total_found_module_indices_per_gene = context.total_found_module_indices_per_gene
+    sorted_cell_indices_per_sharp_metacell = context.sorted_cell_indices_per_sharp_metacell
+    sorted_total_UMIs_per_sharp_metacell = context.sorted_total_UMIs_per_sharp_metacell
+    total_UMIs_per_sharp_metacell = context.total_UMIs_per_sharp_metacell
+    total_found_module_index_per_cell = context.total_found_module_index_per_cell
+    expected_UMIs_per_cell = context.expected_UMIs_per_cell
+    actual_UMIs_per_cell = context.actual_UMIs_per_cell
+
+    # A metacell has at least `min_cells_in_metacell` cells, so each cell has a punctuated baseline to compare against.
+    # The expected UMIs of a cell with no UMIs of a module grow with its total UMIs, so a binary search over the sorted
+    # totals finds the cells that may be outliers.
+    for sharp_metacell_index in sharp_metacell_indices
+        cell_indices = cells_of_sharp_metacells[sharp_metacell_index]
+        @assert length(cell_indices) > 1
+        metacell_total_UMIs = UInt64(0)
+        for cell_index in cell_indices
+            metacell_total_UMIs += total_UMIs_per_cell[cell_index]
+        end
+        total_UMIs_per_sharp_metacell[sharp_metacell_index] = metacell_total_UMIs
+        sorted_cell_indices = sort(cell_indices; by = cell_index -> (total_UMIs_per_cell[cell_index], cell_index))
+        sorted_cell_indices_per_sharp_metacell[sharp_metacell_index] = sorted_cell_indices
+        sorted_total_UMIs_per_sharp_metacell[sharp_metacell_index] = total_UMIs_per_cell[sorted_cell_indices]
+    end
+
+    max_cells_in_metacell = maximum(
+        sharp_metacell_index -> length(cells_of_sharp_metacells[sharp_metacell_index]),
+        sharp_metacell_indices;
+        init = 0,
+    )
+    for n_ordered_total_found_modules_per_position in context.n_ordered_total_found_modules_per_position_per_worker
+        if length(n_ordered_total_found_modules_per_position) <= max_cells_in_metacell
+            resize!(n_ordered_total_found_modules_per_position, max_cells_in_metacell + 1)
+        end
+    end
+
     # Weight each metacell by the nonzeros of its cells' columns, so the heaviest metacells are dispatched first for
     # load balance.
-    weight_per_sharp_metacell = map(cells_of_sharp_metacells) do cell_indices
-        return sum(cell_index -> length(nzrange(UMIs_per_gene_per_cell, cell_index)), cell_indices; init = 0)
+    weight_per_tested_sharp_metacell = map(sharp_metacell_indices) do sharp_metacell_index
+        return sum(
+            cell_index -> length(nzrange(UMIs_per_gene_per_cell, cell_index)),
+            cells_of_sharp_metacells[sharp_metacell_index];
+            init = 0,
+        )
     end
-    max_cells_in_metacell = maximum(length, cells_of_sharp_metacells; init = 0)
 
     gene_index_per_stored = rowvals(UMIs_per_gene_per_cell)
     UMIs_per_stored = nonzeros(UMIs_per_gene_per_cell)
 
-    n_workers = max_worker_id(n_sharp_metacells)
-    UMIs_per_gene_per_worker = Vector{UInt32}[zeros(UInt32, n_genes) for _ in 1:n_workers]
-    touched_genes_per_worker = Vector{Int32}[Vector{Int32}(undef, n_genes) for _ in 1:n_workers]
-    module_total_UMIs_per_total_found_module_per_worker =
-        Vector{UInt64}[zeros(UInt64, n_total_found_modules) for _ in 1:n_workers]
-    touched_total_found_modules_per_worker =
-        Vector{Int32}[Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers]
+    UMIs_per_gene_per_worker = context.UMIs_per_gene_per_worker
+    touched_genes_per_worker = context.touched_genes_per_worker
+    module_total_UMIs_per_total_found_module_per_worker = context.module_total_UMIs_per_total_found_module_per_worker
+    touched_total_found_modules_per_worker = context.touched_total_found_modules_per_worker
     first_position_per_touched_total_found_module_per_worker =
-        Vector{Int32}[Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers]
+        context.first_position_per_touched_total_found_module_per_worker
     n_ordered_total_found_modules_per_position_per_worker =
-        Vector{Int32}[Vector{Int32}(undef, max_cells_in_metacell + 1) for _ in 1:n_workers]
-    ordered_total_found_modules_per_worker =
-        Vector{Int32}[Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers]
-    actual_UMIs_per_total_found_module_per_worker =
-        Vector{UInt32}[zeros(UInt32, n_total_found_modules) for _ in 1:n_workers]
-    is_touched_per_total_found_module_per_worker = BitVector[falses(n_total_found_modules) for _ in 1:n_workers]
-    cell_touched_total_found_modules_per_worker =
-        Vector{Int32}[Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers]
-
-    # The module instance of each cell's certificate (0 for none). Each cell is written only by its metacell's
-    # iteration.
-    total_found_module_index_per_cell = zeros(Int, n_cells)
+        context.n_ordered_total_found_modules_per_position_per_worker
+    ordered_total_found_modules_per_worker = context.ordered_total_found_modules_per_worker
+    actual_UMIs_per_total_found_module_per_worker = context.actual_UMIs_per_total_found_module_per_worker
+    is_touched_per_total_found_module_per_worker = context.is_touched_per_total_found_module_per_worker
+    cell_touched_total_found_modules_per_worker = context.cell_touched_total_found_modules_per_worker
 
     regularization = Float64(outlier_UMIs_regularization)
     native_min_fold_ratio = exp2(Float64(min_outlier_fold))
@@ -1742,12 +1824,17 @@ function compute_outlier_certificates(;  # UNTESTED
     )
 
     parallel_loop_wo_rng(
-        1:n_sharp_metacells;
+        1:n_tested_sharp_metacells;
         name = "compute_outlier_certificates",
-        weights = weight_per_sharp_metacell,
-        progress = DebugProgress(sum(weight_per_sharp_metacell); group = :mcs_loops, desc = "outlier_certificates"),
-    ) do sharp_metacell_index
-        worker_id = current_worker_id(sharp_metacell_index, n_sharp_metacells)
+        weights = weight_per_tested_sharp_metacell,
+        progress = DebugProgress(
+            sum(weight_per_tested_sharp_metacell; init = 0);
+            group = :mcs_loops,
+            desc = "outlier_certificates",
+        ),
+    ) do tested_position
+        worker_id = current_worker_id(tested_position, n_tested_sharp_metacells)
+        sharp_metacell_index = sharp_metacell_indices[tested_position]
         UMIs_per_gene = UMIs_per_gene_per_worker[worker_id]
         touched_genes = touched_genes_per_worker[worker_id]
         module_total_UMIs_per_total_found_module = module_total_UMIs_per_total_found_module_per_worker[worker_id]
@@ -1760,10 +1847,10 @@ function compute_outlier_certificates(;  # UNTESTED
         is_touched_per_total_found_module = is_touched_per_total_found_module_per_worker[worker_id]
         cell_touched_total_found_modules = cell_touched_total_found_modules_per_worker[worker_id]
 
-        sorted_cell_indices = sorted_cell_indices_per_metacell[sharp_metacell_index]
-        sorted_total_UMIs = sorted_total_UMIs_per_metacell[sharp_metacell_index]
+        sorted_cell_indices = sorted_cell_indices_per_sharp_metacell[sharp_metacell_index]
+        sorted_total_UMIs = sorted_total_UMIs_per_sharp_metacell[sharp_metacell_index]
         n_metacell_cells = length(sorted_cell_indices)
-        metacell_total_UMIs = metacell_total_UMIs_per_metacell[sharp_metacell_index]
+        metacell_total_UMIs = total_UMIs_per_sharp_metacell[sharp_metacell_index]
         metacell_block_index = block_index_per_sharp_metacell[sharp_metacell_index]
 
         # Sum each gene's UMIs over the metacell's cells, recording each gene once.
@@ -1901,11 +1988,9 @@ function compute_outlier_certificates(;  # UNTESTED
                 end
             end
 
-            if certificate_total_found_module_index > 0
-                total_found_module_index_per_cell[cell_index] = certificate_total_found_module_index
-                expected_UMIs_per_cell[cell_index] = certificate_expected_UMIs
-                actual_UMIs_per_cell[cell_index] = certificate_actual_UMIs
-            end
+            total_found_module_index_per_cell[cell_index] = certificate_total_found_module_index
+            expected_UMIs_per_cell[cell_index] = certificate_expected_UMIs
+            actual_UMIs_per_cell[cell_index] = certificate_actual_UMIs
 
             for cell_touched_position in 1:n_cell_touched_total_found_modules
                 total_found_module_index = cell_touched_total_found_modules[cell_touched_position]
@@ -1920,24 +2005,43 @@ function compute_outlier_certificates(;  # UNTESTED
         return nothing
     end
 
-    # A cell with a certificate is an outlier.
-    for cell_index in 1:n_cells
-        total_found_module_index = total_found_module_index_per_cell[cell_index]
-        if total_found_module_index > 0
-            is_outlier_per_cell[cell_index] = true
-            in_metacell_index_per_cell[cell_index] = metacell_index_per_cell[cell_index]
-            by_prev_block_name_per_cell[cell_index] =
-                prev_total_modules.block_name_per_total_found_module[total_found_module_index]
-            by_prev_module_name_per_cell[cell_index] =
-                prev_total_modules.module_name_per_total_found_module[total_found_module_index]
-        end
-    end
+    return nothing
+end
 
-    # A cell flagged by its modules z score is an outlier too. If no module flagged it, it has no module certificate.
-    is_fold_outlier_per_cell = copy(is_outlier_per_cell)
+# The outlier certificates of the cells of the `cells_of_sharp_metacells`, all of whose metacells were tested by
+# `compute_outlier_certificates!` with the `context`. A cell with a fold certificate is an outlier. So is a cell in
+# `is_modules_z_score_outlier_per_cell`, which has no module certificate unless a module also flagged it. A metacell
+# whose cells are all outliers keeps none of them, so it is dissolved.
+function collect_outlier_certificates(
+    context::OutlierCertificatesContext;
+    cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
+    is_modules_z_score_outlier_per_cell::AbstractVector{Bool},
+    n_cells::Integer,
+)::OutlierCertificates
+    prev_total_modules = context.prev_total_modules
+
+    # The "not an outlier" defaults, for the cells that aren't.
+    is_outlier_per_cell = falses(n_cells)
+    is_fold_outlier_per_cell = falses(n_cells)
+    in_metacell_index_per_cell = zeros(Int, n_cells)
+    by_prev_block_name_per_cell = fill("", n_cells)
+    by_prev_module_name_per_cell = fill("", n_cells)
+    expected_UMIs_per_cell = zeros(Float32, n_cells)
+    actual_UMIs_per_cell = zeros(UInt32, n_cells)
+
     for (sharp_metacell_index, cell_indices) in enumerate(cells_of_sharp_metacells)
         for cell_index in cell_indices
-            if is_modules_z_score_outlier_per_cell[cell_index]
+            total_found_module_index = context.total_found_module_index_per_cell[cell_index]
+            if total_found_module_index > 0
+                is_fold_outlier_per_cell[cell_index] = true
+                by_prev_block_name_per_cell[cell_index] =
+                    prev_total_modules.block_name_per_total_found_module[total_found_module_index]
+                by_prev_module_name_per_cell[cell_index] =
+                    prev_total_modules.module_name_per_total_found_module[total_found_module_index]
+                expected_UMIs_per_cell[cell_index] = context.expected_UMIs_per_cell[cell_index]
+                actual_UMIs_per_cell[cell_index] = context.actual_UMIs_per_cell[cell_index]
+            end
+            if total_found_module_index > 0 || is_modules_z_score_outlier_per_cell[cell_index]
                 is_outlier_per_cell[cell_index] = true
                 in_metacell_index_per_cell[cell_index] = sharp_metacell_index
             end
@@ -2041,6 +2145,19 @@ function eject_outliers!(;  # UNTESTED
             n_blocks,
         )
 
+    outlier_certificates_context = new_outlier_certificates_context(;
+        is_found_per_module_per_block,
+        module_index_per_gene_per_block,
+        name_per_block,
+        name_per_module,
+        n_sharp_metacells = length(cells_of_sharp_metacells),
+        n_cells,
+        n_genes,
+    )
+
+    # The first pass tests all the metacells. Dissolving changes only the metacells of the blocks with a dissolved
+    # metacell, so each later pass tests only those.
+    tested_sharp_metacell_indices = collect(1:length(cells_of_sharp_metacells))
     while true
         is_modules_z_score_outlier_per_cell = compute_is_modules_z_score_outlier_per_cell(;
             cells_of_sharp_metacells,
@@ -2050,22 +2167,23 @@ function eject_outliers!(;  # UNTESTED
             max_modules_z_score,
             n_cells,
         )
-        outlier_certificates = compute_outlier_certificates(;
+        compute_outlier_certificates!(
+            outlier_certificates_context;
             cells_of_sharp_metacells,
             block_index_per_sharp_metacell,
-            is_modules_z_score_outlier_per_cell,
+            sharp_metacell_indices = tested_sharp_metacell_indices,
             UMIs_per_gene_per_cell,
             total_UMIs_per_cell,
-            is_found_per_module_per_block,
-            module_index_per_gene_per_block,
-            name_per_block,
-            name_per_module,
             min_outlier_fold,
             min_foreign_outlier_fold,
             outlier_UMIs_regularization,
             outlier_min_significant_UMIs,
+        )
+        outlier_certificates = collect_outlier_certificates(
+            outlier_certificates_context;
+            cells_of_sharp_metacells,
+            is_modules_z_score_outlier_per_cell,
             n_cells,
-            n_genes,
         )
         is_outlier_per_cell = outlier_certificates.is_outlier_per_cell
 
@@ -2091,6 +2209,9 @@ function eject_outliers!(;  # UNTESTED
             return outlier_certificates
         end
 
+        has_dissolved_per_block = falses(n_blocks)
+        has_dissolved_per_block[block_index_per_sharp_metacell[is_dissolved_per_sharp_metacell]] .= true
+        forget_dissolved_metacells!(outlier_certificates_context, is_dissolved_per_sharp_metacell)
         relocate_dissolved_metacell_cells!(;
             cells_of_sharp_metacells,
             block_index_per_sharp_metacell,
@@ -2101,6 +2222,8 @@ function eject_outliers!(;  # UNTESTED
             n_cells,
             n_blocks,
         )
+        tested_sharp_metacell_indices =
+            findall(block_index -> has_dissolved_per_block[block_index], block_index_per_sharp_metacell)
     end
 end
 

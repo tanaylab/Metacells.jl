@@ -1,5 +1,10 @@
+import Metacells.SharpenMetacells.collect_outlier_certificates
 import Metacells.SharpenMetacells.compute_baseline_metacell_aggregates
+import Metacells.SharpenMetacells.compute_outlier_certificates!
+import Metacells.SharpenMetacells.forget_dissolved_metacells!
 import Metacells.SharpenMetacells.LocalClusters
+import Metacells.SharpenMetacells.new_outlier_certificates_context
+import Metacells.SharpenMetacells.OutlierCertificatesContext
 import Metacells.SharpenMetacells.pick_dissolved_metacells
 import Metacells.SharpenMetacells.relocate_dissolved_metacell_cells!
 import Metacells.SharpenMetacells.relocate_dissolved_points!
@@ -94,5 +99,87 @@ nested_test("sharpen_metacells") do
             n_blocks = 2,
         )
         @test is_dissolved_per_sharp_metacell == [false, true, true]
+    end
+
+    nested_test("compute_outlier_certificates of a later pass") do
+        # Cells 1-6 are in block 1, cells 7-12 in block 2. Cell 3 has many UMIs of block 1's module 2, cell 8 of gene
+        # 5, and cell 10 has none of block 2's module 1.
+        UMIs_per_gene_per_cell = fill(UInt32(5), 6, 12)
+        UMIs_per_gene_per_cell[4:6, 3] .= 40
+        UMIs_per_gene_per_cell[5, 8] = 30
+        UMIs_per_gene_per_cell[1:2, 10] .= 0
+        UMIs_per_gene_per_cell = sparse(UMIs_per_gene_per_cell)
+        total_UMIs_per_cell = vec(sum(UMIs_per_gene_per_cell; dims = 1))
+        module_index_per_gene_per_block = [1 1; 1 1; 1 0; 2 0; 2 2; 2 2]
+        parameters = (;
+            UMIs_per_gene_per_cell,
+            total_UMIs_per_cell,
+            min_outlier_fold = 0.5,
+            min_foreign_outlier_fold = 0.5,
+            outlier_UMIs_regularization = 1.0,
+            outlier_min_significant_UMIs = 1,
+        )
+
+        function new_context(n_sharp_metacells::Integer)::OutlierCertificatesContext
+            return new_outlier_certificates_context(;
+                is_found_per_module_per_block = trues(2, 2),
+                module_index_per_gene_per_block,
+                name_per_block = ["B1", "B2"],
+                name_per_module = ["M1", "M2"],
+                n_sharp_metacells,
+                n_cells = 12,
+                n_genes = 6,
+            )
+        end
+
+        # The first pass. Metacell 2 is dissolved into metacell 1, which leaves block 2's metacells as they were, up to
+        # the order of their cells.
+        later_context = new_context(4)
+        compute_outlier_certificates!(
+            later_context;
+            cells_of_sharp_metacells = [[1, 2, 3], [4, 5, 6], [9, 8, 7], [10, 11, 12]],
+            block_index_per_sharp_metacell = [1, 1, 2, 2],
+            sharp_metacell_indices = 1:4,
+            parameters...,
+        )
+        forget_dissolved_metacells!(later_context, BitVector([false, true, false, false]))
+
+        cells_of_sharp_metacells = [[1, 2, 3, 4, 5, 6], [7, 8, 9], [10, 11, 12]]
+        block_index_per_sharp_metacell = [1, 2, 2]
+        compute_outlier_certificates!(
+            later_context;
+            cells_of_sharp_metacells,
+            block_index_per_sharp_metacell,
+            sharp_metacell_indices = [1],
+            parameters...,
+        )
+        is_modules_z_score_outlier_per_cell = falses(12)
+        later_certificates = collect_outlier_certificates(
+            later_context;
+            cells_of_sharp_metacells,
+            is_modules_z_score_outlier_per_cell,
+            n_cells = 12,
+        )
+
+        full_context = new_context(3)
+        compute_outlier_certificates!(
+            full_context;
+            cells_of_sharp_metacells,
+            block_index_per_sharp_metacell,
+            sharp_metacell_indices = 1:3,
+            parameters...,
+        )
+        full_certificates = collect_outlier_certificates(
+            full_context;
+            cells_of_sharp_metacells,
+            is_modules_z_score_outlier_per_cell,
+            n_cells = 12,
+        )
+
+        @test any(full_certificates.is_outlier_per_cell[1:6])
+        @test any(full_certificates.is_outlier_per_cell[7:12])
+        for field_name in fieldnames(typeof(full_certificates))
+            @test getfield(later_certificates, field_name) == getfield(full_certificates, field_name)
+        end
     end
 end
