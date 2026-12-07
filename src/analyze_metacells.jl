@@ -37,6 +37,7 @@ using ..Contracts
 
 import ..AnalyzeCells.fill_dense_column!
 import ..Contracts.get_sparse_matrix
+import ..Contracts.require_sparse_matrix
 import Random.default_rng
 
 # Needed because of JET:
@@ -400,13 +401,15 @@ $(CONTRACT)
     # The grouped cells form a single block, each correlated against its own metacell without its own UMIs.
     metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
     own_block_index_per_cell = Int[metacell_index > 0 ? 1 : 0 for metacell_index in metacell_index_per_cell]
+    UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs").array
+    require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
 
     correlation_between_cells_and_punctuated_metacells_per_gene_per_block = zeros(Float32, n_genes, 1)
     own_block_punctuated_correlation_per_gene_per_block!(
         correlation_between_cells_and_punctuated_metacells_per_gene_per_block,
         own_block_index_per_cell,
         trues(1, 1),
-        get_matrix(daf, "gene", "cell", "UMIs").array,
+        UMIs_per_gene_per_cell,
         plain_array(get_vector(daf, "cell", "total_UMIs")),
         metacell_index_per_cell,
         get_matrix(daf, "gene", "metacell", "UMIs").array,
@@ -492,13 +495,15 @@ $(CONTRACT)
     projected_metacell_index_per_cell = axis_indices(daf, "metacell", projected_metacell_per_cell; allow_empty = true)
     own_block_index_per_cell = Int[metacell_index > 0 ? 1 : 0 for metacell_index in projected_metacell_index_per_cell]
     is_punctuated_per_cell = metacell_per_cell .== projected_metacell_per_cell
+    UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs").array
+    require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
 
     correlation_between_cells_and_projected_punctuated_metacells_per_gene_per_block = zeros(Float32, n_genes, 1)
     own_block_punctuated_correlation_per_gene_per_block!(
         correlation_between_cells_and_projected_punctuated_metacells_per_gene_per_block,
         own_block_index_per_cell,
         trues(1, 1),
-        get_matrix(daf, "gene", "cell", "UMIs").array,
+        UMIs_per_gene_per_cell,
         plain_array(get_vector(daf, "cell", "total_UMIs")),
         projected_metacell_index_per_cell,
         get_matrix(daf, "gene", "metacell", "UMIs").array,

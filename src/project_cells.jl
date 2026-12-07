@@ -1104,6 +1104,7 @@ $(CONTRACT2)
     indices_of_included_query_cells = query_daf["@ cell [ ! is_excluded ] : index"].array
 
     UMIs_per_gene_per_query_cell = get_matrix(query_daf, "gene", "cell", "UMIs").array
+    require_sparse_matrix(query_daf, "gene", "cell", "UMIs", UMIs_per_gene_per_query_cell)
     total_UMIs_per_query_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
 
     projected_metacell_per_query_cell = plain_array(get_vector(query_daf, "cell", "projected_metacell"))
@@ -1256,6 +1257,7 @@ $(CONTRACT2)
     indices_of_common_included_query_genes = axis_indices(query_daf, "gene", common_included_genes)
 
     UMIs_per_gene_per_query_cell = get_matrix(query_daf, "gene", "cell", "UMIs").array
+    require_sparse_matrix(query_daf, "gene", "cell", "UMIs", UMIs_per_gene_per_query_cell)
     total_UMIs_per_query_cell = plain_array(get_vector(query_daf, "cell", "total_UMIs"))
 
     projected_metacell_per_query_cell = plain_array(get_vector(query_daf, "cell", "projected_metacell"))

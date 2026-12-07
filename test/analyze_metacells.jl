@@ -231,5 +231,27 @@ nested_test("analyze_metacells") do
                 end
             end
         end
+
+        # The cells' UMIs stored dense are an error naming the matrix.
+        nested_test("dense_cells_UMIs") do
+            daf = correlations_daf(; is_sparse = true)
+            UMIs_per_cell_per_gene = Matrix(get_matrix(daf, "cell", "gene", "UMIs"))
+            set_matrix!(daf, "cell", "gene", "UMIs", UMIs_per_cell_per_gene; overwrite = true)
+            message = chomp("""
+                            the matrix: UMIs
+                            for the rows axis: gene
+                            for the columns axis: cell
+                            is not sparse
+                            in the daf data: correlations!
+                            """)
+            @test_throws message compute_vector_of_correlation_between_cells_and_punctuated_metacells_per_gene!(
+                daf;
+                gene_fraction_regularization,
+            )
+            @test_throws message compute_vector_of_correlation_between_cells_and_projected_punctuated_metacells_per_gene!(
+                daf;
+                gene_fraction_regularization,
+            )
+        end
     end
 end

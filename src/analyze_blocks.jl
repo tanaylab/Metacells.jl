@@ -1992,6 +1992,7 @@ $(CONTRACT)
     indices_of_included_genes = get_query(daf, "@ gene [ is_marker ] : index").array
 
     UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs").array
+    require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
     UMIs_per_gene_per_metacell = get_matrix(daf, "gene", "metacell", "UMIs").array
 
     total_UMIs_per_cell = plain_array(get_vector(daf, "cell", "total_UMIs"))
@@ -2340,6 +2341,7 @@ $(CONTRACT2)
     total_UMIs_per_cell = plain_array(get_vector(other_daf, "cell", "total_UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(other_daf, "metacell", "total_UMIs"))
     UMIs_per_gene_per_cell = get_matrix(other_daf, "gene", "cell", "UMIs").array
+    require_sparse_matrix(other_daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
     UMIs_per_gene_per_metacell = get_matrix(other_daf, "gene", "metacell", "UMIs").array
 
     correlation_per_gene_per_base_block, n_participating_cells_per_base_block =
@@ -3012,6 +3014,7 @@ $(CONTRACT2)
     total_UMIs_per_cell = plain_array(get_vector(other_daf, "cell", "total_UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(other_daf, "metacell", "total_UMIs"))
     UMIs_per_gene_per_cell = get_matrix(other_daf, "gene", "cell", "UMIs").array
+    require_sparse_matrix(other_daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
     UMIs_per_gene_per_metacell = get_matrix(other_daf, "gene", "metacell", "UMIs").array
 
     correlation_per_gene_per_base_block, n_participating_cells_per_base_block =
@@ -3171,6 +3174,7 @@ $(CONTRACT2)
     total_UMIs_per_cell = plain_array(get_vector(other_daf, "cell", "total_UMIs"))
     total_UMIs_per_metacell = plain_array(get_vector(other_daf, "metacell", "total_UMIs"))
     UMIs_per_gene_per_cell = get_matrix(other_daf, "gene", "cell", "UMIs").array
+    require_sparse_matrix(other_daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
     UMIs_per_gene_per_metacell = get_matrix(other_daf, "gene", "metacell", "UMIs").array
 
     correlation_per_gene_per_base_block, n_participating_cells_per_base_block =
