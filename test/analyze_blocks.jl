@@ -271,6 +271,65 @@ nested_test("analyze_blocks") do
         end
     end
 
+    # More cells than a tile and more blocks than a chunk. The expected closest blocks are computed cell by cell, with
+    # the same arithmetic.
+    nested_test("closest block of tiles of cells and chunks of blocks") do
+        rng = MersenneTwister(1)
+        n_genes, n_cells, n_blocks = 40, 100, 1500
+        daf = MemoryDaf(; name = "closest_tiles!")
+        add_axis!(daf, "gene", ["G$(index)" for index in 1:n_genes])
+        add_axis!(daf, "cell", ["C$(index)" for index in 1:n_cells])
+        add_axis!(daf, "block", ["B$(index)" for index in 1:n_blocks])
+        is_marker_per_gene = [gene_index % 4 != 0 for gene_index in 1:n_genes]
+        is_lateral_per_gene = [gene_index % 5 == 0 for gene_index in 1:n_genes]
+        is_excluded_per_cell = [cell_index % 7 == 0 for cell_index in 1:n_cells]
+        linear_fraction_per_gene_per_block = rand(rng, Float32, n_genes, n_blocks) .* 0.05f0
+        UMIs_per_gene_per_cell = UInt32.(rand(rng, 0:20, n_genes, n_cells) .* (rand(rng, n_genes, n_cells) .< 0.3))
+        total_UMIs_per_cell = vec(sum(UMIs_per_gene_per_cell; dims = 1)) .+ UInt32(100)
+        set_vector!(daf, "gene", "is_marker", is_marker_per_gene)
+        set_vector!(daf, "gene", "is_lateral", is_lateral_per_gene)
+        set_vector!(daf, "cell", "is_excluded", is_excluded_per_cell)
+        set_matrix!(daf, "gene", "block", "linear_fraction", linear_fraction_per_gene_per_block)
+        set_matrix!(daf, "gene", "cell", "UMIs", sparse(UMIs_per_gene_per_cell))
+        set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell)
+
+        regularization = GENE_FRACTION_REGULARIZATION_FOR_CELLS
+        indices_of_pertinent_markers = findall(is_marker_per_gene .& .!is_lateral_per_gene)
+        shifted_log_linear_fraction_per_block_per_pertinent_marker = log2.(
+            1 .+ permutedims(linear_fraction_per_gene_per_block[indices_of_pertinent_markers, :]) ./ regularization,
+        )
+        squared_norm_per_block =
+            vec(sum(value -> Float64(value)^2, shifted_log_linear_fraction_per_block_per_pertinent_marker; dims = 2))
+        expected_closest_block_per_cell = map(1:n_cells) do cell_index
+            if is_excluded_per_cell[cell_index]
+                return ""
+            end
+            score_per_block = copy(squared_norm_per_block)
+            scale = 1.0f0 / (total_UMIs_per_cell[cell_index] * regularization)
+            for (pertinent_marker_position, gene_index) in enumerate(indices_of_pertinent_markers)
+                UMIs = UMIs_per_gene_per_cell[gene_index, cell_index]
+                if UMIs > 0
+                    weight = Float64(2 * log2(1 + UMIs * scale))
+                    score_per_block .= fma.(
+                        -weight,
+                        Float64.(
+                            view(
+                                shifted_log_linear_fraction_per_block_per_pertinent_marker,
+                                :,
+                                pertinent_marker_position,
+                            ),
+                        ),
+                        score_per_block,
+                    )
+                end
+            end
+            return "B$(argmin(score_per_block))"
+        end
+
+        compute_vector_of_block_closest_by_pertinent_markers_per_cell!(daf)
+        @test get_vector(daf, "cell", "block.closest_by_pertinent_markers").array == expected_closest_block_per_cell
+    end
+
     nested_test("excluded genes are never markers") do
         # With no thresholds, every gene which is not excluded is a marker.
         daf = markers_daf(; is_sparse = true)

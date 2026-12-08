@@ -23,6 +23,7 @@ using ..Contracts
 using ..Defaults
 using ..SharpenMetacells
 
+import Metacells.AnalyzeBlocks.closest_block_index_per_cell
 import Metacells.AnalyzeCells.fill_dense_column!
 import Metacells.AnalyzeCells.n_neighborhood_cells_per_target_block
 import Metacells.AnalyzeModules.compute_std_fraction_regularization_per_block
@@ -305,12 +306,24 @@ $(CONTRACT2)
     own_metacell_index_per_query_cell, metacell_modules_z_score_per_query_cell =
         own_metacells_of_query_cells(; query_daf, atlas_daf, n_query_cells)
 
+    shifted_log_linear_fraction_per_block_per_pertinent_marker =
+        projection_atlas.shifted_log_linear_fraction_per_block_per_pertinent_marker
+    provisional_block_index_per_included_query_cell = closest_block_index_per_cell(;
+        UMIs_per_gene_per_cell = UMIs_per_query_gene_per_query_cell,
+        cell_indices = indices_of_included_query_cells,
+        total_UMIs_per_cell = total_UMIs_per_query_cell,
+        pertinent_marker_position_per_gene = projection_atlas.pertinent_marker_position_per_query_gene,
+        shifted_log_linear_fraction_per_block_per_pertinent_marker,
+        squared_norm_per_block = projection_atlas.squared_norm_per_block,
+        gene_fraction_regularization,
+        name = "provisional_block_per_query_cell",
+    )
+
     n_blocks = length(projection_atlas.squared_norm_per_block)
     max_n_found_modules = maximum(projection_atlas.n_found_modules_per_block)
     n_included_query_cells = length(indices_of_included_query_cells)
     n_workers = max_worker_id(n_included_query_cells)
     max_n_candidate_metacells = maximum(length.(projection_atlas.indices_of_candidate_metacells_per_block))
-    score_per_block_per_worker = undef_vectors_per_worker(Float64, n_blocks, n_workers)
     module_UMIs_per_found_module_per_worker = undef_vectors_per_worker(UInt32, max_n_found_modules, n_workers)
     z_score_per_found_module_per_worker =
         Vector{Float32}[Vector{Float32}(undef, max_n_found_modules) for _ in 1:n_workers]
@@ -334,18 +347,10 @@ $(CONTRACT2)
         UMIs_per_stored = nonzeros(UMIs_per_query_gene)
         total_UMIs = total_UMIs_per_query_cell[query_cell_index]
 
-        provisional_block_index = provisional_block_index_of_query_cell(
-            projection_atlas;
-            query_gene_index_per_stored,
-            UMIs_per_stored,
-            total_UMIs,
-            gene_fraction_regularization,
-            score_per_block = score_per_block_per_worker[worker_id],
-        )
         metacell_index, distance, is_deviant = projected_metacell_of_query_cell(
             projection_atlas,
             deviance_thresholds;
-            provisional_block_index,
+            provisional_block_index = provisional_block_index_per_included_query_cell[position],
             query_gene_index_per_stored,
             UMIs_per_stored,
             total_UMIs,
@@ -627,43 +632,6 @@ function fill_found_module_position_per_module_gene!(  # UNTESTED
         end
     end
     return nothing
-end
-
-# The block whose pertinent markers are closest to the query cell's.
-function provisional_block_index_of_query_cell(  # UNTESTED
-    projection_atlas::ProjectionAtlas;
-    query_gene_index_per_stored::AbstractVector{<:Integer},
-    UMIs_per_stored::AbstractVector{<:Integer},
-    total_UMIs::Integer,
-    gene_fraction_regularization::AbstractFloat,
-    score_per_block::Vector{Float64},
-)::Int
-    shifted_log_linear_fraction_per_block_per_pertinent_marker =
-        projection_atlas.shifted_log_linear_fraction_per_block_per_pertinent_marker
-    pertinent_marker_position_per_query_gene = projection_atlas.pertinent_marker_position_per_query_gene
-    n_blocks = length(score_per_block)
-
-    score_per_block .= projection_atlas.squared_norm_per_block
-    scale = 1.0f0 / (total_UMIs * gene_fraction_regularization)
-    @check_turbo_vector(score_per_block)
-    @check_turbo_matrix(shifted_log_linear_fraction_per_block_per_pertinent_marker)
-    @inbounds for stored_index in eachindex(query_gene_index_per_stored)
-        pertinent_marker_position = pertinent_marker_position_per_query_gene[query_gene_index_per_stored[stored_index]]
-        if pertinent_marker_position > 0
-            twice_shifted_log_linear_fraction = Float64(2 * log2(1 + UMIs_per_stored[stored_index] * scale))
-            @turbo for block_index in 1:n_blocks
-                score_per_block[block_index] -=
-                    twice_shifted_log_linear_fraction * Float64(
-                        shifted_log_linear_fraction_per_block_per_pertinent_marker[
-                            block_index,
-                            pertinent_marker_position,
-                        ],
-                    )
-            end
-        end
-    end
-
-    return argmin(score_per_block)
 end
 
 # The z-scores of the query cell in the found modules of a block. This is the formula of
