@@ -359,6 +359,11 @@ function compute_block_modules!(;
             is_lateral_per_gene;
             is_lateral = true,
         )
+        unselect_constant_genes!(
+            is_selected_per_gene,
+            log_fraction_per_metacell_per_gene,
+            indices_of_environment_metacells,
+        )
         indices_of_lateral_environment_markers = findall(is_selected_per_gene)
         n_lateral_environment_marker_genes = length(indices_of_lateral_environment_markers)
         if n_lateral_environment_marker_genes == 0
@@ -408,6 +413,7 @@ function compute_block_modules!(;
         is_lateral_per_gene;
         is_lateral = false,
     )
+    unselect_constant_genes!(is_selected_per_gene, log_fraction_per_metacell_per_gene, indices_of_environment_metacells)
     indices_of_local_genes = findall(is_selected_per_gene)
     n_local_genes = length(indices_of_local_genes)
 
@@ -532,7 +538,8 @@ function compute_block_modules!(;
             if n_cluster_skeletons == 0
                 cluster_index_per_local_gene[is_pertinent_in_cluster_per_local_gene] .= 0  # UNTESTED
                 if module_status_per_gene !== nothing  # UNTESTED
-                    module_status_per_gene[indices_of_local_genes[is_pertinent_in_cluster_per_local_gene]] .*= ",orphan_cluster"  # UNTESTED
+                    orphan_gene_indices = indices_of_local_genes[is_pertinent_in_cluster_per_local_gene]  # UNTESTED
+                    module_status_per_gene[orphan_gene_indices] .*= ",orphan_cluster"  # UNTESTED
                 end
                 continue  # UNTESTED
             end
@@ -560,7 +567,10 @@ function compute_block_modules!(;
             @assert n_correlated_pertinent_local_genes == count(==(cluster_index), cluster_index_per_local_gene)
             if n_correlated_pertinent_local_genes == 0
                 if module_status_per_gene !== nothing  # UNTESTED
-                    module_status_per_gene[indices_of_local_genes[is_uncorrelated_pertinent_in_cluster_per_local_gene]] .*= ",uncorrelated_gene,uncorrelated_cluster"  # UNTESTED
+                    uncorrelated_gene_indices =  # UNTESTED
+                        indices_of_local_genes[is_uncorrelated_pertinent_in_cluster_per_local_gene]
+                    uncorrelated_status = ",uncorrelated_gene,uncorrelated_cluster"  # UNTESTED
+                    module_status_per_gene[uncorrelated_gene_indices] .*= uncorrelated_status  # UNTESTED
                 end
                 if n_uncorrelated_pertinent_cluster_genes == 0  # UNTESTED
                     reason = "all-lateral"  # UNTESTED
@@ -571,7 +581,8 @@ function compute_block_modules!(;
             end
 
             if module_status_per_gene !== nothing
-                module_status_per_gene[indices_of_local_genes[is_uncorrelated_pertinent_in_cluster_per_local_gene]] .*= ",uncorrelated_gene"
+                uncorrelated_gene_indices = indices_of_local_genes[is_uncorrelated_pertinent_in_cluster_per_local_gene]
+                module_status_per_gene[uncorrelated_gene_indices] .*= ",uncorrelated_gene"
             end
 
             if n_cluster_skeletons == 1
@@ -586,7 +597,9 @@ function compute_block_modules!(;
             end
 
             if module_status_per_gene !== nothing
-                module_status_per_gene[indices_of_local_genes[is_correlated_pertinent_in_cluster_per_local_gene]] .*= ",anchor($(name_per_gene[indices_of_local_genes[anchor_local_position]]))"
+                anchor_name = name_per_gene[indices_of_local_genes[anchor_local_position]]
+                correlated_gene_indices = indices_of_local_genes[is_correlated_pertinent_in_cluster_per_local_gene]
+                module_status_per_gene[correlated_gene_indices] .*= ",anchor($(anchor_name))"
             end
 
             anchor_local_position_per_cluster[cluster_index] = anchor_local_position
@@ -625,7 +638,8 @@ function compute_block_modules!(;
                         if module_status_per_gene !== nothing  # UNTESTED
                             joined_gene_index = indices_of_local_genes[local_gene_index]  # UNTESTED
                             anchor_gene_index = indices_of_local_genes[anchor_local_position]  # UNTESTED
-                            module_status_per_gene[joined_gene_index] *= ",joined($(name_per_gene[anchor_gene_index]))"  # UNTESTED
+                            anchor_name = name_per_gene[anchor_gene_index]  # UNTESTED
+                            module_status_per_gene[joined_gene_index] *= ",joined($(anchor_name))"  # UNTESTED
                         end
                     end
                 end
@@ -790,6 +804,32 @@ function fill_is_selected_per_gene!(
         end
     else
         is_selected_per_gene .= is_in_column_per_gene .& (is_lateral_per_gene .== is_lateral)
+    end
+    return nothing
+end
+
+# Unselect each gene of `is_selected_per_gene` whose log fraction is the same in all the `metacell_indices`. Its
+# z-scores over them would divide by a zero standard deviation, and a gene that doesn't vary there can't co-vary with
+# the genes of a module.
+function unselect_constant_genes!(
+    is_selected_per_gene::AbstractVector{Bool},
+    log_fraction_per_metacell_per_gene::AbstractMatrix{<:AbstractFloat},
+    metacell_indices::AbstractVector{<:Integer},
+)::Nothing
+    @assert !isempty(metacell_indices)
+    first_metacell_index = metacell_indices[1]
+    for gene_index in eachindex(is_selected_per_gene)
+        if is_selected_per_gene[gene_index]
+            first_log_fraction = log_fraction_per_metacell_per_gene[first_metacell_index, gene_index]
+            is_varying = false
+            for metacell_index in metacell_indices
+                if log_fraction_per_metacell_per_gene[metacell_index, gene_index] != first_log_fraction
+                    is_varying = true
+                    break
+                end
+            end
+            is_selected_per_gene[gene_index] = is_varying
+        end
     end
     return nothing
 end
