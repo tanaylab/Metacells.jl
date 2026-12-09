@@ -24,6 +24,7 @@ using ..Defaults
 using ..SharpenMetacells
 
 import Metacells.AnalyzeBlocks.closest_block_index_per_cell
+import Metacells.AnalyzeCells.fill_dense_column!
 import Metacells.AnalyzeCells.n_neighborhood_cells_per_target_block
 import Metacells.AnalyzeModules.compute_std_fraction_regularization_per_block
 import Metacells.AnalyzeModules.floored_distance_variance
@@ -353,7 +354,7 @@ $(CONTRACT2)
         matrix_of_mean_linear_fraction_in_environment_cells_per_module_per_block(RequiredInput),
         matrix_of_std_linear_fraction_in_environment_cells_per_module_per_block(RequiredInput),
         tensor_of_mean_cells_z_score_per_block_per_module_per_metacell(RequiredInput),
-        tensor_of_UMIs_per_block_per_module_per_metacell(RequiredInput),
+        matrix_of_UMIs_per_gene_per_metacell(RequiredInput),
         matrix_of_is_in_neighborhood_per_block_per_block(RequiredInput),
         matrix_of_linear_fraction_per_gene_per_block(RequiredInput),
         vector_of_block_per_metacell(RequiredInput),
@@ -605,7 +606,6 @@ function load_projection_atlas(;  # UNTESTED
     n_query_genes = axis_length(query_daf, "gene")
     n_blocks = axis_length(atlas_daf, "block")
     n_modules = axis_length(atlas_daf, "module")
-    n_metacells = axis_length(atlas_daf, "metacell")
     name_per_block = axis_vector(atlas_daf, "block")
 
     pertinent_marker_position_per_query_gene = zeros(Int32, n_query_genes)
@@ -648,7 +648,6 @@ function load_projection_atlas(;  # UNTESTED
 
     n_total_found_modules = sum(n_found_modules_per_block)
     block_index_per_total_found_module = Vector{UInt32}(undef, n_total_found_modules)
-    module_UMIs_per_total_found_module_per_metacell = Matrix{UInt32}(undef, n_total_found_modules, n_metacells)
     total_found_module_indices_per_query_gene = Vector{Int32}[Int32[] for _ in 1:n_query_genes]
     first_total_found_module_index = 1
 
@@ -690,10 +689,6 @@ function load_projection_atlas(;  # UNTESTED
         indices_of_block_total_found_modules =
             first_total_found_module_index:(first_total_found_module_index + n_found_modules - 1)
         block_index_per_total_found_module[indices_of_block_total_found_modules] .= block_index
-        UMIs_per_module_per_metacell =
-            plain_array(densify(get_matrix(atlas_daf, "module", "metacell", "$(name_per_block[block_index])_UMIs")))
-        module_UMIs_per_total_found_module_per_metacell[indices_of_block_total_found_modules, :] .=
-            view(UMIs_per_module_per_metacell, indices_of_found_modules, :)
         for (module_gene_position, query_gene_index) in enumerate(query_gene_index_per_module_gene)
             found_module_position = found_module_position_per_module_gene_per_block[module_gene_position, block_index]
             if found_module_position > 0
@@ -706,6 +701,17 @@ function load_projection_atlas(;  # UNTESTED
         first_total_found_module_index += n_found_modules
     end
     @assert first_total_found_module_index == n_total_found_modules + 1
+
+    total_found_modules = collect_total_found_modules(;
+        is_found_per_module_per_block,
+        module_index_per_gene_per_block = module_index_per_atlas_gene_per_block,
+        name_per_block,
+        name_per_module = axis_vector(atlas_daf, "module"),
+    )
+    module_UMIs_per_total_found_module_per_metacell = sum_module_UMIs_per_metacell(;
+        UMIs_per_atlas_gene_per_metacell = get_matrix(atlas_daf, "gene", "metacell", "UMIs").array,
+        gene_indices_per_total_found_module = total_found_modules.gene_indices_per_total_found_module,
+    )
 
     return ProjectionAtlas(
         pertinent_marker_position_per_query_gene,
@@ -727,6 +733,39 @@ function load_projection_atlas(;  # UNTESTED
         ChunkedGeneInstances(total_found_module_indices_per_query_gene; n_instances = n_total_found_modules),
         Vector{UInt64}(plain_array(get_vector(atlas_daf, "metacell", "total_UMIs"))),
     )
+end
+
+# The UMIs of each total found module (the sum of its genes) in each metacell. Each metacell's (gene, metacell) column
+# is read once into a dense per-worker buffer. The module sums are then written into the metacell's column.
+function sum_module_UMIs_per_metacell(;
+    UMIs_per_atlas_gene_per_metacell::AbstractMatrix{<:Integer},
+    gene_indices_per_total_found_module::AbstractVector{<:AbstractVector{<:Integer}},
+)::Matrix{UInt32}
+    n_total_found_modules = length(gene_indices_per_total_found_module)
+    n_atlas_genes, n_metacells = size(UMIs_per_atlas_gene_per_metacell)
+
+    UMIs_per_atlas_gene_per_worker =
+        undef_vectors_per_worker(eltype(UMIs_per_atlas_gene_per_metacell), n_atlas_genes, max_worker_id(n_metacells))
+    module_UMIs_per_total_found_module_per_metacell = Matrix{UInt32}(undef, n_total_found_modules, n_metacells)
+
+    parallel_foreach_column_wo_rng(
+        UMIs_per_atlas_gene_per_metacell;
+        name = "module_UMIs_per_total_found_module_per_metacell",
+    ) do position, metacell_index, UMIs_per_atlas_gene_column
+        UMIs_per_atlas_gene = UMIs_per_atlas_gene_per_worker[current_worker_id(position, n_metacells)]
+        fill_dense_column!(UMIs_per_atlas_gene, UMIs_per_atlas_gene_column)
+        @inbounds for (total_found_module_index, atlas_gene_indices) in enumerate(gene_indices_per_total_found_module)
+            module_UMIs = UInt64(0)
+            for atlas_gene_index in atlas_gene_indices
+                module_UMIs += UMIs_per_atlas_gene[atlas_gene_index]
+            end
+            @assert module_UMIs <= typemax(UInt32)
+            module_UMIs_per_total_found_module_per_metacell[total_found_module_index, metacell_index] = module_UMIs
+        end
+        return nothing
+    end
+
+    return module_UMIs_per_total_found_module_per_metacell
 end
 
 # Fill the position of the module of each of the `indices_of_module_atlas_genes` among the found modules of a block (0

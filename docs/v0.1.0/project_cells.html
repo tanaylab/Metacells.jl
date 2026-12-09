@@ -580,6 +580,10 @@
 </strong>::Union{Float32, Float64} (required): The standard deviation of the linear fraction of each module in the cells of the environment of each block.
 </p>
 <p>
+<strong>gene, metacell @ UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of each gene in the cells of each metacell.
+</p>
+<p>
 <strong>block, block @ is
 <em>in
 </em>neighborhood
@@ -598,10 +602,6 @@
 <em>cells
 </em>z_score
 </strong>::Union{Float32, Float64} (required): The mean of the z-scores of the cells of each metacell, for each block&#39;s found modules.
-</p>
-<p>
-<strong>block; module, metacell @ UMIs
-</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of the genes of each block&#39;s found modules in each metacell.
 </p>
 </div>
 </section>

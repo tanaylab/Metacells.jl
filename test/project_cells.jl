@@ -4,6 +4,7 @@ import Metacells.ProjectCells.ProjectionAtlas
 import Metacells.ProjectCells.foreach_UMIs_per_module_per_metacell_of_block
 import Metacells.ProjectCells.is_any_module_fold_deviant
 import Metacells.ProjectCells.projected_metacell_of_query_cell
+import Metacells.ProjectCells.sum_module_UMIs_per_metacell
 import Metacells.SharpenMetacells.ChunkedGeneInstances
 import Metacells.SharpenMetacells.outlier_fold
 
@@ -321,6 +322,41 @@ nested_test("project_cells") do
                 end
                 @test written_block_indices == [1, 2, 3]
             end
+        end
+    end
+
+    nested_test("sum_module_UMIs_per_metacell") do
+        UMIs_per_atlas_gene_per_metacell = UInt32[
+            1 0
+            2 4
+            5 3
+        ]
+        gene_indices_per_total_found_module = [[1, 2], [3], [1, 3]]
+        expected_module_UMIs_per_total_found_module_per_metacell = UInt32[
+            3 4
+            5 3
+            6 3
+        ]
+
+        nested_test("dense") do
+            @test sum_module_UMIs_per_metacell(;
+                UMIs_per_atlas_gene_per_metacell,
+                gene_indices_per_total_found_module,
+            ) == expected_module_UMIs_per_total_found_module_per_metacell
+        end
+
+        nested_test("sparse") do
+            @test sum_module_UMIs_per_metacell(;
+                UMIs_per_atlas_gene_per_metacell = sparse(UMIs_per_atlas_gene_per_metacell),
+                gene_indices_per_total_found_module,
+            ) == expected_module_UMIs_per_total_found_module_per_metacell
+        end
+
+        nested_test("overflow") do
+            @test_throws AssertionError sum_module_UMIs_per_metacell(;
+                UMIs_per_atlas_gene_per_metacell = reshape(UInt32[3_000_000_000, 3_000_000_000], 2, 1),
+                gene_indices_per_total_found_module = [[1, 2]],
+            )
         end
     end
 end
