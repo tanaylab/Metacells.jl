@@ -199,87 +199,6 @@
 </article>
 <article>
 <details class="docstring" open="true">
-<summary id="Metacells.ProjectCells.compute_tensor_of_UMIs_per_block_per_module_per_metacell!">
-<a class="docstring-binding" href="#Metacells.ProjectCells.compute_tensor_of_UMIs_per_block_per_module_per_metacell!">
-<code>Metacells.ProjectCells.compute_tensor_of_UMIs_per_block_per_module_per_metacell!
-</code>
-</a> — 
-<span class="docstring-category">Function
-</span>
-</summary>
-<section>
-<div>
-<pre>
-<code class="language-julia hljs">compute_tensor_of_UMIs_per_block_per_module_per_metacell!(
-    daf::DafWriter;
-    overwrite::Bool = ```false```,
-)::Nothing
-</code>
-</pre>
-<p>Compute and set 
-<a href="contracts.html#Metacells.Contracts.tensor_of_UMIs_per_block_per_module_per_metacell">
-<code>tensor_of_UMIs_per_block_per_module_per_metacell
-</code>
-</a>. The UMIs of each found module of each block in each metacell are the sum of the UMIs of the module&#39;s genes. The modules that aren&#39;t found have no UMIs.
-</p>
-<p>
-<strong>Inputs
-</strong>
-</p>
-<p>
-<strong>Axes
-</strong>
-</p>
-<p>
-<strong>block
-</strong> (required): Distinct groups of metacells with &quot;very close&quot; cell state.
-</p>
-<p>
-<strong>metacell
-</strong> (required): Minimal-sized groups of cells for robust point estimates.
-</p>
-<p>
-<strong>module
-</strong> (required): Groups of non-lateral genes that together predict the rest of the genes at a specific region of the manifold.
-</p>
-<p>
-<strong>gene
-</strong> (required): Sequenced genes.
-</p>
-<p>
-<strong>Matrices
-</strong>
-</p>
-<p>
-<strong>block, module @ is_found
-</strong>::Bool (required): A mask of the modules that were found for each block.
-</p>
-<p>
-<strong>block, gene @ module
-</strong>::AbstractString (required): The module each gene belongs to in each block.
-</p>
-<p>
-<strong>gene, metacell @ UMIs
-</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of each gene in the cells of each metacell.
-</p>
-<p>
-<strong>Outputs
-</strong>
-</p>
-<p>
-<strong>Tensors
-</strong>
-</p>
-<p>
-<strong>block; module, metacell @ UMIs
-</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The total number of UMIs of the genes of each block&#39;s found modules in each metacell.
-</p>
-</div>
-</section>
-</details>
-</article>
-<article>
-<details class="docstring" open="true">
 <summary id="Metacells.ProjectCells.compute_cells_projection!">
 <a class="docstring-binding" href="#Metacells.ProjectCells.compute_cells_projection!">
 <code>Metacells.ProjectCells.compute_cells_projection!
@@ -944,12 +863,6 @@
 <li>
 <a href="project_cells.html#Metacells.ProjectCells.compute_matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block!">
 <code>Metacells.ProjectCells.compute_matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block!
-</code>
-</a>
-</li>
-<li>
-<a href="project_cells.html#Metacells.ProjectCells.compute_tensor_of_UMIs_per_block_per_module_per_metacell!">
-<code>Metacells.ProjectCells.compute_tensor_of_UMIs_per_block_per_module_per_metacell!
 </code>
 </a>
 </li>

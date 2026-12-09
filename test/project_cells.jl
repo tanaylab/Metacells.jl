@@ -1,7 +1,6 @@
 import Metacells.AnalyzeModules.regularized_module_z_score
 import Metacells.ProjectCells.DevianceThresholds
 import Metacells.ProjectCells.ProjectionAtlas
-import Metacells.ProjectCells.foreach_UMIs_per_module_per_metacell_of_block
 import Metacells.ProjectCells.is_any_module_fold_deviant
 import Metacells.ProjectCells.projected_metacell_of_query_cell
 import Metacells.ProjectCells.sum_module_UMIs_per_metacell
@@ -258,71 +257,6 @@ nested_test("project_cells") do
             n_cells += 1
         end
         @test 0 < n_deviant_cells < n_cells
-    end
-
-    nested_test("compute_tensor_of_UMIs_per_block_per_module_per_metacell!") do
-        UMIs_per_gene_per_metacell = UInt32[
-            1 0 2 0
-            3 0 0 1
-            0 0 5 2
-            4 1 0 0
-            0 0 0 6
-            2 0 3 0
-        ]
-        # B1 finds X (G1, G2) and Y (G3), whose sums include zeros; B2 finds nothing; B3 finds Y (G6) and Z (G1, G2).
-        module_per_gene_per_block = [
-            "X" "" "Z"
-            "X" "" "Z"
-            "Y" "" ""
-            "Z" "" ""
-            "" "X" "X"
-            "" "" "Y"
-        ]
-        is_found_per_module_per_block = [
-            true false false
-            true false true
-            false false true
-        ]
-        expected_UMIs_per_module_per_metacell_per_block =
-            [UInt32[4 0 2 1; 0 0 5 2; 0 0 0 0], zeros(UInt32, 3, 4), UInt32[0 0 0 0; 2 0 3 0; 4 0 2 1]]
-
-        nested_test("computation") do
-            for UMIs in (UMIs_per_gene_per_metacell, sparse(UMIs_per_gene_per_metacell))
-                daf = MemoryDaf(; name = "tensor!")
-                add_axis!(daf, "gene", ["G$(gene_index)" for gene_index in 1:6])
-                add_axis!(daf, "metacell", ["M$(metacell_index)" for metacell_index in 1:4])
-                add_axis!(daf, "module", ["X", "Y", "Z"])
-                add_axis!(daf, "block", ["B1", "B2", "B3"])
-                set_matrix!(daf, "gene", "metacell", "UMIs", UMIs)
-                set_matrix!(daf, "gene", "block", "module", module_per_gene_per_block)
-                set_matrix!(daf, "module", "block", "is_found", is_found_per_module_per_block)
-                compute_tensor_of_UMIs_per_block_per_module_per_metacell!(daf)
-                for (block_name, expected_UMIs_per_module_per_metacell) in
-                    zip(["B1", "B2", "B3"], expected_UMIs_per_module_per_metacell_per_block)
-                    @test get_matrix(daf, "module", "metacell", "$(block_name)_UMIs").array ==
-                          expected_UMIs_per_module_per_metacell
-                end
-            end
-        end
-
-        nested_test("batches") do
-            for max_batch_found_modules in 1:3
-                written_block_indices = Int[]
-                foreach_UMIs_per_module_per_metacell_of_block(;
-                    UMIs_per_metacell_per_gene = permutedims(UMIs_per_gene_per_metacell),
-                    is_found_per_module_per_block,
-                    gene_indices_per_total_found_module = [[1, 2], [3], [6], [1, 2]],
-                    max_batch_found_modules,
-                ) do block_index, UMIs_per_module_per_metacell
-                    expected_UMIs_per_module_per_metacell = expected_UMIs_per_module_per_metacell_per_block[block_index]
-                    @test UMIs_per_module_per_metacell == expected_UMIs_per_module_per_metacell
-                    @test nnz(UMIs_per_module_per_metacell) == count(!iszero, expected_UMIs_per_module_per_metacell)
-                    push!(written_block_indices, block_index)
-                    return nothing
-                end
-                @test written_block_indices == [1, 2, 3]
-            end
-        end
     end
 
     nested_test("sum_module_UMIs_per_metacell") do

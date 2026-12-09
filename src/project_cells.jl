@@ -6,7 +6,6 @@ module ProjectCells
 export compute_cells_projection!
 export compute_vector_of_correlation_between_cells_and_projected_metacells!
 export compute_matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block!
-export compute_tensor_of_UMIs_per_block_per_module_per_metacell!
 
 using Base.Threads
 using DataAxesFormats
@@ -54,7 +53,6 @@ import Metacells.Contracts.metacell_axis
 import Metacells.Contracts.module_axis
 import Metacells.Contracts.projected_block_axis
 import Metacells.Contracts.tensor_of_mean_cells_z_score_per_block_per_module_per_metacell
-import Metacells.Contracts.tensor_of_UMIs_per_block_per_module_per_metacell
 import Metacells.Contracts.vector_of_block_per_metacell
 import Metacells.Contracts.vector_of_correlation_between_cells_and_projected_metacells_per_gene
 import Metacells.Contracts.vector_of_is_deviant_per_cell
@@ -73,185 +71,6 @@ import Metacells.Contracts.vector_of_std_euclidean_modules_cells_distance_per_me
 import Metacells.Contracts.vector_of_total_neighborhood_UMIs_per_block
 import Metacells.Contracts.vector_of_total_UMIs_per_cell
 import Metacells.Contracts.vector_of_total_UMIs_per_metacell
-
-"""
-    compute_tensor_of_UMIs_per_block_per_module_per_metacell!(
-        daf::DafWriter;
-        overwrite::Bool = $(DEFAULT.overwrite),
-    )::Nothing
-
-Compute and set [`tensor_of_UMIs_per_block_per_module_per_metacell`](@ref). The UMIs of each found module of each block
-in each metacell are the sum of the UMIs of the module's genes. The modules that aren't found have no UMIs.
-
-$(CONTRACT)
-"""
-@logged :mcs_ops @computation Contract(
-    axes = [
-        block_axis(RequiredInput),
-        metacell_axis(RequiredInput),
-        module_axis(RequiredInput),
-        gene_axis(RequiredInput),
-    ],
-    data = [
-        matrix_of_is_found_per_module_per_block(RequiredInput),
-        matrix_of_module_per_gene_per_block(RequiredInput),
-        matrix_of_UMIs_per_gene_per_metacell(RequiredInput),
-        tensor_of_UMIs_per_block_per_module_per_metacell(CreatedOutput),
-    ],
-) function compute_tensor_of_UMIs_per_block_per_module_per_metacell!(daf::DafWriter; overwrite::Bool = false)::Nothing
-    name_per_block = axis_vector(daf, "block")
-    is_found_per_module_per_block = plain_array(get_matrix(daf, "module", "block", "is_found"))
-
-    total_found_modules = collect_total_found_modules(;
-        is_found_per_module_per_block,
-        module_index_per_gene_per_block = get_query(daf, "@ gene @ block :: module ?? 0 : index").array,
-        name_per_block,
-        name_per_module = axis_vector(daf, "module"),
-    )
-    foreach_UMIs_per_module_per_metacell_of_block(;
-        UMIs_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "UMIs").array,
-        is_found_per_module_per_block,
-        gene_indices_per_total_found_module = total_found_modules.gene_indices_per_total_found_module,
-    ) do block_index, UMIs_per_module_per_metacell
-        set_matrix!(
-            daf,
-            "module",
-            "metacell",
-            "$(name_per_block[block_index])_UMIs",
-            bestify(UMIs_per_module_per_metacell);
-            overwrite,
-        )
-        return nothing
-    end
-
-    return nothing
-end
-
-# The number of found modules whose UMIs are summed together. This is enough modules to keep every thread busy, and the
-# sums take only 4 bytes per metacell per module.
-const BATCH_FOUND_MODULES = 1024
-
-# Call `write_block` with the index of each block and its sparse (module, metacell) UMIs, in the order of the blocks.
-# The UMIs of each found module are the sum of the UMIs of its genes in each metacell. The found modules are listed in
-# `gene_indices_per_total_found_module`, block by block, each block's in the order of the module axis. The found
-# modules of consecutive blocks are summed together, at most `max_batch_found_modules` of them unless a single block
-# has more. The matrices of the blocks of a batch are then built in parallel, and given to `write_block` one at a time.
-function foreach_UMIs_per_module_per_metacell_of_block(
-    write_block::Function;
-    UMIs_per_metacell_per_gene::AbstractMatrix{<:Integer},
-    is_found_per_module_per_block::AbstractMatrix{Bool},
-    gene_indices_per_total_found_module::AbstractVector{<:AbstractVector{<:Integer}},
-    max_batch_found_modules::Integer = BATCH_FOUND_MODULES,
-)::Nothing
-    n_metacells = size(UMIs_per_metacell_per_gene, 1)
-    n_modules, n_blocks = size(is_found_per_module_per_block)
-    module_indices_per_block =
-        Vector{Int}[findall(view(is_found_per_module_per_block, :, block_index)) for block_index in 1:n_blocks]
-    n_found_modules_per_block = length.(module_indices_per_block)
-    @assert sum(n_found_modules_per_block; init = 0) == length(gene_indices_per_total_found_module)
-    last_total_found_module_index_per_block = cumsum(n_found_modules_per_block)
-    total_found_module_indices_per_block = UnitRange{Int}[
-        (last_total_found_module_index - n_found_modules + 1):last_total_found_module_index for
-        (last_total_found_module_index, n_found_modules) in
-        zip(last_total_found_module_index_per_block, n_found_modules_per_block)
-    ]
-
-    UMIs_per_metacell_per_batch_found_module =
-        Matrix{UInt32}(undef, n_metacells, max(max_batch_found_modules, maximum(n_found_modules_per_block; init = 0)))
-
-    first_batch_block_index = 1
-    while first_batch_block_index <= n_blocks
-        first_batch_total_found_module_index = first(total_found_module_indices_per_block[first_batch_block_index])
-        last_batch_block_index = first_batch_block_index
-        while last_batch_block_index < n_blocks &&
-              last_total_found_module_index_per_block[last_batch_block_index + 1] -
-              first_batch_total_found_module_index < max_batch_found_modules
-            last_batch_block_index += 1
-        end
-        batch_block_indices = first_batch_block_index:last_batch_block_index
-        batch_total_found_module_indices =
-            first_batch_total_found_module_index:last_total_found_module_index_per_block[last_batch_block_index]
-
-        if !isempty(batch_total_found_module_indices)
-            compute_grouped_columns_reduction!(
-                view(UMIs_per_metacell_per_batch_found_module, :, 1:length(batch_total_found_module_indices)),
-                Sum(; type = UInt32),
-                UMIs_per_metacell_per_gene,
-                view(gene_indices_per_total_found_module, batch_total_found_module_indices),
-            )
-        end
-
-        UMIs_per_module_per_metacell_per_batch_block =
-            Vector{SparseMatrixCSC{UInt32}}(undef, length(batch_block_indices))
-        parallel_loop_wo_rng(batch_block_indices; name = "UMIs_per_module_per_metacell_per_block") do block_index
-            batch_found_module_positions =
-                total_found_module_indices_per_block[block_index] .- (first_batch_total_found_module_index - 1)
-            UMIs_per_module_per_metacell_per_batch_block[block_index - first(batch_block_indices) + 1] =
-                sparse_UMIs_per_module_per_metacell(;
-                    UMIs_per_metacell_per_found_module = view(
-                        UMIs_per_metacell_per_batch_found_module,
-                        :,
-                        batch_found_module_positions,
-                    ),
-                    module_index_per_found_module = module_indices_per_block[block_index],
-                    n_modules,
-                )
-            return nothing
-        end
-
-        for (batch_block_position, block_index) in enumerate(batch_block_indices)
-            write_block(block_index, UMIs_per_module_per_metacell_per_batch_block[batch_block_position])
-        end
-        first_batch_block_index = last_batch_block_index + 1
-    end
-
-    return nothing
-end
-
-# The sparse (module, metacell) UMIs of a block, given the UMIs of its found modules. The other modules have no UMIs.
-# The matrix has the index type `bestify` would choose for it.
-function sparse_UMIs_per_module_per_metacell(;
-    UMIs_per_metacell_per_found_module::AbstractMatrix{UInt32},
-    module_index_per_found_module::AbstractVector{<:Integer},
-    n_modules::Integer,
-)::SparseMatrixCSC{UInt32}
-    n_stored = count(!iszero, UMIs_per_metacell_per_found_module)
-    return fill_sparse_UMIs_per_module_per_metacell(
-        indtype_for_size(max(n_modules, n_stored));
-        UMIs_per_metacell_per_found_module,
-        module_index_per_found_module,
-        n_modules,
-        n_stored,
-    )
-end
-
-function fill_sparse_UMIs_per_module_per_metacell(
-    ::Type{I};
-    UMIs_per_metacell_per_found_module::AbstractMatrix{UInt32},
-    module_index_per_found_module::AbstractVector{<:Integer},
-    n_modules::Integer,
-    n_stored::Integer,
-)::SparseMatrixCSC{UInt32, I} where {I <: Integer}
-    n_metacells, n_found_modules = size(UMIs_per_metacell_per_found_module)
-    colptr = Vector{I}(undef, n_metacells + 1)
-    rowval = Vector{I}(undef, n_stored)
-    nzval = Vector{UInt32}(undef, n_stored)
-    colptr[1] = 1
-    n_filled = 0
-    @inbounds for metacell_index in 1:n_metacells
-        for found_module_position in 1:n_found_modules
-            UMIs = UMIs_per_metacell_per_found_module[metacell_index, found_module_position]
-            if UMIs > 0
-                n_filled += 1
-                rowval[n_filled] = module_index_per_found_module[found_module_position]
-                nzval[n_filled] = UMIs
-            end
-        end
-        colptr[metacell_index + 1] = n_filled + 1
-    end
-    @assert n_filled == n_stored
-    return SparseMatrixCSC(n_modules, n_metacells, colptr, rowval, nzval)
-end
 
 """
     compute_cells_projection!(;

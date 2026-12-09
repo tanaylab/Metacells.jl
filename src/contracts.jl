@@ -74,7 +74,6 @@ export module_axis
 export prev_block_axis
 export projected_block_axis
 export tensor_of_mean_cells_z_score_per_block_per_module_per_metacell
-export tensor_of_UMIs_per_block_per_module_per_metacell
 export type_axis
 export vector_of_anchor_per_module
 export vector_of_prev_block_per_metacell
@@ -1876,30 +1875,6 @@ function tensor_of_mean_cells_z_score_per_block_per_module_per_metacell(  # unte
         expectation,
         StorageFloat,
         "The mean of the z-scores of the cells of each metacell, for each block's found modules.",
-    )
-end
-
-"""
-    tensor_of_UMIs_per_block_per_module_per_metacell(
-        expectation::ContractExpectation
-    )::Pair{TensorKey, DataSpecification}
-
-The total number of UMIs of the genes of each block's found modules in each metacell. Unlike
-[`tensor_of_mean_cells_z_score_per_block_per_module_per_metacell`](@ref), this is computed for all the metacells, as
-projection tests each candidate metacell against the modules of all the blocks. The rows of modules which were not found
-are zero. The other rows are dense, so the size grows with the square of the number of metacells. It is needed for
-projecting query cells onto an atlas.
-
-This matrix is populated by [`compute_tensor_of_UMIs_per_block_per_module_per_metacell!`](@ref
-Metacells.ProjectCells.compute_tensor_of_UMIs_per_block_per_module_per_metacell!).
-"""
-function tensor_of_UMIs_per_block_per_module_per_metacell(  # untested
-    expectation::ContractExpectation,
-)::Pair{TensorKey, DataSpecification}
-    return ("block", "module", "metacell", "UMIs") => (
-        expectation,
-        StorageUnsigned,
-        "The total number of UMIs of the genes of each block's found modules in each metacell.",
     )
 end
 
