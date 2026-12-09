@@ -3230,7 +3230,7 @@ is_gmara_lateral_per_gene .&amp; .!get_vector(daf, &quot;gene&quot;, &quot;is_la
 )::Pair{TensorKey, DataSpecification}
 </code>
 </pre>
-<p>The mean of the z-scores of the cells of each metacell, for each block&#39;s found modules. This is the center of the metacell in the space sharpening clusters cells in. That is, the z-scores are computed relative to the block&#39;s environment cells, using the same regularization as sharpening. We actually only compute this for metacells in the neighborhood of the block, as each block&#39;s modules are not expected to apply outside this neighborhood. The rest of the entries are zero. Still, this is a tensor with a lot of data, and even with sparse representation, it has non-trivial storage overhead. It is needed for projecting query cells onto an atlas.
+<p>The mean of the z-scores of the cells of each metacell, for each block&#39;s found modules. This is the center of the metacell in the space sharpening clusters cells in. That is, the z-scores are computed relative to the block&#39;s environment cells, using the same regularization as sharpening. We actually only compute this for metacells in the neighborhood of the block, as each block&#39;s modules are not expected to apply outside this neighborhood. The rest of the entries are zero. Each block&#39;s matrix is stored only in the (metacell, module) layout, which is both the smaller one (sparse columns per module) and the one read for projecting query cells onto an atlas.
 </p>
 <p>This matrix is populated by 
 <a href="analyze_modules.html#Metacells.AnalyzeModules.compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!">

@@ -1,6 +1,7 @@
 import Metacells.AnalyzeModules.regularized_module_z_score
 import Metacells.ProjectCells.DevianceThresholds
 import Metacells.ProjectCells.ProjectionAtlas
+import Metacells.ProjectCells.gather_column_at_sorted_rows!
 import Metacells.ProjectCells.is_any_module_fold_deviant
 import Metacells.ProjectCells.projected_metacell_of_query_cell
 import Metacells.ProjectCells.sum_module_UMIs_per_metacell
@@ -291,6 +292,26 @@ nested_test("project_cells") do
                 UMIs_per_atlas_gene_per_metacell = reshape(UInt32[3_000_000_000, 3_000_000_000], 2, 1),
                 gene_indices_per_total_found_module = [[1, 2]],
             )
+        end
+    end
+
+    nested_test("gather_column_at_sorted_rows!") do
+        mean_cells_z_score_per_metacell_per_module = Float32[
+            0 1.5
+            2 0
+            0 -1
+            3 0.5
+        ]
+        for matrix in (mean_cells_z_score_per_metacell_per_module, sparse(mean_cells_z_score_per_metacell_per_module))
+            destination = Matrix{Float32}(undef, 2, 3)
+            for module_index in 1:2
+                gather_column_at_sorted_rows!(
+                    view(destination, module_index, :),
+                    view(matrix, :, module_index),
+                    [1, 2, 4],
+                )
+            end
+            @test destination == Float32[0 2 3; 1.5 0 0.5]
         end
     end
 end

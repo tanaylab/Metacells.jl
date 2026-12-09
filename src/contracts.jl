@@ -1862,8 +1862,8 @@ The mean of the z-scores of the cells of each metacell, for each block's found m
 metacell in the space sharpening clusters cells in. That is, the z-scores are computed relative to the block's
 environment cells, using the same regularization as sharpening. We actually only compute this for metacells in the
 neighborhood of the block, as each block's modules are not expected to apply outside this neighborhood. The rest of the
-entries are zero. Still, this is a tensor with a lot of data, and even with sparse representation, it has non-trivial
-storage overhead. It is needed for projecting query cells onto an atlas.
+entries are zero. Each block's matrix is stored only in the (metacell, module) layout, which is both the smaller one
+(sparse columns per module) and the one read for projecting query cells onto an atlas.
 
 This matrix is populated by [`compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!`](@ref
 Metacells.AnalyzeModules.compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!).
@@ -1871,7 +1871,7 @@ Metacells.AnalyzeModules.compute_tensor_of_mean_cells_z_score_per_block_per_modu
 function tensor_of_mean_cells_z_score_per_block_per_module_per_metacell(  # untested
     expectation::ContractExpectation,
 )::Pair{TensorKey, DataSpecification}
-    return ("block", "module", "metacell", "mean_cells_z_score") => (
+    return ("block", "metacell", "module", "mean_cells_z_score") => (
         expectation,
         StorageFloat,
         "The mean of the z-scores of the cells of each metacell, for each block's found modules.",

@@ -497,12 +497,27 @@ function load_projection_atlas(;  # UNTESTED
         indices_of_candidate_metacells =
             findall(view(is_in_neighborhood_per_other_block_per_base_block, :, block_index)[block_index_per_metacell])
         indices_of_candidate_metacells_per_block[block_index] = indices_of_candidate_metacells
-        mean_cells_z_score_per_module_per_metacell = plain_array(
-            get_matrix(atlas_daf, "module", "metacell", "$(name_per_block[block_index])_mean_cells_z_score"),
+        # The tensor is stored in the (metacell, module) layout, so each found module's z-scores are a column.
+        mean_cells_z_score_per_metacell_per_module = plain_array(
+            get_matrix(
+                atlas_daf,
+                "metacell",
+                "module",
+                "$(name_per_block[block_index])_mean_cells_z_score";
+                relayout = false,
+            ),
         )
-        mean_cells_z_score_per_found_module_per_candidate_metacell_per_block[block_index] = Matrix{Float32}(
-            mean_cells_z_score_per_module_per_metacell[indices_of_found_modules, indices_of_candidate_metacells],
-        )
+        mean_cells_z_score_per_found_module_per_candidate_metacell =
+            Matrix{Float32}(undef, n_found_modules, length(indices_of_candidate_metacells))
+        for (found_module_position, module_index) in enumerate(indices_of_found_modules)
+            gather_column_at_sorted_rows!(
+                view(mean_cells_z_score_per_found_module_per_candidate_metacell, found_module_position, :),
+                view(mean_cells_z_score_per_metacell_per_module, :, module_index),
+                indices_of_candidate_metacells,
+            )
+        end
+        mean_cells_z_score_per_found_module_per_candidate_metacell_per_block[block_index] =
+            mean_cells_z_score_per_found_module_per_candidate_metacell
 
         # The found modules of each block are consecutive total found modules, in the order of the module axis.
         indices_of_block_total_found_modules =
@@ -585,6 +600,26 @@ function sum_module_UMIs_per_metacell(;
     end
 
     return module_UMIs_per_total_found_module_per_metacell
+end
+
+# Set the `destination` to the entries of a `column` in the sorted `row_indices`. Only the stored values of a sparse
+# column are visited.
+function gather_column_at_sorted_rows!(
+    destination::AbstractVector,
+    column::SparseArrays.SparseVectorUnion,
+    row_indices::AbstractVector{<:Integer},
+)::Nothing
+    gather_sparse_column_at_sorted_rows!(destination, column, row_indices)
+    return nothing
+end
+
+function gather_column_at_sorted_rows!(
+    destination::AbstractVector,
+    column::AbstractVector,
+    row_indices::AbstractVector{<:Integer},
+)::Nothing
+    destination .= view(column, row_indices)
+    return nothing
 end
 
 # Fill the position of the module of each of the `indices_of_module_atlas_genes` among the found modules of a block (0

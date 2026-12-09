@@ -229,17 +229,25 @@ $(CONTRACT)
     n_region_cells_per_block = vec(transpose(is_in_neighborhood_per_other_block_per_base_block) * n_cells_per_block)
     max_n_region_cells = maximum(n_region_cells_per_block)
     max_n_block_modules = maximum(n_modules_per_block)
+    n_metacells_per_block = zeros(Int, n_blocks)
+    for block_index in block_index_per_metacell
+        n_metacells_per_block[block_index] += 1
+    end
+    max_n_region_metacells =
+        maximum(vec(transpose(is_in_neighborhood_per_other_block_per_base_block) * n_metacells_per_block))
 
     n_workers = max_worker_id(n_blocks)
     z_score_per_max_module_per_max_region_cell_per_worker =
         Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_region_cells) for _ in 1:n_workers]
     module_UMIs_per_max_module_per_max_region_cell_per_worker =
         Matrix{UInt32}[Matrix{UInt32}(undef, max_n_block_modules, max_n_region_cells) for _ in 1:n_workers]
-    mean_cells_z_score_per_max_module_per_worker =
-        Vector{Float32}[Vector{Float32}(undef, max_n_block_modules) for _ in 1:n_workers]
+    mean_cells_z_score_per_max_module_per_max_region_metacell_per_worker =
+        Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_region_metacells) for _ in 1:n_workers]
+    metacell_index_per_max_region_metacell_per_worker =
+        Vector{Int}[Vector{Int}(undef, max_n_region_metacells) for _ in 1:n_workers]
     is_found_per_module_per_worker = BitVector[BitVector(undef, n_modules) for _ in 1:n_workers]
     found_position_per_gene_per_worker = Vector{Int}[Vector{Int}(undef, n_genes) for _ in 1:n_workers]
-    mean_cells_z_score_per_module_per_metacell_per_block = Vector{AbstractMatrix{Float32}}(undef, n_blocks)
+    mean_cells_z_score_per_metacell_per_module_per_block = Vector{AbstractMatrix{Float32}}(undef, n_blocks)
 
     parallel_loop_wo_rng(
         1:n_blocks;
@@ -285,10 +293,12 @@ $(CONTRACT)
         @assert n_block_modules == sum(is_found_per_module)
         indices_of_found_modules = findall(is_found_per_module)
 
-        mean_cells_z_score_per_module_per_metacell = zeros(Float32, n_modules, n_metacells)
-        @views mean_cells_z_score_per_found_module =
-            mean_cells_z_score_per_max_module_per_worker[worker_id][1:n_block_modules]
+        # The region's metacells are visited in index order, each with the contiguous range of its cells.
+        mean_cells_z_score_per_found_module_per_region_metacell =
+            mean_cells_z_score_per_max_module_per_max_region_metacell_per_worker[worker_id]
+        metacell_index_per_region_metacell = metacell_index_per_max_region_metacell_per_worker[worker_id]
         metacell_index_per_region_cell = metacell_index_per_cell[indices_of_region_cells]
+        n_region_metacells = 0
         first_position = 1
         while first_position <= n_region_cells
             metacell_index = metacell_index_per_region_cell[first_position]
@@ -296,8 +306,12 @@ $(CONTRACT)
             while last_position < n_region_cells && metacell_index_per_region_cell[last_position + 1] == metacell_index
                 last_position += 1
             end
+            n_region_metacells += 1
+            metacell_index_per_region_metacell[n_region_metacells] = metacell_index
 
             n_metacell_cells = last_position - first_position + 1
+            @views mean_cells_z_score_per_found_module =
+                mean_cells_z_score_per_found_module_per_region_metacell[1:n_block_modules, n_region_metacells]
             @check_turbo_matrix(z_score_per_found_module_per_region_cell)
             @check_turbo_vector(mean_cells_z_score_per_found_module)
             @turbo for found_module_position in 1:n_block_modules
@@ -308,31 +322,102 @@ $(CONTRACT)
                 end
                 mean_cells_z_score_per_found_module[found_module_position] = Float32(sum_of_z_scores / n_metacell_cells)
             end
-            mean_cells_z_score_per_module_per_metacell[indices_of_found_modules, metacell_index] .=
-                mean_cells_z_score_per_found_module
 
             first_position = last_position + 1
         end
 
-        mean_cells_z_score_per_module_per_metacell_per_block[block_index] =
-            bestify(mean_cells_z_score_per_module_per_metacell)
+        mean_cells_z_score_per_metacell_per_module_per_block[block_index] = bestify(
+            sparse_mean_cells_z_score_per_metacell_per_module(;
+                mean_cells_z_score_per_found_module_per_region_metacell = view(
+                    mean_cells_z_score_per_found_module_per_region_metacell,
+                    1:n_block_modules,
+                    1:n_region_metacells,
+                ),
+                metacell_index_per_region_metacell = view(metacell_index_per_region_metacell, 1:n_region_metacells),
+                module_index_per_found_module = indices_of_found_modules,
+                n_metacells,
+                n_modules,
+            ),
+        )
         return nothing
     end
 
-    # Writing into a packed repository runs a parallel loop of its own, so the matrices are written after the loop.
-    for (block_name, mean_cells_z_score_per_module_per_metacell) in
-        zip(name_per_block, mean_cells_z_score_per_module_per_metacell_per_block)
+    # Writing into a packed repository runs a parallel loop of its own, so the matrices are written after the loop. Only
+    # the (metacell, module) layout is written, which is the one the projection reads.
+    for (block_name, mean_cells_z_score_per_metacell_per_module) in
+        zip(name_per_block, mean_cells_z_score_per_metacell_per_module_per_block)
         set_matrix!(
             daf,
-            "module",
             "metacell",
+            "module",
             "$(block_name)_mean_cells_z_score",
-            mean_cells_z_score_per_module_per_metacell;
+            mean_cells_z_score_per_metacell_per_module;
+            relayout = false,
             overwrite,
         )
     end
 
     return nothing
+end
+
+# The sparse (metacell, module) mean cells z-scores of a block, given those of its found modules in its region's
+# metacells (in increasing index order). The other entries are zero. The matrix has the index type `bestify` would
+# choose for it.
+function sparse_mean_cells_z_score_per_metacell_per_module(;
+    mean_cells_z_score_per_found_module_per_region_metacell::AbstractMatrix{Float32},
+    metacell_index_per_region_metacell::AbstractVector{<:Integer},
+    module_index_per_found_module::AbstractVector{<:Integer},
+    n_metacells::Integer,
+    n_modules::Integer,
+)::SparseMatrixCSC{Float32}
+    n_stored = count(!iszero, mean_cells_z_score_per_found_module_per_region_metacell)
+    return fill_sparse_mean_cells_z_score_per_metacell_per_module(
+        indtype_for_size(max(n_metacells, n_stored));
+        mean_cells_z_score_per_found_module_per_region_metacell,
+        metacell_index_per_region_metacell,
+        module_index_per_found_module,
+        n_metacells,
+        n_modules,
+        n_stored,
+    )
+end
+
+function fill_sparse_mean_cells_z_score_per_metacell_per_module(
+    ::Type{I};
+    mean_cells_z_score_per_found_module_per_region_metacell::AbstractMatrix{Float32},
+    metacell_index_per_region_metacell::AbstractVector{<:Integer},
+    module_index_per_found_module::AbstractVector{<:Integer},
+    n_metacells::Integer,
+    n_modules::Integer,
+    n_stored::Integer,
+)::SparseMatrixCSC{Float32, I} where {I <: Integer}
+    n_found_modules, n_region_metacells = size(mean_cells_z_score_per_found_module_per_region_metacell)
+    colptr = Vector{I}(undef, n_modules + 1)
+    rowval = Vector{I}(undef, n_stored)
+    nzval = Vector{Float32}(undef, n_stored)
+    colptr[1] = 1
+    n_filled = 0
+    found_module_position = 1
+    @inbounds for module_index in 1:n_modules
+        if found_module_position <= n_found_modules &&
+           module_index_per_found_module[found_module_position] == module_index
+            @views mean_cells_z_score_per_region_metacell =
+                mean_cells_z_score_per_found_module_per_region_metacell[found_module_position, :]
+            for region_metacell_position in 1:n_region_metacells
+                mean_cells_z_score = mean_cells_z_score_per_region_metacell[region_metacell_position]
+                if mean_cells_z_score != 0
+                    n_filled += 1
+                    rowval[n_filled] = metacell_index_per_region_metacell[region_metacell_position]
+                    nzval[n_filled] = mean_cells_z_score
+                end
+            end
+            found_module_position += 1
+        end
+        colptr[module_index + 1] = n_filled + 1
+    end
+    @assert n_filled == n_stored
+    @assert found_module_position == n_found_modules + 1
+    return SparseMatrixCSC(n_metacells, n_modules, colptr, rowval, nzval)
 end
 
 """

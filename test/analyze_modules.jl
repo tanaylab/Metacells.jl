@@ -2,6 +2,7 @@ import Metacells.AnalyzeModules.compute_punctuated_distance_z_score_per_point!
 import Metacells.AnalyzeModules.compute_stats_of_linear_fraction_in_region_cells_per_module_per_block
 import Metacells.AnalyzeModules.compute_z_score_per_found_module_per_region_cell!
 import Metacells.AnalyzeModules.PunctuatedDistanceBuffers
+import Metacells.AnalyzeModules.sparse_mean_cells_z_score_per_metacell_per_module
 
 # The punctuated z score by its definition, in `Float64`: each point's distance from the center of the other points,
 # against the mean and standard deviation of the other points' distances from that center.
@@ -232,5 +233,25 @@ nested_test("analyze_modules") do
             compute_punctuated_distance_z_score_per_point!(z_score_per_point, value_per_dim_per_column, 1:5; buffers)
             @test z_score_per_point == [0, 0, 0, 0, 0]
         end
+    end
+
+    nested_test("sparse_mean_cells_z_score_per_metacell_per_module") do
+        # Found modules 2 and 4 (of 5), in region metacells 3, 5 and 6 (of 7); one mean is zero.
+        mean_cells_z_score_per_metacell_per_module = sparse_mean_cells_z_score_per_metacell_per_module(;
+            mean_cells_z_score_per_found_module_per_region_metacell = Float32[
+                1.5 0 -2
+                0.5 3 1
+            ],
+            metacell_index_per_region_metacell = [3, 5, 6],
+            module_index_per_found_module = [2, 4],
+            n_metacells = 7,
+            n_modules = 5,
+        )
+        @test mean_cells_z_score_per_metacell_per_module isa SparseMatrixCSC{Float32, UInt16}
+        @test nnz(mean_cells_z_score_per_metacell_per_module) == 5
+        expected_mean_cells_z_score_per_metacell_per_module = zeros(Float32, 7, 5)
+        expected_mean_cells_z_score_per_metacell_per_module[[3, 6], 2] .= [1.5, -2]
+        expected_mean_cells_z_score_per_metacell_per_module[[3, 5, 6], 4] .= [0.5, 3, 1]
+        @test mean_cells_z_score_per_metacell_per_module == expected_mean_cells_z_score_per_metacell_per_module
     end
 end
