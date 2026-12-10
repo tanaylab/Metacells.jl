@@ -149,10 +149,7 @@ $(CONTRACT)
 @logged :mcs_ops @computation Contract(;
     axes = [metacell_axis(RequiredInput), block_axis(RequiredInput)],
     data = [vector_of_block_per_metacell(RequiredInput), vector_of_n_metacells_per_block(CreatedOutput)],
-) function compute_vector_of_n_metacells_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_n_metacells_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     n_metacells_per_block = daf["@ metacell / block =@ >> Count || 0"].array
     set_vector!(daf, "block", "n_metacells", n_metacells_per_block; overwrite)
     @debug "Mean metacells in block: $(mean(n_metacells_per_block))" _group = :mcs_results
@@ -176,10 +173,7 @@ $(CONTRACT)
         vector_of_block_per_metacell(RequiredInput),
         vector_of_n_cells_per_block(CreatedOutput),
     ],
-) function compute_vector_of_n_cells_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_n_cells_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     n_cells_per_block = daf["@ metacell : n_cells / block =@ >> Sum type UInt32 || 0"].array
     set_vector!(daf, "block", "n_cells", n_cells_per_block; overwrite)
     @debug "Mean cells in block: $(mean(n_cells_per_block))" _group = :mcs_results
@@ -226,10 +220,7 @@ $(CONTRACT)
         matrix_of_UMIs_per_gene_per_block(RequiredInput),
         vector_of_total_UMIs_per_block(CreatedOutput),
     ],
-) function compute_vector_of_total_UMIs_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_total_UMIs_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     total_UMIs_per_block = daf["@ block @ gene [ ! is_excluded ] :: UMIs >| Sum"].array
     set_vector!(daf, "block", "total_UMIs", total_UMIs_per_block; overwrite)
     @debug "Mean total UMIs in block: $(mean(total_UMIs_per_block))" _group = :mcs_results
@@ -254,10 +245,7 @@ $(CONTRACT)
         vector_of_total_UMIs_per_block(RequiredInput),
         matrix_of_linear_fraction_per_gene_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_linear_fraction_per_gene_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_matrix_of_linear_fraction_per_gene_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     indices_of_included_genes = get_query(daf, "@ gene [ ! is_excluded ] : index").array
     UMIs_per_block_per_included_gene = plain_array(daf["@ block @ gene [ ! is_excluded ] :: UMIs"])
     total_included_UMIs_per_block = plain_array(get_vector(daf, "block", "total_UMIs"))
@@ -292,7 +280,7 @@ $(CONTRACT)
         matrix_of_linear_fraction_per_gene_per_block(RequiredInput),
         matrix_of_log_linear_fraction_per_gene_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_log_linear_fraction_per_gene_per_block!(  # UNTESTED
+) function compute_matrix_of_log_linear_fraction_per_gene_per_block!(
     daf::DafWriter;
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_METACELLS,
     overwrite::Bool = false,
@@ -459,7 +447,7 @@ $(CONTRACT)
         vector_of_block_per_metacell(RequiredInput),
         matrix_of_rms_euclidean_skeleton_fold_distance_between_blocks(CreatedOutput),
     ],
-) function compute_matrix_of_rms_euclidean_skeleton_fold_distance_between_blocks!(  # UNTESTED
+) function compute_matrix_of_rms_euclidean_skeleton_fold_distance_between_blocks!(
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
@@ -808,7 +796,7 @@ $(CONTRACT)
         vector_of_block_closest_by_pertinent_markers_per_cell(RequiredInput),
         matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block!(  # UNTESTED
+) function compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block!(
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
@@ -858,7 +846,7 @@ $(CONTRACT)
         vector_of_block_closest_by_pertinent_markers_per_cell(RequiredInput),
         matrix_of_confusion_by_closest_by_pertinent_markers_per_metacell_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_metacell_per_block!(  # UNTESTED
+) function compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_metacell_per_block!(
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
@@ -1049,10 +1037,7 @@ $(CONTRACT)
         matrix_of_is_in_neighborhood_per_block_per_block(RequiredInput),
         vector_of_n_neighborhood_blocks_per_block(CreatedOutput),
     ],
-) function compute_vector_of_n_neighborhood_blocks_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_n_neighborhood_blocks_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     n_neighborhood_blocks_per_block = daf["@ block @ block :: is_in_neighborhood >- Sum type UInt32"].array
     set_vector!(daf, "block", "n_neighborhood_blocks", n_neighborhood_blocks_per_block; overwrite)
     @debug "Mean blocks in neighborhood: $(mean(n_neighborhood_blocks_per_block))" _group = :mcs_results
@@ -1076,10 +1061,7 @@ $(CONTRACT)
         matrix_of_is_in_neighborhood_per_block_per_block(RequiredInput),
         vector_of_n_neighborhood_metacells_per_block(CreatedOutput),
     ],
-) function compute_vector_of_n_neighborhood_metacells_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_n_neighborhood_metacells_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     compute_vector_of_neighborhood_something_per_block(
         daf;
         overwrite,
@@ -1108,10 +1090,7 @@ $(CONTRACT)
         matrix_of_is_in_neighborhood_per_block_per_block(RequiredInput),
         vector_of_n_neighborhood_cells_per_block(CreatedOutput),
     ],
-) function compute_vector_of_n_neighborhood_cells_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_n_neighborhood_cells_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     compute_vector_of_neighborhood_something_per_block(
         daf;
         overwrite,
@@ -1211,10 +1190,7 @@ $(CONTRACT)
         matrix_of_is_in_environment_per_metacell_per_block(RequiredInput),
         vector_of_n_environment_metacells_per_block(CreatedOutput),
     ],
-) function compute_vector_of_n_environment_metacells_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_n_environment_metacells_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     n_environment_metacells_per_block = daf["@ metacell @ block :: is_in_environment >- Sum type UInt32"].array
     set_vector!(daf, "block", "n_environment_metacells", n_environment_metacells_per_block; overwrite)
     @debug "Mean metacells in environment: $(mean(n_environment_metacells_per_block))" _group = :mcs_results
@@ -1238,10 +1214,7 @@ $(CONTRACT)
         matrix_of_is_in_environment_per_metacell_per_block(RequiredInput),
         vector_of_n_environment_cells_per_block(CreatedOutput),
     ],
-) function compute_vector_of_n_environment_cells_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_n_environment_cells_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     compute_vector_of_environment_something_per_block(
         daf;
         overwrite,
@@ -1510,7 +1483,7 @@ $(CONTRACT)
         matrix_of_log_linear_fraction_per_gene_per_metacell(RequiredInput),
         matrix_of_is_environment_distinct_per_gene_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_is_environment_distinct_per_gene_per_block!(  # UNTESTED
+) function compute_matrix_of_is_environment_distinct_per_gene_per_block!(
     daf::DafWriter;
     min_distinct_gene_max_fraction::AbstractFloat = 2 ^ -14.5,
     min_distinct_gene_mean_fold::Real = 2,
@@ -1597,7 +1570,7 @@ end
 
 # Whether one gene is distinct in each block's environment, given its values in all the metacells. An insignificant fold
 # counts as zero in the mean.
-function fill_is_environment_distinct_per_block!(;  # UNTESTED
+function fill_is_environment_distinct_per_block!(;
     is_environment_distinct_per_block::AbstractVector{Bool},
     indices_of_environment_metacells_per_block::AbstractVector{<:AbstractVector{<:Integer}},
     total_UMIs_per_metacell::AbstractVector{<:Integer},
@@ -2002,7 +1975,7 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_environment_per_gene_
         matrix_of_log_linear_fraction_per_gene_per_metacell(RequiredInput),
         matrix_of_is_correlated_with_skeleton_in_environment_per_gene_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_is_correlated_with_skeleton_in_environment_per_gene_per_block!(  # UNTESTED
+) function compute_matrix_of_is_correlated_with_skeleton_in_environment_per_gene_per_block!(
     daf::DafWriter;
     min_gene_correlation::AbstractFloat = function_default(
         compute_vector_of_is_correlated_with_skeleton_per_gene!,
@@ -2247,19 +2220,16 @@ end
 # repositories share the cell axis (the kernel then reads the base blocks positionally, which is cheaper); otherwise
 # maps each of the other repository's cells to its base block by name (the other cells being a subset of the base
 # cells).
-function base_block_index_per_other_cell(  # UNTESTED
-    base_daf::DafReader,
-    other_daf::DafReader,
-)::Maybe{Vector{<:Integer}}
+function base_block_index_per_other_cell(base_daf::DafReader, other_daf::DafReader)::Maybe{Vector{<:Integer}}
     if is_equal_array(axis_vector(base_daf, "cell"), axis_vector(other_daf, "cell"))
         return nothing
     end
-    base_block_index_per_base_cell = get_query(base_daf, "@ cell : metacell ?? 0 : block : index").array
-    return base_block_index_per_base_cell[axis_indices(base_daf, "cell", axis_vector(other_daf, "cell"))]
+    base_block_index_per_base_cell = get_query(base_daf, "@ cell : metacell ?? 0 : block : index").array  # UNTESTED
+    return base_block_index_per_base_cell[axis_indices(base_daf, "cell", axis_vector(other_daf, "cell"))]  # UNTESTED
 end
 
 # The block of each cell which has a metacell, and zero for the cells which don't.
-function own_block_indices(  # UNTESTED
+function own_block_indices(
     block_index_per_cell::AbstractVector{T},
     metacell_index_per_cell::AbstractVector{<:Integer},
 )::Vector{T} where {T <: Integer}
@@ -2279,7 +2249,7 @@ end
 # two uses); the blocks, neighborhoods and gene axis come from `base_daf`. Returns the per-gene-per-base-block
 # correlation matrix and the number of participating neighborhood cells per base block (for the caller to discard blocks
 # with too few cells to correlate).
-function correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_base_block(;  # UNTESTED
+function correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_base_block(;
     base_daf::DafReader,
     metacell_index_per_cell::AbstractVector{<:Integer},
     total_UMIs_per_cell::AbstractVector{<:Integer},
@@ -2308,7 +2278,7 @@ function correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_
     base_block_index_per_cell = if base_block_index_per_cell === nothing
         get_query(base_daf, "@ cell : metacell ?? 0 : block : index").array
     else
-        base_block_index_per_cell
+        base_block_index_per_cell  # UNTESTED
     end
     n_cells = length(base_block_index_per_cell)
     @assert length(metacell_index_per_cell) == n_cells
@@ -2368,7 +2338,7 @@ end
 # logs a single mean; otherwise it logs the in-bin and out-of-bin means separately (the cross-validation split). The
 # `metacells_qualifier` ("punctuated" or "projected") distinguishes the two correlation kinds in the log text, which the
 # summary scripts grep.
-function log_base_neighborhood_correlation_means(;  # UNTESTED
+function log_base_neighborhood_correlation_means(;
     base_daf::DafReader,
     correlation_per_gene_per_base_block::AbstractMatrix{<:AbstractFloat},
     n_participating_cells_per_base_block::AbstractVector{<:Integer},
@@ -2379,7 +2349,7 @@ function log_base_neighborhood_correlation_means(;  # UNTESTED
     is_base_neighborhood_marker_per_gene_per_base_block =
         get_matrix(base_daf, "gene", "block", "is_neighborhood_marker")
 
-    function mean_over_relevant(is_relevant_per_gene::AbstractVector{Bool})::Vector{Float32}  # UNTESTED
+    function mean_over_relevant(is_relevant_per_gene::AbstractVector{Bool})::Vector{Float32}
         return mean_relevant_correlation_per_participating_base_block(;
             correlation_per_gene_per_base_block,
             n_participating_cells_per_base_block,
@@ -2388,9 +2358,9 @@ function log_base_neighborhood_correlation_means(;  # UNTESTED
         )
     end
 
-    function log_mean(mean_per_base_block::AbstractVector{<:AbstractFloat})::Float64  # UNTESTED
-        valid_mean_per_base_block = filter(!isnan, mean_per_base_block)
-        return isempty(valid_mean_per_base_block) ? NaN : mean(Float64, valid_mean_per_base_block)
+    function log_mean(mean_per_base_block::AbstractVector{<:AbstractFloat})::Float64
+        valid_mean_per_base_block = filter(!isnan, mean_per_base_block)  # UNTESTED
+        return isempty(valid_mean_per_base_block) ? NaN : mean(Float64, valid_mean_per_base_block)  # UNTESTED
     end
 
     if is_in_bin_per_gene === nothing
@@ -2400,13 +2370,13 @@ function log_base_neighborhood_correlation_means(;  # UNTESTED
             "$(metacells_qualifier) metacells: $(log_mean(all_mean_per_base_block))"
         ) _group = :mcs_results
     else
-        in_bin_mean_per_base_block = mean_over_relevant(is_pertinent_per_gene .& is_in_bin_per_gene)
-        out_bin_mean_per_base_block = mean_over_relevant(is_pertinent_per_gene .& .!is_in_bin_per_gene)
-        @debug (
+        in_bin_mean_per_base_block = mean_over_relevant(is_pertinent_per_gene .& is_in_bin_per_gene)  # UNTESTED
+        out_bin_mean_per_base_block = mean_over_relevant(is_pertinent_per_gene .& .!is_in_bin_per_gene)  # UNTESTED
+        @debug (  # UNTESTED
             "Mean correlation of base neighborhood bin pertinent marker genes between base neighborhood cells and " *
             "their $(metacells_qualifier) metacells: $(log_mean(in_bin_mean_per_base_block))"
         ) _group = :mcs_results
-        @debug (
+        @debug (  # UNTESTED
             "Mean correlation of base neighborhood !bin pertinent marker genes between base neighborhood cells and " *
             "their $(metacells_qualifier) metacells: $(log_mean(out_bin_mean_per_base_block))"
         ) _group = :mcs_results
@@ -2416,7 +2386,7 @@ end
 
 # The mean correlation per base block of its markers which are relevant. A base block with fewer than two participating
 # cells, or with no such genes, is `NaN`.
-function mean_relevant_correlation_per_participating_base_block(;  # UNTESTED
+function mean_relevant_correlation_per_participating_base_block(;
     correlation_per_gene_per_base_block::AbstractMatrix{<:AbstractFloat},
     n_participating_cells_per_base_block::AbstractVector{<:Integer},
     is_marker_per_gene_per_base_block::AbstractMatrix{Bool},
@@ -2428,7 +2398,7 @@ function mean_relevant_correlation_per_participating_base_block(;  # UNTESTED
     mean_per_base_block = fill(NaN32, n_base_blocks)
     for base_block_index in 1:n_base_blocks
         if n_participating_cells_per_base_block[base_block_index] < 2
-            continue
+            continue  # UNTESTED
         end
         fill_dense_column!(is_marker_per_gene, read_column(marker_reader, base_block_index))
         sum_correlation = 0.0
@@ -2505,7 +2475,7 @@ $(CONTRACT2)
         vector_of_n_neighborhood_cells_per_block(RequiredInput),
         matrix_of_is_in_neighborhood_per_block_per_block(RequiredInput),
     ],
-) function compute_matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block!(;  # UNTESTED
+) function compute_matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block!(;
     other_daf::DafWriter,
     base_daf::DafReader,
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
@@ -2518,7 +2488,7 @@ $(CONTRACT2)
     @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(other_daf, "gene"))
 
     if has_axis(other_daf, "base_block")
-        @assert is_equal_array(axis_vector(other_daf, "base_block"), axis_vector(base_daf, "block"))
+        @assert is_equal_array(axis_vector(other_daf, "base_block"), axis_vector(base_daf, "block"))  # UNTESTED
     else
         copy_axis!(source = base_daf, destination = other_daf, axis = "block", rename = "base_block"; overwrite)
     end
@@ -2561,10 +2531,10 @@ $(CONTRACT2)
     else
         # The gene `bin` is a cross-validation property of the model (`other_daf`), not of the base repository, which
         # has no bins. It is not part of the contract, so read it from the unwrapped daf.
-        daf = other_daf isa DataAxesFormats.Contracts.ContractDaf ? other_daf.daf : other_daf
-        is_in_bin_per_gene = plain_array(get_vector(daf, "gene", "bin")) .== bin
-        @assert any(is_in_bin_per_gene)
-        @assert !all(is_in_bin_per_gene)
+        daf = other_daf isa DataAxesFormats.Contracts.ContractDaf ? other_daf.daf : other_daf  # UNTESTED
+        is_in_bin_per_gene = plain_array(get_vector(daf, "gene", "bin")) .== bin  # UNTESTED
+        @assert any(is_in_bin_per_gene)  # UNTESTED
+        @assert !all(is_in_bin_per_gene)  # UNTESTED
     end
 
     log_base_neighborhood_correlation_means(;
@@ -2623,7 +2593,7 @@ $(CONTRACT2)
         vector_of_is_lateral_per_gene(RequiredInput),
         matrix_of_is_environment_marker_per_gene_per_block(RequiredInput),
     ],
-) function compute_vector_of_mean_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_base_block!(;  # UNTESTED
+) function compute_vector_of_mean_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_base_block!(;
     other_daf::DafWriter,
     base_daf::DafReader,
     overwrite::Bool = false,
@@ -2673,7 +2643,7 @@ end
 # The mean correlation per base block of its relevant genes: its environment markers which aren't lateral and have a
 # nonzero correlation. Each base block's columns are read once, and its genes are summed in order, so the sums don't
 # depend on the number of threads.
-function fill_mean_relevant_correlation_per_base_block!(;  # UNTESTED
+function fill_mean_relevant_correlation_per_base_block!(;
     mean_correlation_per_base_block::AbstractVector{Float32},
     is_lateral_per_gene::AbstractVector{Bool},
     is_environment_marker_per_gene_per_base_block::AbstractMatrix{Bool},
@@ -3174,7 +3144,7 @@ $(CONTRACT2)
         vector_of_n_neighborhood_cells_per_block(RequiredInput),
         matrix_of_is_in_neighborhood_per_block_per_block(RequiredInput),
     ],
-) function compute_matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block!(;  # UNTESTED
+) function compute_matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block!(;
     other_daf::DafWriter,
     base_daf::DafReader,
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
@@ -3187,7 +3157,7 @@ $(CONTRACT2)
     @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(other_daf, "gene"))
 
     if has_axis(other_daf, "base_block")
-        @assert is_equal_array(axis_vector(other_daf, "base_block"), axis_vector(base_daf, "block"))
+        @assert is_equal_array(axis_vector(other_daf, "base_block"), axis_vector(base_daf, "block"))  # UNTESTED
     else
         copy_axis!(source = base_daf, destination = other_daf, axis = "block", rename = "base_block"; overwrite)
     end
@@ -3234,10 +3204,10 @@ $(CONTRACT2)
     else
         # The gene `bin` is a cross-validation property of the model (`other_daf`), not of the base repository, which
         # has no bins. It is not part of the contract, so read it from the unwrapped daf.
-        daf = other_daf isa DataAxesFormats.Contracts.ContractDaf ? other_daf.daf : other_daf
-        is_in_bin_per_gene = plain_array(get_vector(daf, "gene", "bin")) .== bin
-        @assert any(is_in_bin_per_gene)
-        @assert !all(is_in_bin_per_gene)
+        daf = other_daf isa DataAxesFormats.Contracts.ContractDaf ? other_daf.daf : other_daf  # UNTESTED
+        is_in_bin_per_gene = plain_array(get_vector(daf, "gene", "bin")) .== bin  # UNTESTED
+        @assert any(is_in_bin_per_gene)  # UNTESTED
+        @assert !all(is_in_bin_per_gene)  # UNTESTED
     end
 
     log_base_neighborhood_correlation_means(;
@@ -3315,7 +3285,7 @@ $(CONTRACT2)
         vector_of_n_neighborhood_cells_per_block(RequiredInput),
         matrix_of_is_in_neighborhood_per_block_per_block(RequiredInput),
     ],
-) function compute_matrix_of_correlation_between_base_neighborhood_cells_and_projected_punctuated_metacells_per_gene_per_base_block!(;  # UNTESTED
+) function compute_matrix_of_correlation_between_base_neighborhood_cells_and_projected_punctuated_metacells_per_gene_per_base_block!(;
     other_daf::DafWriter,
     base_daf::DafReader,
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
@@ -3328,7 +3298,7 @@ $(CONTRACT2)
     @assert is_equal_array(axis_vector(base_daf, "gene"), axis_vector(other_daf, "gene"))
 
     if has_axis(other_daf, "base_block")
-        @assert is_equal_array(axis_vector(other_daf, "base_block"), axis_vector(base_daf, "block"))
+        @assert is_equal_array(axis_vector(other_daf, "base_block"), axis_vector(base_daf, "block"))  # UNTESTED
     else
         copy_axis!(source = base_daf, destination = other_daf, axis = "block", rename = "base_block"; overwrite)
     end
@@ -3352,7 +3322,7 @@ $(CONTRACT2)
     # axis).
     is_participating_per_cell = metacell_index_per_cell .> 0
     if base_block_index_per_cell !== nothing
-        is_participating_per_cell = is_participating_per_cell .& (base_block_index_per_cell .> 0)
+        is_participating_per_cell = is_participating_per_cell .& (base_block_index_per_cell .> 0)  # UNTESTED
     end
     n_participating_cells = sum(is_participating_per_cell)
     n_punctuated_cells = sum(is_punctuated_per_cell .& is_participating_per_cell)
@@ -3395,10 +3365,10 @@ $(CONTRACT2)
     else
         # The gene `bin` is a cross-validation property of the model (`other_daf`), not of the base repository, which
         # has no bins. It is not part of the contract, so read it from the unwrapped daf.
-        daf = other_daf isa DataAxesFormats.Contracts.ContractDaf ? other_daf.daf : other_daf
-        is_in_bin_per_gene = plain_array(get_vector(daf, "gene", "bin")) .== bin
-        @assert any(is_in_bin_per_gene)
-        @assert !all(is_in_bin_per_gene)
+        daf = other_daf isa DataAxesFormats.Contracts.ContractDaf ? other_daf.daf : other_daf  # UNTESTED
+        is_in_bin_per_gene = plain_array(get_vector(daf, "gene", "bin")) .== bin  # UNTESTED
+        @assert any(is_in_bin_per_gene)  # UNTESTED
+        @assert !all(is_in_bin_per_gene)  # UNTESTED
     end
 
     log_base_neighborhood_correlation_means(;
@@ -3431,10 +3401,7 @@ $(CONTRACT)
         vector_of_type_per_metacell(RequiredInput),
         vector_of_type_per_block(CreatedOutput),
     ],
-) function compute_vector_of_type_per_block_by_metacells!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_type_per_block_by_metacells!(daf::DafWriter; overwrite::Bool = false)::Nothing
     type_per_block = daf["@ metacell : type / block =@ >> Mode"].array
     set_vector!(daf, "block", "type", type_per_block; overwrite)
     return nothing
@@ -3610,7 +3577,7 @@ $(CONTRACT)
         vector_of_block_per_metacell(RequiredInput),
         matrix_of_is_in_environment_per_metacell_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_is_in_environment_per_metacell_per_block!(  # UNTESTED
+) function compute_matrix_of_is_in_environment_per_metacell_per_block!(
     daf::DafWriter;
     max_environment_metacell_relative_distance::AbstractFloat = 0.5,
     environment_distance_base_quantile::AbstractFloat = 0.95,

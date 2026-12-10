@@ -83,10 +83,7 @@ $(CONTRACT)
 @logged :mcs_ops @computation Contract(;
     axes = [metacell_axis(RequiredInput), cell_axis(RequiredInput)],
     data = [vector_of_metacell_per_cell(RequiredInput), vector_of_n_cells_per_metacell(CreatedOutput)],
-) function compute_vector_of_n_cells_per_metacell!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_n_cells_per_metacell!(daf::DafWriter; overwrite::Bool = false)::Nothing
     n_cells_per_metacell = daf["@ cell / metacell =@ >> Count"].array
     set_vector!(daf, "metacell", "n_cells", n_cells_per_metacell; overwrite)
     @debug "Mean cells in metacell: $(mean(n_cells_per_metacell))" _group = :mcs_results
@@ -110,10 +107,7 @@ $(CONTRACT)
         matrix_of_UMIs_per_gene_per_cell(RequiredInput),
         matrix_of_UMIs_per_gene_per_metacell(CreatedOutput),
     ],
-) function compute_matrix_of_UMIs_per_gene_per_metacell!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_matrix_of_UMIs_per_gene_per_metacell!(daf::DafWriter; overwrite::Bool = false)::Nothing
     UMIs_per_gene_per_metacell = daf["@ gene @ cell :: UMIs |/ metacell =@ >| Sum type UInt32"].array
     set_matrix!(daf, "gene", "metacell", "UMIs", bestify(UMIs_per_gene_per_metacell); overwrite)
     return nothing
@@ -136,10 +130,7 @@ $(CONTRACT)
         matrix_of_UMIs_per_gene_per_metacell(RequiredInput),
         vector_of_total_UMIs_per_metacell(CreatedOutput),
     ],
-) function compute_vector_of_total_UMIs_per_metacell!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_total_UMIs_per_metacell!(daf::DafWriter; overwrite::Bool = false)::Nothing
     total_UMIs_per_metacell = daf["@ metacell @ gene [ ! is_excluded ] :: UMIs >| Sum"].array
     set_vector!(daf, "metacell", "total_UMIs", total_UMIs_per_metacell; overwrite)
     @debug "Mean UMIs in metacell: $(mean(total_UMIs_per_metacell))" _group = :mcs_results
@@ -164,10 +155,7 @@ $(CONTRACT)
         vector_of_total_UMIs_per_metacell(RequiredInput),
         matrix_of_linear_fraction_per_gene_per_metacell(CreatedOutput),
     ],
-) function compute_matrix_of_linear_fraction_per_gene_per_metacell!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_matrix_of_linear_fraction_per_gene_per_metacell!(daf::DafWriter; overwrite::Bool = false)::Nothing
     n_genes = axis_length(daf, "gene")
     n_metacells = axis_length(daf, "metacell")
 
@@ -581,10 +569,7 @@ $(CONTRACT)
         vector_of_type_per_cell(RequiredInput),
         vector_of_type_per_metacell(CreatedOutput),
     ],
-) function compute_vector_of_type_per_metacell_by_cells!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_type_per_metacell_by_cells!(daf::DafWriter; overwrite::Bool = false)::Nothing
     type_per_metacell = daf["@ cell : type / metacell =@ >> Mode"].array
     set_vector!(daf, "metacell", "type", type_per_metacell; overwrite)
     return nothing
@@ -662,7 +647,7 @@ $(CONTRACT)
         matrix_of_log_linear_fraction_per_gene_per_metacell(RequiredInput),
         matrix_of_correlation_between_markers_per_gene_per_gene(CreatedOutput),
     ],
-) function compute_matrix_of_correlation_between_markers_per_gene_per_gene!(  # UNTESTED
+) function compute_matrix_of_correlation_between_markers_per_gene_per_gene!(
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
@@ -680,7 +665,7 @@ struct PriorInitialization <: UMAP.AbstractInitialization
 end
 
 # `UMAP.optimize_embedding!` mutates the embedding in place, so hand it a copy of the prior positions.
-function UMAP.initialize_embedding(  # UNTESTED
+function UMAP.initialize_embedding(
     ::AbstractMatrix{T},
     ::UMAP._EuclideanManifold{N},
     initialization::PriorInitialization,
@@ -692,7 +677,7 @@ end
 # The initial 2D position of each metacell of `daf` - the mean position of the `prev_daf` metacells of its cells. A
 # metacell all of whose cells were outliers in `prev_daf` has no position to inherit, and is placed at the origin with a
 # slight random offset (as `UMAP` itself does) so such metacells do not coincide.
-function compute_prior_position_per_metacell(;  # UNTESTED
+function compute_prior_position_per_metacell(;
     daf::DafReader,
     prev_daf::DafReader,
     rng::AbstractRNG,
@@ -720,7 +705,7 @@ function compute_prior_position_per_metacell(;  # UNTESTED
 
     n_unpositioned_metacells = count(==(0), n_positioned_cells_per_metacell)
     if n_unpositioned_metacells > 0
-        @debug "Metacells with no previous position: $(n_unpositioned_metacells)" _group = :mcs_results
+        @debug "Metacells with no previous position: $(n_unpositioned_metacells)" _group = :mcs_results  # UNTESTED
     end
 
     position_per_metacell = Vector{Vector{Float32}}(undef, n_metacells)
@@ -730,7 +715,7 @@ function compute_prior_position_per_metacell(;  # UNTESTED
             position_per_metacell[metacell_index] =
                 Float32[sum_x_per_metacell[metacell_index] / n_cells, sum_y_per_metacell[metacell_index] / n_cells]
         else
-            position_per_metacell[metacell_index] = Float32[randn(rng) / 10000, randn(rng) / 10000]
+            position_per_metacell[metacell_index] = Float32[randn(rng) / 10000, randn(rng) / 10000]  # UNTESTED
         end
     end
 
@@ -739,7 +724,7 @@ end
 
 # Add the previous position of each cell's previous metacell into the sums of its metacell, and count the cells with
 # both a metacell and a previous metacell.
-function sum_prev_positions_per_metacell!(;  # UNTESTED
+function sum_prev_positions_per_metacell!(;
     sum_x_per_metacell::AbstractVector{Float64},
     sum_y_per_metacell::AbstractVector{Float64},
     n_positioned_cells_per_metacell::AbstractVector{<:Integer},
@@ -752,7 +737,7 @@ function sum_prev_positions_per_metacell!(;  # UNTESTED
         metacell_index = metacell_index_per_cell[cell_index]
         prev_metacell_index = prev_metacell_index_per_cell[cell_index]
         if metacell_index == 0 || prev_metacell_index == 0
-            continue
+            continue  # UNTESTED
         end
         sum_x_per_metacell[metacell_index] += umap_x_per_prev_metacell[prev_metacell_index]
         sum_y_per_metacell[metacell_index] += umap_y_per_prev_metacell[prev_metacell_index]
@@ -858,8 +843,8 @@ $(CONTRACT2)
         if prev_daf === nothing
             return UMAP.fit(knn_graph, 2; options...)
         else
-            init = PriorInitialization(compute_prior_position_per_metacell(; daf, prev_daf, rng))  # UNTESTED
-            return UMAP.fit(knn_graph, 2; options..., init, n_epochs = 200)  # UNTESTED
+            init = PriorInitialization(compute_prior_position_per_metacell(; daf, prev_daf, rng))
+            return UMAP.fit(knn_graph, 2; options..., init, n_epochs = 200)
         end
     end
     set_vector!(daf, "metacell", "umap_x", Float32[point[1] for point in result.embedding]; overwrite)

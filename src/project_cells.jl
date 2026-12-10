@@ -183,7 +183,7 @@ $(CONTRACT2)
         vector_of_mean_euclidean_modules_cells_distance_per_metacell(RequiredInput),
         vector_of_std_euclidean_modules_cells_distance_per_metacell(RequiredInput),
     ],
-) function compute_cells_projection!(;  # UNTESTED
+) function compute_cells_projection!(;
     query_daf::DafWriter,
     atlas_daf::DafReader,
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
@@ -334,7 +334,7 @@ $(CONTRACT2)
     return nothing
 end
 
-function map_query_atlas_genes(;  # UNTESTED
+function map_query_atlas_genes(;
     query_daf::DafReader,
     atlas_daf::DafReader,
 )::Tuple{AbstractVector{<:Integer}, AbstractVector{<:Integer}}
@@ -357,29 +357,29 @@ end
 
 # The index of the metacell each query cell belongs to (0 if none), and its modules z-score in it. In a
 # self-projection, each grouped cell is tested punctuated against its own metacell. Otherwise, no cell has one.
-function own_metacells_of_query_cells(;  # UNTESTED
+function own_metacells_of_query_cells(;
     query_daf::DafReader,
     atlas_daf::DafReader,
     n_query_cells::Integer,
 )::Tuple{AbstractVector{<:Integer}, AbstractVector{<:AbstractFloat}}
     query_base_daf = query_daf
     if query_base_daf isa DataAxesFormats.Contracts.ContractDaf
-        query_base_daf = query_base_daf.daf
+        query_base_daf = query_base_daf.daf  # UNTESTED
     end
     atlas_base_daf = atlas_daf
     if atlas_base_daf isa DataAxesFormats.Contracts.ContractDaf
-        atlas_base_daf = atlas_base_daf.daf
+        atlas_base_daf = atlas_base_daf.daf  # UNTESTED
     end
 
     if query_base_daf === atlas_base_daf
-        own_metacell_index_per_query_cell = axis_indices(
+        own_metacell_index_per_query_cell = axis_indices(  # UNTESTED
             atlas_daf,
             "metacell",
             plain_array(get_vector(query_daf, "cell", "metacell"));
             allow_empty = true,
         )
-        metacell_modules_z_score_per_query_cell = plain_array(get_vector(query_daf, "cell", "metacell_modules_z_score"))
-        return own_metacell_index_per_query_cell, metacell_modules_z_score_per_query_cell
+        metacell_modules_z_score_per_query_cell = plain_array(get_vector(query_daf, "cell", "metacell_modules_z_score"))  # UNTESTED
+        return own_metacell_index_per_query_cell, metacell_modules_z_score_per_query_cell  # UNTESTED
     else
         return zeros(Int, n_query_cells), zeros(Float32, n_query_cells)
     end
@@ -414,7 +414,7 @@ struct ProjectionAtlas
     total_UMIs_per_metacell::Vector{UInt64}
 end
 
-function load_projection_atlas(;  # UNTESTED
+function load_projection_atlas(;
     query_daf::DafReader,
     atlas_daf::DafReader,
     query_gene_index_per_atlas_pertinent_marker::AbstractVector{<:Integer},
@@ -624,7 +624,7 @@ end
 
 # Fill the position of the module of each of the `indices_of_module_atlas_genes` among the found modules of a block (0
 # if the gene is in no module of the block).
-function fill_found_module_position_per_module_gene!(  # UNTESTED
+function fill_found_module_position_per_module_gene!(
     found_module_position_per_module_gene::AbstractVector{<:Unsigned},
     module_index_per_atlas_gene::AbstractVector{<:Integer},
     indices_of_module_atlas_genes::AbstractVector{<:Integer},
@@ -786,7 +786,7 @@ function projected_metacell_of_query_cell(
     block_index_per_metacell = projection_atlas.block_index_per_metacell
     block_index = provisional_block_index
     for visited_block_index in visited_block_indices
-        is_visited_per_block[visited_block_index] = false  # UNTESTED
+        is_visited_per_block[visited_block_index] = false
     end
     empty!(visited_block_indices)
     n_tests = 0
@@ -1008,7 +1008,7 @@ $(CONTRACT2)
         vector_of_is_marker_per_gene(RequiredInput),
         vector_of_is_lateral_per_gene(RequiredInput),
     ],
-) function compute_vector_of_correlation_between_cells_and_projected_metacells!(;  # UNTESTED
+) function compute_vector_of_correlation_between_cells_and_projected_metacells!(;
     query_daf::DafWriter,
     atlas_daf::DafReader,
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
@@ -1084,13 +1084,13 @@ $(CONTRACT2)
     index_in_query_per_common_pertinent_marker = axis_indices(query_daf, "gene", common_pertinent_markers)
 
     if query_daf isa DataAxesFormats.Contracts.ContractDaf
-        query_daf = query_daf.daf
+        query_daf = query_daf.daf  # UNTESTED
     end
     if atlas_daf isa DataAxesFormats.Contracts.ContractDaf
-        atlas_daf = atlas_daf.daf
+        atlas_daf = atlas_daf.daf  # UNTESTED
     end
     if query_daf === atlas_daf
-        qualifier = "self"
+        qualifier = "self"  # UNTESTED
     else
         qualifier = "common"
     end
@@ -1151,7 +1151,7 @@ $(CONTRACT2)
         matrix_of_is_neighborhood_marker_per_gene_per_block(OptionalInput),
         matrix_of_UMIs_per_gene_per_metacell(RequiredInput),
     ],
-) function compute_matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block!(;  # UNTESTED
+) function compute_matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block!(;
     query_daf::DafWriter,
     atlas_daf::DafReader,
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
@@ -1164,7 +1164,7 @@ $(CONTRACT2)
     @assert min_neighborhood_query_cells > 1
 
     if has_axis(query_daf, "projected_block")
-        @assert is_equal_array(axis_vector(atlas_daf, "block"), axis_vector(query_daf, "projected_block"))
+        @assert is_equal_array(axis_vector(atlas_daf, "block"), axis_vector(query_daf, "projected_block"))  # UNTESTED
     else
         copy_axis!(source = atlas_daf, destination = query_daf, axis = "block", rename = "projected_block"; overwrite)
     end
@@ -1244,28 +1244,28 @@ $(CONTRACT2)
         end
 
     else
-        if atlas_daf isa DataAxesFormats.Contracts.ContractDaf
-            daf = atlas_daf.daf
+        if atlas_daf isa DataAxesFormats.Contracts.ContractDaf  # UNTESTED
+            daf = atlas_daf.daf  # UNTESTED
         else
-            daf = atlas_daf
+            daf = atlas_daf  # UNTESTED
         end
-        is_in_bin_per_atlas_gene = plain_array(get_vector(daf, "gene", "bin")) .== bin
-        is_in_bin_per_common_included_gene = is_in_bin_per_atlas_gene[indices_of_common_included_atlas_genes]
-        @assert any(is_in_bin_per_common_included_gene)
-        @assert !all(is_in_bin_per_common_included_gene)
+        is_in_bin_per_atlas_gene = plain_array(get_vector(daf, "gene", "bin")) .== bin  # UNTESTED
+        is_in_bin_per_common_included_gene = is_in_bin_per_atlas_gene[indices_of_common_included_atlas_genes]  # UNTESTED
+        @assert any(is_in_bin_per_common_included_gene)  # UNTESTED
+        @assert !all(is_in_bin_per_common_included_gene)  # UNTESTED
 
-        is_in_bin_pertinent_marker_per_common_included_gene =
+        is_in_bin_pertinent_marker_per_common_included_gene =  # UNTESTED
             is_pertinent_marker_per_common_included_gene .& is_in_bin_per_common_included_gene
-        is_out_bin_pertinent_marker_per_common_included_gene =
+        is_out_bin_pertinent_marker_per_common_included_gene =  # UNTESTED
             is_pertinent_marker_per_common_included_gene .& .!is_in_bin_per_common_included_gene
-        @assert any(is_in_bin_pertinent_marker_per_common_included_gene)
-        @assert any(is_out_bin_pertinent_marker_per_common_included_gene)
+        @assert any(is_in_bin_pertinent_marker_per_common_included_gene)  # UNTESTED
+        @assert any(is_out_bin_pertinent_marker_per_common_included_gene)  # UNTESTED
 
-        in_bin_mean_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)
-        out_bin_mean_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)
-        if is_neighborhood_marker_per_atlas_gene_per_atlas_block !== nothing
-            in_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)
-            out_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)
+        in_bin_mean_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)  # UNTESTED
+        out_bin_mean_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)  # UNTESTED
+        if is_neighborhood_marker_per_atlas_gene_per_atlas_block !== nothing  # UNTESTED
+            in_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)  # UNTESTED
+            out_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)  # UNTESTED
         end
     end
 
@@ -1300,17 +1300,17 @@ $(CONTRACT2)
 
     if mean_neighborhood_pertinent_markers_correlation_per_atlas_block === nothing &&
        in_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block === nothing
-        is_neighborhood_pertinent_marker_per_common_included_gene = nothing
-        is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
-        is_out_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
+        is_neighborhood_pertinent_marker_per_common_included_gene = nothing  # UNTESTED
+        is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing  # UNTESTED
+        is_out_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing  # UNTESTED
     else
         is_neighborhood_pertinent_marker_per_common_included_gene = BitVector(undef, n_common_included_genes)
         if in_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block === nothing
             is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
             is_out_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
         else
-            is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = BitVector(undef, n_common_included_genes)
-            is_out_bin_neighborhood_pertinent_marker_per_common_included_gene =
+            is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = BitVector(undef, n_common_included_genes)  # UNTESTED
+            is_out_bin_neighborhood_pertinent_marker_per_common_included_gene =  # UNTESTED
                 BitVector(undef, n_common_included_genes)
         end
     end
@@ -1318,8 +1318,8 @@ $(CONTRACT2)
     for atlas_block_index in 1:n_atlas_blocks
         n_neighborhood_query_cells = n_neighborhood_query_cells_per_atlas_block[atlas_block_index]
         if n_neighborhood_query_cells < min_neighborhood_query_cells
-            if n_neighborhood_query_cells > 0
-                @warn (
+            if n_neighborhood_query_cells > 0  # UNTESTED
+                @warn (  # UNTESTED
                     "Ignoring too few query cells: $(n_neighborhood_query_cells) for the neighborhood of the atlas" *
                     " block: $(name_per_atlas_block[atlas_block_index])"
                 )
@@ -1333,9 +1333,9 @@ $(CONTRACT2)
                         atlas_block_index,
                     ] .& .! is_lateral_per_common_included_gene
                 if !any(is_neighborhood_pertinent_marker_per_common_included_gene)
-                    n_block_neighborhood_markers =
+                    n_block_neighborhood_markers =  # UNTESTED
                         sum(@view(is_neighborhood_marker_per_atlas_gene_per_atlas_block[:, atlas_block_index]))
-                    n_common_included_block_neighborhood_markers = sum(
+                    n_common_included_block_neighborhood_markers = sum(  # UNTESTED
                         @view(
                             is_neighborhood_marker_per_atlas_gene_per_atlas_block[
                                 indices_of_common_included_atlas_genes,
@@ -1343,8 +1343,8 @@ $(CONTRACT2)
                             ]
                         ),
                     )
-                    n_common_included_lateral = sum(is_lateral_per_common_included_gene)
-                    @warn (
+                    n_common_included_lateral = sum(is_lateral_per_common_included_gene)  # UNTESTED
+                    @warn (  # UNTESTED
                         "Skipping atlas block: $(name_per_atlas_block[atlas_block_index]): no non-lateral" *
                         " neighborhood markers\n" *
                         "  block neighborhood markers: $(n_block_neighborhood_markers)\n" *
@@ -1353,16 +1353,16 @@ $(CONTRACT2)
                         "  common+included lateral genes: $(n_common_included_lateral)\n" *
                         "  common+included genes: $(length(indices_of_common_included_atlas_genes))"
                     )
-                    continue
+                    continue  # UNTESTED
                 end
 
                 if is_in_bin_neighborhood_pertinent_marker_per_common_included_gene !== nothing
-                    @. is_in_bin_neighborhood_pertinent_marker_per_common_included_gene =
+                    @. is_in_bin_neighborhood_pertinent_marker_per_common_included_gene =  # UNTESTED
                         is_neighborhood_pertinent_marker_per_common_included_gene & is_in_bin_per_common_included_gene
-                    @. is_out_bin_neighborhood_pertinent_marker_per_common_included_gene =
+                    @. is_out_bin_neighborhood_pertinent_marker_per_common_included_gene =  # UNTESTED
                         is_neighborhood_pertinent_marker_per_common_included_gene & !is_in_bin_per_common_included_gene
-                    @assert any(is_in_bin_neighborhood_pertinent_marker_per_common_included_gene)
-                    @assert any(is_out_bin_neighborhood_pertinent_marker_per_common_included_gene)
+                    @assert any(is_in_bin_neighborhood_pertinent_marker_per_common_included_gene)  # UNTESTED
+                    @assert any(is_out_bin_neighborhood_pertinent_marker_per_common_included_gene)  # UNTESTED
                 end
             end
 
@@ -1420,20 +1420,20 @@ $(CONTRACT2)
     )
 
     if query_daf isa DataAxesFormats.Contracts.ContractDaf
-        query_daf = query_daf.daf
+        query_daf = query_daf.daf  # UNTESTED
     end
     if atlas_daf isa DataAxesFormats.Contracts.ContractDaf
-        atlas_daf = atlas_daf.daf
+        atlas_daf = atlas_daf.daf  # UNTESTED
     end
     if query_daf === atlas_daf
-        first_qualifier = "self"
-        projected_qualifier = " self"
+        first_qualifier = "self"  # UNTESTED
+        projected_qualifier = " self"  # UNTESTED
     else
         first_qualifier = "common"
         if bin === nothing
             projected_qualifier = ""
         else
-            projected_qualifier = " cross"
+            projected_qualifier = " cross"  # UNTESTED
         end
     end
 

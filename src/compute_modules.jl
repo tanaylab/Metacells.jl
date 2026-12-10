@@ -224,7 +224,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     ) do block_index, rng
         worker_id = current_worker_id(block_index, n_blocks)
         if module_status_per_gene_per_block === nothing
-            module_status_per_gene = nothing  # UNTESTED
+            module_status_per_gene = nothing
         else
             @views module_status_per_gene = module_status_per_gene_per_block[:, block_index]
         end
@@ -372,20 +372,20 @@ function compute_block_modules!(;
             return Matrix{Float32}(undef, length(indices_of_environment_metacells), 0)
         end
 
-        @views z_score_per_environment_metacell_per_lateral_environment_marker_gene =  # UNTESTED
+        @views z_score_per_environment_metacell_per_lateral_environment_marker_gene =
             z_score_per_max_environment_metacell_per_max_gene[
                 1:length(indices_of_environment_metacells),
                 1:n_lateral_environment_marker_genes,
             ]
-        fill_z_score_per_metacell_per_gene!(  # UNTESTED
+        fill_z_score_per_metacell_per_gene!(
             z_score_per_environment_metacell_per_lateral_environment_marker_gene,
             log_fraction_per_metacell_per_gene,
             indices_of_environment_metacells,
             indices_of_lateral_environment_markers,
         )
 
-        kmeans_results = flame_timed("kmeans_in_rounds") do  # UNTESTED
-            return kmeans_in_rounds(  # UNTESTED
+        kmeans_results = flame_timed("kmeans_in_rounds") do
+            return kmeans_in_rounds(
                 z_score_per_environment_metacell_per_lateral_environment_marker_gene,
                 min(n_lateral_environment_marker_genes, max_clusters);
                 buffers = kmeans_buffers,
@@ -394,11 +394,11 @@ function compute_block_modules!(;
             )
         end
 
-        lateral_cluster_per_gene[indices_of_lateral_environment_markers] .= kmeans_results.assignments  # UNTESTED
+        lateral_cluster_per_gene[indices_of_lateral_environment_markers] .= kmeans_results.assignments
 
         # The buffered k-means result aliases the reusable `kmeans_buffers`, which the local-gene k-means below
         # overwrites; copy the lateral cluster centers so they survive for the lateral-ish detection later.
-        return Matrix(kmeans_results.centers)  # UNTESTED
+        return Matrix(kmeans_results.centers)
     end
 
     indices_of_environment_cells = members_of_groups(cell_indices_per_metacell, is_in_environment_per_metacell)
@@ -473,14 +473,14 @@ function compute_block_modules!(;
                 qualifier *= ",skeleton"
             end
             if n_lateral_clusters > 0
-                correlation_per_lateral_cluster = zero_cor_between_vector_and_matrix_columns(  # UNTESTED
+                correlation_per_lateral_cluster = zero_cor_between_vector_and_matrix_columns(
                     z_score_per_environment_metacell_of_local_gene,
                     z_score_per_environment_metacell_per_lateral_cluster;
                     result = view(correlation_per_max_gene, 1:n_lateral_clusters),
                 )
-                lateral_cluster_index = argmax(correlation_per_lateral_cluster)  # NOJET # UNTESTED
-                lateral_correlation = correlation_per_lateral_cluster[lateral_cluster_index]  # UNTESTED
-                if lateral_correlation > cluster_correlation  # UNTESTED
+                lateral_cluster_index = argmax(correlation_per_lateral_cluster)  # NOJET
+                lateral_correlation = correlation_per_lateral_cluster[lateral_cluster_index]
+                if lateral_correlation > cluster_correlation
                     if isempty(qualifier)  # UNTESTED
                         is_lateral_ish_per_local_gene[local_gene_position] = true  # UNTESTED
                     else
@@ -536,12 +536,12 @@ function compute_block_modules!(;
             n_cluster_skeletons = length(local_positions_of_skeletons_in_cluster)
 
             if n_cluster_skeletons == 0
-                cluster_index_per_local_gene[is_pertinent_in_cluster_per_local_gene] .= 0  # UNTESTED
-                if module_status_per_gene !== nothing  # UNTESTED
+                cluster_index_per_local_gene[is_pertinent_in_cluster_per_local_gene] .= 0
+                if module_status_per_gene !== nothing
                     orphan_gene_indices = indices_of_local_genes[is_pertinent_in_cluster_per_local_gene]  # UNTESTED
                     module_status_per_gene[orphan_gene_indices] .*= ",orphan_cluster"  # UNTESTED
                 end
-                continue  # UNTESTED
+                continue
             end
 
             @views z_score_per_environment_metacell_per_pertinent_local_gene =
@@ -634,8 +634,8 @@ function compute_block_modules!(;
                     anchor_local_position = local_positions_of_anchors[anchor_position]
                     cluster_index = cluster_index_of_anchor_local_position[anchor_local_position]
                     if correlation >= min_orphan_correlation
-                        cluster_index_per_local_gene[local_gene_index] = cluster_index  # UNTESTED
-                        if module_status_per_gene !== nothing  # UNTESTED
+                        cluster_index_per_local_gene[local_gene_index] = cluster_index
+                        if module_status_per_gene !== nothing
                             joined_gene_index = indices_of_local_genes[local_gene_index]  # UNTESTED
                             anchor_gene_index = indices_of_local_genes[anchor_local_position]  # UNTESTED
                             anchor_name = name_per_gene[anchor_gene_index]  # UNTESTED

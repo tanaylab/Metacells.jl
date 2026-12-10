@@ -59,4 +59,6 @@ include("focus.jl")
 include("pipeline.jl")
 @reexport using .Pipeline
 
+include("workloads.jl")
+
 end # module

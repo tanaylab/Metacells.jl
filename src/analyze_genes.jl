@@ -373,7 +373,7 @@ $(CONTRACT)
         vector_of_is_skeleton_per_gene(RequiredInput),
         vector_of_is_correlated_with_skeleton_per_gene(CreatedOutput),
     ],
-) function compute_vector_of_is_correlated_with_skeleton_per_gene!(  # UNTESTED
+) function compute_vector_of_is_correlated_with_skeleton_per_gene!(
     daf::DafWriter;
     min_gene_correlation::AbstractFloat = 0.60,
     min_gene_correlation_quantile::AbstractFloat = 0.90,
@@ -419,7 +419,7 @@ $(CONTRACT)
     return nothing
 end
 
-function fill_vector_of_is_correlated_with_skeleton_per_gene!(;  # UNTESTED
+function fill_vector_of_is_correlated_with_skeleton_per_gene!(;
     min_gene_correlation::AbstractFloat,
     min_gene_correlation_quantile::AbstractFloat,
     genes_correlation_window::Integer,
@@ -457,7 +457,7 @@ end
 # high enough maximal skeleton correlation, either absolutely (`min_gene_correlation`) or relative to the
 # `min_gene_correlation_quantile` of a rolling window of `genes_correlation_window` markers with a similar maximal
 # skeleton correlation.
-function mark_is_correlated_with_skeleton_per_gene!(;  # UNTESTED
+function mark_is_correlated_with_skeleton_per_gene!(;
     min_gene_correlation::AbstractFloat,
     min_gene_correlation_quantile::AbstractFloat,
     genes_correlation_window::Integer,
@@ -526,7 +526,7 @@ $(CONTRACT)
         vector_of_is_marker_per_gene(RequiredInput),
         vector_of_marker_rank_per_gene(CreatedOutput),
     ],
-) function compute_vector_of_marker_rank_per_gene!(  # UNTESTED
+) function compute_vector_of_marker_rank_per_gene!(
     daf::DafWriter;
     min_significant_gene_UMIs::Integer = MIN_SIGNIFICANT_GENE_UMIS,
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_METACELLS,
@@ -797,10 +797,7 @@ $(CONTRACT)
         vector_of_is_marker_per_gene(RequiredInput),
         vector_of_is_skeleton_per_gene(CreatedOutput),
     ],
-) function compute_vector_of_is_skeleton_per_gene!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_is_skeleton_per_gene!(daf::DafWriter; overwrite::Bool = false)::Nothing
     is_regulator_per_gene = plain_array(get_vector(daf, "gene", "is_regulator"))
     is_excluded_per_gene = plain_array(get_vector(daf, "gene", "is_excluded"))
     is_lateral_per_gene = plain_array(get_vector(daf, "gene", "is_lateral"))

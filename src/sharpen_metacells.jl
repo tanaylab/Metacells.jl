@@ -359,7 +359,7 @@ $(CONTRACT2)
         matrix_of_mean_linear_fraction_in_environment_cells_per_module_per_block(RequiredInput),
         matrix_of_std_linear_fraction_in_environment_cells_per_module_per_block(RequiredInput),
     ],
-) function sharpen_metacells!(;  # UNTESTED
+) function sharpen_metacells!(;
     sharp_daf::DafWriter,
     prev_daf::DafReader,
     prefix::AbstractString = "M",
@@ -464,7 +464,7 @@ $(CONTRACT2)
     ) do block_index
         @views block_total_UMIs_per_cell = total_UMIs_per_cell[pre_migration_cell_indices_per_block[block_index]]
         if isempty(block_total_UMIs_per_cell)
-            target_min_cells_per_block[block_index] = min_cells_in_metacell
+            target_min_cells_per_block[block_index] = min_cells_in_metacell  # UNTESTED
         else
             target_total_UMIs_per_cell = quantile(block_total_UMIs_per_cell, target_cell_total_UMIs_quantile)
             n_cells_for_min_UMIs = Int(ceil(min_metacell_total_UMIs / target_total_UMIs_per_cell))
@@ -483,11 +483,11 @@ $(CONTRACT2)
     n_added_metacells = 0
     for metacell_index in 1:n_prev_metacells
         if max_cells_dispersion_per_metacell[metacell_index] > max_cells_dispersion_in_metacell
-            block_index = block_index_per_metacell[metacell_index]
-            if (n_target_metacells_per_block[block_index] + 1) * target_min_cells_per_block[block_index] * 2 <
+            block_index = block_index_per_metacell[metacell_index]  # UNTESTED
+            if (n_target_metacells_per_block[block_index] + 1) * target_min_cells_per_block[block_index] * 2 <  # UNTESTED
                n_cells_per_block[block_index]
-                n_added_metacells += 1
-                n_target_metacells_per_block[block_index_per_metacell[metacell_index]] += 1
+                n_added_metacells += 1  # UNTESTED
+                n_target_metacells_per_block[block_index_per_metacell[metacell_index]] += 1  # UNTESTED
             end
         end
     end
@@ -578,10 +578,10 @@ $(CONTRACT2)
     if max_n_kmeans_points > pre_max_n_kmeans_points || max_n_kmeans_clusters > pre_max_n_kmeans_clusters
         # The pool holds references to the old (smaller) buffers. Rebuild to match the new maxes. Only fires when at
         # least one of the maxes actually grew (gated by the surrounding `if`).
-        close(kmeans_buffer_pool)
-        kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(n_kmeans_buffers)
-        for _ in 1:n_kmeans_buffers
-            put!(
+        close(kmeans_buffer_pool)  # UNTESTED
+        kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(n_kmeans_buffers)  # UNTESTED
+        for _ in 1:n_kmeans_buffers  # UNTESTED
+            put!(  # UNTESTED
                 kmeans_buffer_pool,
                 KMeansBuffers{Float32}(;
                     n_dims = max_n_block_modules,
@@ -696,8 +696,8 @@ $(CONTRACT2)
     outlier_in_metacell_name_per_cell = fill("", n_cells)
     for cell_index in 1:n_cells
         if outlier_certificates.is_outlier_per_cell[cell_index]
-            outlier_in_block_name_per_cell[cell_index] = name_per_block[block_index_per_cell[cell_index]]
-            outlier_in_metacell_name_per_cell[cell_index] =
+            outlier_in_block_name_per_cell[cell_index] = name_per_block[block_index_per_cell[cell_index]]  # UNTESTED
+            outlier_in_metacell_name_per_cell[cell_index] =  # UNTESTED
                 name_per_sharp_metacell[outlier_certificates.in_metacell_index_per_cell[cell_index]]
         end
     end
@@ -721,7 +721,7 @@ $(CONTRACT2)
     return nothing
 end
 
-function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
+function compute_preferred_block_index_per_cell_per_block(;
     prev_daf::DafReader,
     kmeans_rounds::Integer,
     name_per_block::AbstractVector{<:AbstractString},
@@ -866,7 +866,7 @@ function compute_preferred_block_index_per_cell_per_block(;  # UNTESTED
     return preferred_block_index_per_cell_per_block
 end
 
-function pick_preferred_block_index_per_neighborhood_cell(;  # UNTESTED
+function pick_preferred_block_index_per_neighborhood_cell(;
     block_index::Integer,
     min_migration_likelihood::AbstractFloat,
     n_cells_per_block::AbstractVector{<:Integer},
@@ -903,31 +903,31 @@ function pick_preferred_block_index_per_neighborhood_cell(;  # UNTESTED
             most_frequent_count = n_block_cells_in_cluster
             for other_block_index in eachindex(n_cluster_cells_per_block)
                 if n_cluster_cells_per_block[other_block_index] > most_frequent_count
-                    most_frequent_count = n_cluster_cells_per_block[other_block_index]
-                    most_frequent_block_index = other_block_index
+                    most_frequent_count = n_cluster_cells_per_block[other_block_index]  # UNTESTED
+                    most_frequent_block_index = other_block_index  # UNTESTED
                 end
             end
 
             if most_frequent_block_index == block_index
                 preferred_block_index_per_cluster[cluster_index] = most_frequent_block_index
             else
-                n_most_frequent_block_cells = n_cells_per_block[most_frequent_block_index]
-                n_most_frequent_block_cells_in_cluster = most_frequent_count
-                n_cluster_cells = n_cells_per_cluster[cluster_index]
+                n_most_frequent_block_cells = n_cells_per_block[most_frequent_block_index]  # UNTESTED
+                n_most_frequent_block_cells_in_cluster = most_frequent_count  # UNTESTED
+                n_cluster_cells = n_cells_per_cluster[cluster_index]  # UNTESTED
 
-                block_fraction_in_cluster = n_block_cells_in_cluster / n_cluster_cells
-                most_frequent_block_fraction_in_cluster = n_most_frequent_block_cells_in_cluster / n_cluster_cells
+                block_fraction_in_cluster = n_block_cells_in_cluster / n_cluster_cells  # UNTESTED
+                most_frequent_block_fraction_in_cluster = n_most_frequent_block_cells_in_cluster / n_cluster_cells  # UNTESTED
 
-                most_frequent_block_fraction_out_of_both =
+                most_frequent_block_fraction_out_of_both =  # UNTESTED
                     most_frequent_block_fraction_in_cluster /
                     (block_fraction_in_cluster + most_frequent_block_fraction_in_cluster)
 
-                neutral_block_fraction_out_of_both =
+                neutral_block_fraction_out_of_both =  # UNTESTED
                     n_most_frequent_block_cells / (n_block_cells + n_most_frequent_block_cells)
 
-                if most_frequent_block_fraction_out_of_both >=
+                if most_frequent_block_fraction_out_of_both >=  # UNTESTED
                    min_migration_likelihood * neutral_block_fraction_out_of_both
-                    preferred_block_index_per_cluster[cluster_index] = most_frequent_block_index
+                    preferred_block_index_per_cluster[cluster_index] = most_frequent_block_index  # UNTESTED
                 end
             end
         end
@@ -942,7 +942,7 @@ function pick_preferred_block_index_per_neighborhood_cell(;  # UNTESTED
     return preferred_block_index_per_neighborhood_cell
 end
 
-function compute_preferred_block_index_of_cells(;  # UNTESTED
+function compute_preferred_block_index_of_cells(;
     block_index_per_cell::AbstractVector{<:Integer},
     preferred_block_index_per_cell_per_block::Vector{Maybe{SparseVector{<:Integer}}},
 )::Vector{<:Integer}
@@ -961,40 +961,40 @@ function compute_preferred_block_index_of_cells(;  # UNTESTED
     ) do cell_index
         prev_block_index_of_cell = block_index_per_cell[cell_index]
         if prev_block_index_of_cell == 0
-            return nothing
+            return nothing  # UNTESTED
         end
 
         preferred_block_index_per_block = preferred_block_index_per_cell_per_block[prev_block_index_of_cell]
         if preferred_block_index_per_block === nothing
-            new_block_index_per_cell[cell_index] = prev_block_index_of_cell
-            atomic_add!(n_stationary, 1)
-            return nothing
+            new_block_index_per_cell[cell_index] = prev_block_index_of_cell  # UNTESTED
+            atomic_add!(n_stationary, 1)  # UNTESTED
+            return nothing  # UNTESTED
         end
 
         preferred_block_index_of_cell = preferred_block_index_per_block[cell_index]
         if preferred_block_index_of_cell == 0
-            preferred_block_index_per_other_block = nothing
+            preferred_block_index_per_other_block = nothing  # UNTESTED
         else
             preferred_block_index_per_other_block =
                 preferred_block_index_per_cell_per_block[preferred_block_index_of_cell]
         end
 
         if preferred_block_index_per_other_block === nothing
-            new_block_index_per_cell[cell_index] = prev_block_index_of_cell
-            atomic_add!(n_stationary, 1)
-            return nothing
+            new_block_index_per_cell[cell_index] = prev_block_index_of_cell  # UNTESTED
+            atomic_add!(n_stationary, 1)  # UNTESTED
+            return nothing  # UNTESTED
         end
 
         back_preferred_block_index_of_cell = preferred_block_index_per_other_block[cell_index]
         if preferred_block_index_of_cell == prev_block_index_of_cell
             new_block_index_per_cell[cell_index] = prev_block_index_of_cell
             atomic_add!(n_stationary, 1)
-        elseif back_preferred_block_index_of_cell != preferred_block_index_of_cell
-            new_block_index_per_cell[cell_index] = prev_block_index_of_cell
-            atomic_add!(n_restless, 1)
+        elseif back_preferred_block_index_of_cell != preferred_block_index_of_cell  # UNTESTED
+            new_block_index_per_cell[cell_index] = prev_block_index_of_cell  # UNTESTED
+            atomic_add!(n_restless, 1)  # UNTESTED
         else
-            new_block_index_per_cell[cell_index] = preferred_block_index_of_cell
-            atomic_add!(n_migrated, 1)
+            new_block_index_per_cell[cell_index] = preferred_block_index_of_cell  # UNTESTED
+            atomic_add!(n_migrated, 1)  # UNTESTED
         end
         return nothing
     end
@@ -1009,7 +1009,7 @@ function compute_preferred_block_index_of_cells(;  # UNTESTED
     return new_block_index_per_cell
 end
 
-function compute_local_clusters(;  # UNTESTED
+function compute_local_clusters(;
     prev_daf::DafReader,
     UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
     total_UMIs_per_cell::AbstractVector{<:Integer},
@@ -1088,7 +1088,7 @@ function compute_local_clusters(;  # UNTESTED
         block_cell_indices = block_cell_indices_per_block[block_index]
         n_block_cells = n_cells_per_block[block_index]
         if n_block_cells == 0
-            return nothing
+            return nothing  # UNTESTED
         end
 
         worker_id = current_worker_id(block_index, n_blocks)
@@ -1142,12 +1142,12 @@ function compute_local_clusters(;  # UNTESTED
 
         # The block's single cluster is also its last one, so it is kept even if it is too small.
         if n_block_clusters == 1
-            local_clusters_per_block[block_index] = LocalClusters(;
+            local_clusters_per_block[block_index] = LocalClusters(;  # UNTESTED
                 n_clusters = 1,
                 block_cell_indices,
                 cluster_index_per_block_cell = fill(1, n_block_cells),
             )
-            return nothing
+            return nothing  # UNTESTED
         end
 
         candidates = flame_timed("kmeans_with_sizes_candidates") do
@@ -1189,7 +1189,7 @@ function compute_local_clusters(;  # UNTESTED
     end
 
     if isempty(walkable_block_indices)
-        return local_clusters_per_block
+        return local_clusters_per_block  # UNTESTED
     end
 
     (
@@ -1350,7 +1350,7 @@ function compute_local_clusters(;  # UNTESTED
 
     epsilon = 1e-6
     cooldown_margin_per_k_distance = if improvement_half_life === nothing
-        0.0
+        0.0  # UNTESTED
     else
         max_cooldown_margin_per_k_distance = 100 * epsilon
         max_cooldown_margin_per_k_distance * (1 - 2.0^(-(sharpening_round - 1) / improvement_half_life))
@@ -1528,7 +1528,7 @@ end
 
 # Collect the clusters of all the blocks into a single flat list of the candidate sharp metacells (every clustered cell
 # is in exactly one of them), and the block each was clustered in.
-function combine_local_clusters(;  # UNTESTED
+function combine_local_clusters(;
     local_clusters_per_block::AbstractVector{Maybe{LocalClusters}},
     n_prev_metacells::Integer,
 )::Tuple{Vector{Vector{Int}}, Vector{Int}}
@@ -2094,7 +2094,7 @@ end
 # Mutates `cells_of_sharp_metacells` (and the
 # parallel `block_index_per_sharp_metacell`) into the final metacells, and returns the certificates of the cells ejected
 # from them.
-function eject_outliers!(;  # UNTESTED
+function eject_outliers!(;
     cells_of_sharp_metacells::Vector{Vector{Int}},
     block_index_per_sharp_metacell::Vector{Int},
     min_cells_in_metacell::Integer,
@@ -2199,10 +2199,10 @@ function eject_outliers!(;  # UNTESTED
             return outlier_certificates
         end
 
-        has_dissolved_per_block = falses(n_blocks)
-        has_dissolved_per_block[block_index_per_sharp_metacell[is_dissolved_per_sharp_metacell]] .= true
-        forget_dissolved_metacells!(outlier_certificates_context, is_dissolved_per_sharp_metacell)
-        relocate_dissolved_metacell_cells!(;
+        has_dissolved_per_block = falses(n_blocks)  # UNTESTED
+        has_dissolved_per_block[block_index_per_sharp_metacell[is_dissolved_per_sharp_metacell]] .= true  # UNTESTED
+        forget_dissolved_metacells!(outlier_certificates_context, is_dissolved_per_sharp_metacell)  # UNTESTED
+        relocate_dissolved_metacell_cells!(;  # UNTESTED
             cells_of_sharp_metacells,
             block_index_per_sharp_metacell,
             is_dissolved_per_sharp_metacell,
@@ -2212,14 +2212,14 @@ function eject_outliers!(;  # UNTESTED
             n_cells,
             n_blocks,
         )
-        tested_sharp_metacell_indices =
-            findall(block_index -> has_dissolved_per_block[block_index], block_index_per_sharp_metacell)
+        tested_sharp_metacell_indices =  # UNTESTED
+            findall(block_index -> has_dissolved_per_block[block_index], block_index_per_sharp_metacell)  # UNTESTED
     end
 end
 
 # The cells of each block (in ascending order), the position of each cell among its block's cells (0 for cells with no
 # block), and the z-scores of the found modules of each block, of the cells of the block.
-function compute_z_score_per_found_module_per_block_cell_per_block(;  # UNTESTED
+function compute_z_score_per_found_module_per_block_cell_per_block(;
     block_index_per_cell::AbstractVector{<:Integer},
     is_found_per_module_per_block::AbstractMatrix{Bool},
     module_index_per_gene_per_block::AbstractMatrix{<:Integer},
@@ -2304,7 +2304,7 @@ end
 # The cells whose punctuated modules z score in their sharp metacell (see
 # `compute_punctuated_distance_z_score_per_point!`) is above `max_modules_z_score`, in the found modules of the
 # metacell's block.
-function compute_is_modules_z_score_outlier_per_cell(;  # UNTESTED
+function compute_is_modules_z_score_outlier_per_cell(;
     cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
     block_index_per_sharp_metacell::AbstractVector{<:Integer},
     block_position_per_cell::AbstractVector{<:Integer},
@@ -2347,7 +2347,7 @@ function compute_is_modules_z_score_outlier_per_cell(;  # UNTESTED
         )
         for (metacell_cell_position, cell_index) in enumerate(cell_indices)
             if modules_z_score_per_metacell_cell[metacell_cell_position] > max_modules_z_score
-                is_modules_z_score_outlier_per_cell[cell_index] = true
+                is_modules_z_score_outlier_per_cell[cell_index] = true  # UNTESTED
             end
         end
         return nothing
@@ -2518,7 +2518,7 @@ end
 # cell is inactive when it has no baseline metacell or the punctuated total isn't positive. The baseline metacells
 # encode Phase 1's choice of K per block. Returns the fixed values of each walkable block (its cells by its pertinent
 # markers), which the later replacements of its groups read. The other blocks' values are scratch.
-function fill_grouped_correlations!(;  # UNTESTED
+function fill_grouped_correlations!(;
     grouped_per_prev_block::AbstractVector{GroupedSeriesCorrelations},
     group_index_per_block_per_prev_block::AbstractMatrix{<:Integer},
     block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
@@ -2728,7 +2728,7 @@ function fill_grouped_correlations!(;  # UNTESTED
                             regularization,
                         )
                 else
-                    variable_per_block_cell_per_pertinent_marker[block_cell_position, pertinent_marker_position] = 0.0f0
+                    variable_per_block_cell_per_pertinent_marker[block_cell_position, pertinent_marker_position] = 0.0f0  # UNTESTED
                 end
             end
         end
@@ -2843,7 +2843,7 @@ end
 #     per (block, prev block), the block's `block_cell_position`s of the cells in the prev block's neighborhood, in
 #     the block's canonical block-cell order.
 #     Row indirection for the indirect-gather query.
-function precompute_walkable_indirection(  # UNTESTED
+function precompute_walkable_indirection(
     walkable_block_indices::AbstractVector{<:Integer},
     block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
     prev_block_index_per_cell::AbstractVector{<:Integer},
@@ -2913,7 +2913,7 @@ end
 # prev blocks' series genes), and per affected prev block, the pertinent marker position of each of its series genes and
 # the block cell positions of the block's cells in its neighborhood. The bit vectors are scratch. The
 # `pertinent_marker_position_per_gene` is left holding the block's pertinent marker positions (zero for other genes).
-function compute_block_indirection(;  # UNTESTED
+function compute_block_indirection(;
     block_cell_indices::AbstractVector{<:Integer},
     prev_block_index_per_cell::AbstractVector{<:Integer},
     is_in_prev_neighborhood_per_other_prev_block_per_prev_block::Union{AbstractMatrix{Bool}, BitMatrix},
@@ -3131,7 +3131,7 @@ end
 # `UMI_per_pertinent_marker_per_block_cell` cache (a column per block cell) - no scattered indexing into the global UMI
 # matrix on each call. Allocation-free; the supplied output buffers are the thread's `delta_context`
 # scratches, overwritten by each call.
-function populate_candidate_scratches!(  # UNTESTED
+function populate_candidate_scratches!(
     candidate::SolutionCandidate,
     n_block_cells::Integer,
     delta_context::DeltaCorrelationContext,
@@ -3239,7 +3239,7 @@ end
 # Query half of `compute_delta_correlation`: reads `delta_context`'s per-worker variable + mask scratches (assumed
 # already populated for some candidate via `populate_candidate_scratches!`) plus the per-walkable indirections, sums
 # the per-affected-prev-block delta against the cached baseline mean correlations. Allocation-free.
-function query_delta_correlation_from_scratches(delta_context::DeltaCorrelationContext)::Float64  # UNTESTED
+function query_delta_correlation_from_scratches(delta_context::DeltaCorrelationContext)::Float64
     variable_per_block_cell_per_pertinent_marker = delta_context.variable_per_block_cell_per_pertinent_marker
     is_active_per_block_cell = delta_context.is_active_per_block_cell
 
@@ -3251,7 +3251,7 @@ function query_delta_correlation_from_scratches(delta_context::DeltaCorrelationC
         group_index_in_prev_block =
             delta_context.group_index_per_block_per_prev_block[walkable_block_index, prev_block_index]
         if group_index_in_prev_block == 0
-            continue
+            continue  # UNTESTED
         end
         grouped_for_prev_block = delta_context.grouped_per_prev_block[prev_block_index]
         block_cell_position_per_point = delta_context.block_cell_position_per_point_per_prev_block[prev_block_index]
@@ -3296,7 +3296,7 @@ function update_size_statistics!(
         end
         max_dispersion = solution.cells_dispersion_per_cluster[cluster_index]
         if max_dispersion < dispersion_context.min_cells_dispersion
-            n_too_tight += 1  # UNTESTED
+            n_too_tight += 1
         end
         if max_dispersion > dispersion_context.max_cells_dispersion
             n_too_wide += 1
@@ -3553,7 +3553,7 @@ end
 # while the latest `current_solution` stays "pure" in the same direction (no opposite-direction size issues), updating
 # `best_solution` whenever a current solution improves on `penalty`. Pushes a fresh `SolutionCandidate` to
 # `perfect_candidates` for every perfect `current_solution` encountered.
-function walk_directions!(  # UNTESTED
+function walk_directions!(
     best_solution::KmeansSolution{T},
     current_solution::KmeansSolution{T},
     perfect_candidates::Vector{SolutionCandidate},
@@ -3599,7 +3599,7 @@ function walk_directions!(  # UNTESTED
             # Continue walking the same direction only while the latest result is "pure" - it carries no
             # opposite-direction size issue. The opposite-direction issue means walking further only worsens things.
             current_is_pure_in_direction = if direction > 0
-                current_solution.n_too_tight + current_solution.n_too_small == 0
+                current_solution.n_too_tight + current_solution.n_too_small == 0  # UNTESTED
             else
                 current_solution.n_too_wide + current_solution.n_too_large == 0
             end
@@ -3848,7 +3848,7 @@ function walk_split!(
     return nothing
 end
 
-function kmeans_with_sizes_candidates(  # UNTESTED
+function kmeans_with_sizes_candidates(
     values_of_points::AbstractMatrix{T},
     weight_per_point::AbstractVector{<:Real},
     initial_k::Integer;
@@ -3940,9 +3940,9 @@ function kmeans_with_sizes_candidates(  # UNTESTED
     # No size issues -> both directions; only one kind of issue -> walk only the direction that fixes it; both at once
     # -> the direction walk is futile, leave it to the split loop.
     directions = if !has_too_big && !has_too_tiny
-        [-1, +1]
+        [-1, +1]  # UNTESTED
     elseif has_too_big && !has_too_tiny
-        [+1]
+        [+1]  # UNTESTED
     elseif has_too_tiny && !has_too_big
         [-1]
     else

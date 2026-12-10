@@ -66,10 +66,10 @@ $(CONTRACT)
     function_contract(compute_vector_of_is_marker_per_gene!) |>
     function_contract(compute_vector_of_marker_rank_per_gene!) |>
     function_contract(compute_matrix_of_correlation_between_markers_per_gene_per_gene!)
-) function prepare_metacells!(daf::DafWriter; overwrite::Bool = false)::Nothing  # UNTESTED
+) function prepare_metacells!(daf::DafWriter; overwrite::Bool = false)::Nothing
     # The types of the metacells come from the types of their cells, so without the one there is not the other.
     if has_vector(daf, "cell", "type")
-        compute_vector_of_type_per_metacell_by_cells!(daf; overwrite)
+        compute_vector_of_type_per_metacell_by_cells!(daf; overwrite)  # UNTESTED
     end
     compute_matrix_of_UMIs_per_gene_per_metacell!(daf; overwrite)
     compute_vector_of_total_UMIs_per_metacell!(daf; overwrite)
@@ -141,7 +141,7 @@ $(CONTRACT2)
     function_contract(compute_matrix_of_n_genes_per_module_per_block!) |>
     function_contract(compute_stats_of_linear_fraction_in_environment_cells_per_module_per_block!) |>
     function_contract(compute_matrix_of_cells_dispersion_per_metacell_per_module!)
-) function_contract(compute_metacells_2d_umap!, 2) function analyze_metacells!(  # UNTESTED
+) function_contract(compute_metacells_2d_umap!, 2) function analyze_metacells!(
     daf::DafWriter;
     prefix::AbstractString = "B",
     prev_daf::Maybe{DafReader} = nothing,
@@ -167,7 +167,7 @@ $(CONTRACT2)
 
     # A block has a type only when the metacells have one, which is optional data.
     if has_vector(daf, "metacell", "type")
-        compute_vector_of_type_per_block_by_metacells!(daf; overwrite)
+        compute_vector_of_type_per_block_by_metacells!(daf; overwrite)  # UNTESTED
     end
 
     compute_vector_of_block_closest_by_pertinent_markers_per_cell!(daf; overwrite)
@@ -314,7 +314,7 @@ $(CONTRACT2)
         2,
     ),
     "score_daf",
-) function qc_metacells!(; daf::DafWriter, score_daf::DafReader, overwrite::Bool = false)::Nothing  # UNTESTED
+) function qc_metacells!(; daf::DafWriter, score_daf::DafReader, overwrite::Bool = false)::Nothing
     compute_matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block!(;
         other_daf = daf,
         base_daf = score_daf,
@@ -408,7 +408,7 @@ $(CONTRACT2)
     function_contract(compute_stats_of_linear_fraction_in_environment_cells_per_module_per_block!) |>
     function_contract(compute_matrix_of_cells_dispersion_per_metacell_per_module!),
     "full_daf",
-) renamed_contract(function_contract(compute_vector_of_metacell_per_cell_by_absorption!, 2), "focus_daf") function absorb_cells!(;  # UNTESTED
+) renamed_contract(function_contract(compute_vector_of_metacell_per_cell_by_absorption!, 2), "focus_daf") function absorb_cells!(;
     full_daf::DafWriter,
     focus_daf::DafReader,
     overwrite::Bool = false,
@@ -538,7 +538,7 @@ $(CONTRACT3)
     function_contract(analyze_metacells!, 1) |>
     function_contract(qc_metacells!, 1),
     "sharp_daf",
-) SHARPEN_ROUND_PREV_CONTRACT function_contract(qc_metacells!, 2) function sharpen_round!(;  # UNTESTED
+) SHARPEN_ROUND_PREV_CONTRACT function_contract(qc_metacells!, 2) function sharpen_round!(;
     sharp_daf::DafWriter,
     prev_daf::DafReader,
     score_daf::DafReader,

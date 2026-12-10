@@ -105,10 +105,7 @@ $(CONTRACT)
 @logged :mcs_ops @computation Contract(;
     axes = [block_axis(RequiredInput), module_axis(RequiredInput)],
     data = [matrix_of_is_found_per_module_per_block(RequiredInput), vector_of_n_modules_per_block(CreatedOutput)],
-) function compute_vector_of_n_modules_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_vector_of_n_modules_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     n_modules_per_block = daf["@ module @ block :: is_found >- Sum type UInt32"].array
     set_vector!(daf, "block", "n_modules", n_modules_per_block; overwrite)
     @debug "Mean found modules per block: $(mean(n_modules_per_block))" _group = :mcs_results
@@ -128,10 +125,7 @@ $(CONTRACT)
 @logged :mcs_ops @computation Contract(;
     axes = [block_axis(RequiredInput), module_axis(RequiredInput), gene_axis(RequiredInput)],
     data = [matrix_of_module_per_gene_per_block(RequiredInput), matrix_of_n_genes_per_module_per_block(CreatedOutput)],
-) function compute_matrix_of_n_genes_per_module_per_block!(  # UNTESTED
-    daf::DafWriter;
-    overwrite::Bool = false,
-)::Nothing
+) function compute_matrix_of_n_genes_per_module_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     n_modules = axis_length(daf, "module")
     n_blocks = axis_length(daf, "block")
 
@@ -196,7 +190,7 @@ $(CONTRACT)
         vector_of_total_UMIs_per_cell(RequiredInput),
         tensor_of_mean_cells_z_score_per_block_per_module_per_metacell(CreatedOutput),
     ],
-) function compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!(  # UNTESTED
+) function compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!(
     daf::DafWriter;
     std_UMIs_regularization::AbstractFloat = 2.0,
     overwrite::Bool = false,
@@ -516,7 +510,7 @@ $(CONTRACT)
         matrix_of_mean_linear_fraction_in_environment_cells_per_module_per_block(CreatedOutput),
         matrix_of_std_linear_fraction_in_environment_cells_per_module_per_block(CreatedOutput),
     ],
-) function compute_stats_of_linear_fraction_in_environment_cells_per_module_per_block!(  # UNTESTED
+) function compute_stats_of_linear_fraction_in_environment_cells_per_module_per_block!(
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
@@ -714,7 +708,7 @@ $(CONTRACT)
         vector_of_std_euclidean_modules_cells_distance_per_metacell(CreatedOutput),
         vector_of_metacell_modules_z_score_per_cell(CreatedOutput),
     ],
-) function compute_stats_of_euclidean_modules_cells_distance_per_metacell!(  # UNTESTED
+) function compute_stats_of_euclidean_modules_cells_distance_per_metacell!(
     daf::DafWriter;
     std_UMIs_regularization::AbstractFloat = function_default(
         compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!,
@@ -785,7 +779,7 @@ $(CONTRACT)
         indices_of_block_cells = cell_indices_per_block[block_index]
         n_block_cells = length(indices_of_block_cells)
         if n_block_cells == 0
-            return nothing
+            return nothing  # UNTESTED
         end
 
         # Order the cells by their metacell, so the cells of each metacell are a contiguous range of columns below.
@@ -1160,7 +1154,7 @@ function collect_gene_indices_per_module_per_block(
 end
 
 # The block of the metacell of each cell, and zero for the cells which have no metacell.
-function block_indices_of_cells(  # UNTESTED
+function block_indices_of_cells(
     block_index_per_metacell::AbstractVector{T},
     metacell_index_per_cell::AbstractVector{<:Integer},
 )::Vector{T} where {T <: Integer}
@@ -1172,7 +1166,7 @@ end
 
 # The z-score regularization of each block. It is specified in UMIs; convert it to a linear fraction using the mean
 # total UMIs of a cell in each block's neighborhood.
-function compute_std_fraction_regularization_per_block(  # UNTESTED
+function compute_std_fraction_regularization_per_block(
     daf::DafReader;
     std_UMIs_regularization::AbstractFloat,
 )::Vector{Float32}
@@ -1188,7 +1182,7 @@ end
 # with the module UMIs the z-scores are computed from. Fills the caller's `is_found_per_module` and
 # `found_position_per_gene` buffers from the block. This is the shared setup around
 # [`compute_z_score_per_found_module_per_region_cell!`](@ref); the caller owns (and sizes) the reused buffers.
-function setup_z_score_per_found_module_per_region_cell!(;  # UNTESTED
+function setup_z_score_per_found_module_per_region_cell!(;
     z_score_per_found_module_per_region_cell::AbstractMatrix{<:AbstractFloat},
     module_UMIs_per_found_module_per_region_cell::AbstractMatrix{UInt32},
     is_found_per_module::BitVector,
