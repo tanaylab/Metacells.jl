@@ -384,34 +384,37 @@ $(CONTRACT)
     @assert genes_correlation_window > 0
 
     n_genes = axis_length(daf, "gene")
+    stored_is_skeleton_per_gene = get_vector(daf, "gene", "is_skeleton")
+    stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
+    stored_correlation_per_gene_per_gene = get_matrix(daf, "gene", "gene", "correlation_between_markers")
 
-    is_skeleton_per_gene = plain_array(get_vector(daf, "gene", "is_skeleton"))
-    indices_of_skeletons = findall(is_skeleton_per_gene)
+    is_correlated_with_skeleton_per_gene = @barrier begin
+        indices_of_skeletons = findall(plain_array(stored_is_skeleton_per_gene))
+        indices_of_markers = findall(plain_array(stored_is_marker_per_gene))
+        n_markers = length(indices_of_markers)
 
-    is_marker_per_gene = plain_array(get_vector(daf, "gene", "is_marker"))
-    indices_of_markers = findall(is_marker_per_gene)
-    n_markers = length(indices_of_markers)
+        correlation_per_gene_per_gene = plain_array(stored_correlation_per_gene_per_gene)
+        correlation_per_skeleton_per_marker =
+            Matrix{Float32}(correlation_per_gene_per_gene[indices_of_skeletons, indices_of_markers])
 
-    correlation_per_gene_per_gene = plain_array(get_matrix(daf, "gene", "gene", "correlation_between_markers"))
-    correlation_per_skeleton_per_marker =
-        Matrix{Float32}(correlation_per_gene_per_gene[indices_of_skeletons, indices_of_markers])
+        is_correlated_with_skeleton_per_gene = zeros(Bool, n_genes)
+        max_correlation_per_marker = Vector{Float32}(undef, n_markers)
+        scratch_per_marker = Vector{Float32}(undef, n_markers)
+        scratch_marker_window = Vector{Float32}(undef, genes_correlation_window)
 
-    is_correlated_with_skeleton_per_gene = zeros(Bool, n_genes)
-    max_correlation_per_marker = Vector{Float32}(undef, n_markers)
-    scratch_per_marker = Vector{Float32}(undef, n_markers)
-    scratch_marker_window = Vector{Float32}(undef, genes_correlation_window)
-
-    mark_is_correlated_with_skeleton_per_gene!(;
-        min_gene_correlation,
-        min_gene_correlation_quantile,
-        genes_correlation_window,
-        indices_of_markers,
-        correlation_per_skeleton_per_marker,
-        is_correlated_with_skeleton_per_gene,
-        max_correlation_per_marker,
-        scratch_per_marker,
-        scratch_marker_window,
-    )
+        mark_is_correlated_with_skeleton_per_gene!(;
+            min_gene_correlation,
+            min_gene_correlation_quantile,
+            genes_correlation_window,
+            indices_of_markers,
+            correlation_per_skeleton_per_marker,
+            is_correlated_with_skeleton_per_gene,
+            max_correlation_per_marker,
+            scratch_per_marker,
+            scratch_marker_window,
+        )
+        is_correlated_with_skeleton_per_gene
+    end
 
     set_vector!(daf, "gene", "is_correlated_with_skeleton", is_correlated_with_skeleton_per_gene; overwrite)
     @debug "Markers correlated with skeleton genes: $(sum(is_correlated_with_skeleton_per_gene))" _group = :mcs_results
@@ -539,56 +542,63 @@ $(CONTRACT)
     n_metacells = axis_length(daf, "metacell")
     n_genes = axis_length(daf, "gene")
 
-    is_marker_per_gene = plain_array(get_vector(daf, "gene", "is_marker"))
-    n_markers = sum(is_marker_per_gene)
+    stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
+    stored_log_fraction_per_metacell_per_marker = daf["@ metacell @ gene [ is_marker ] :: log_linear_fraction"]
+    stored_UMIs_per_metacell_per_marker = daf["@ metacell @ gene [ is_marker ] :: UMIs"]
+    stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
+    stored_median_log_fraction_per_marker = daf["@ metacell @ gene [ is_marker ] :: log_linear_fraction >- Median"]
 
-    log_fraction_per_metacell_per_marker =
-        plain_array(densify(daf["@ metacell @ gene [ is_marker ] :: log_linear_fraction"]))
-    @assert_matrix(log_fraction_per_metacell_per_marker, n_metacells, n_markers, Columns)
+    marker_rank_per_gene = @barrier begin
+        is_marker_per_gene = plain_array(stored_is_marker_per_gene)
+        n_markers = sum(is_marker_per_gene)
 
-    UMIs_per_metacell_per_marker = plain_array(densify(daf["@ metacell @ gene [ is_marker ] :: UMIs"]))
-    @assert_matrix(UMIs_per_metacell_per_marker, n_metacells, n_markers, Columns)
+        log_fraction_per_metacell_per_marker = plain_array(densify(stored_log_fraction_per_metacell_per_marker))
+        @assert_matrix(log_fraction_per_metacell_per_marker, n_metacells, n_markers, Columns)
 
-    total_UMIs_per_metacell = Vector{Float32}(get_vector(daf, "metacell", "total_UMIs").array)
+        UMIs_per_metacell_per_marker = plain_array(densify(stored_UMIs_per_metacell_per_marker))
+        @assert_matrix(UMIs_per_metacell_per_marker, n_metacells, n_markers, Columns)
 
-    median_log_fraction_per_marker =
-        plain_array(densify(daf["@ metacell @ gene [ is_marker ] :: log_linear_fraction >- Median"]))
-    @assert_vector(median_log_fraction_per_marker, n_markers)
-    median_fraction_per_marker = 2 .^ median_log_fraction_per_marker .- gene_fraction_regularization
+        total_UMIs_per_metacell = Vector{Float32}(stored_total_UMIs_per_metacell.array)
 
-    min_significant_UMIs = Float32(min_significant_gene_UMIs)
-    abs_fold_per_metacell_per_marker = Matrix{Float32}(undef, size(log_fraction_per_metacell_per_marker))
-    @check_turbo_matrix(abs_fold_per_metacell_per_marker)
-    @check_turbo_matrix(log_fraction_per_metacell_per_marker)
-    @check_turbo_matrix(UMIs_per_metacell_per_marker)
-    @check_turbo_vector(total_UMIs_per_metacell)
-    @check_turbo_vector(median_log_fraction_per_marker)
-    @check_turbo_vector(median_fraction_per_marker)
-    parallel_loop_wo_rng(
-        1:n_markers;
-        name = "abs_fold_per_metacell_per_marker",
-        progress = DebugProgress(n_markers; group = :mcs_loops, desc = "abs_fold_per_metacell_per_marker"),
-    ) do marker_index
-        @turbo for metacell_index in 1:n_metacells
-            abs_fold_per_metacell_per_marker[metacell_index, marker_index] = abs(
-                significant_fold(
-                    log_fraction_per_metacell_per_marker[metacell_index, marker_index],
-                    median_log_fraction_per_marker[marker_index],
-                    Float32(UMIs_per_metacell_per_marker[metacell_index, marker_index]),
-                    median_fraction_per_marker[marker_index],
-                    total_UMIs_per_metacell[metacell_index],
-                    min_significant_UMIs,
-                ),
-            )
+        median_log_fraction_per_marker = plain_array(densify(stored_median_log_fraction_per_marker))
+        @assert_vector(median_log_fraction_per_marker, n_markers)
+        median_fraction_per_marker = 2 .^ median_log_fraction_per_marker .- gene_fraction_regularization
+
+        min_significant_UMIs = Float32(min_significant_gene_UMIs)
+        abs_fold_per_metacell_per_marker = Matrix{Float32}(undef, size(log_fraction_per_metacell_per_marker))
+        @check_turbo_matrix(abs_fold_per_metacell_per_marker)
+        @check_turbo_matrix(log_fraction_per_metacell_per_marker)
+        @check_turbo_matrix(UMIs_per_metacell_per_marker)
+        @check_turbo_vector(total_UMIs_per_metacell)
+        @check_turbo_vector(median_log_fraction_per_marker)
+        @check_turbo_vector(median_fraction_per_marker)
+        parallel_loop_wo_rng(
+            1:n_markers;
+            name = "abs_fold_per_metacell_per_marker",
+            progress = DebugProgress(n_markers; group = :mcs_loops, desc = "abs_fold_per_metacell_per_marker"),
+        ) do marker_index
+            @turbo for metacell_index in 1:n_metacells
+                abs_fold_per_metacell_per_marker[metacell_index, marker_index] = abs(
+                    significant_fold(
+                        log_fraction_per_metacell_per_marker[metacell_index, marker_index],
+                        median_log_fraction_per_marker[marker_index],
+                        Float32(UMIs_per_metacell_per_marker[metacell_index, marker_index]),
+                        median_fraction_per_marker[marker_index],
+                        total_UMIs_per_metacell[metacell_index],
+                        min_significant_UMIs,
+                    ),
+                )
+            end
+            return nothing
         end
-        return nothing
+        abs_fold_per_marker_per_metacell = flipped(abs_fold_per_metacell_per_marker)
+
+        rank_per_marker = rank_variables(abs_fold_per_marker_per_metacell)
+
+        marker_rank_per_gene = fill(typemax(UInt32), n_genes)
+        marker_rank_per_gene[is_marker_per_gene] .= rank_per_marker
+        marker_rank_per_gene
     end
-    abs_fold_per_marker_per_metacell = flipped(abs_fold_per_metacell_per_marker)
-
-    rank_per_marker = rank_variables(abs_fold_per_marker_per_metacell)
-
-    marker_rank_per_gene = fill(typemax(UInt32), n_genes)
-    marker_rank_per_gene[is_marker_per_gene] .= rank_per_marker
 
     set_vector!(daf, "gene", "marker_rank", marker_rank_per_gene; overwrite)
     return nothing
@@ -798,21 +808,25 @@ $(CONTRACT)
         vector_of_is_skeleton_per_gene(CreatedOutput),
     ],
 ) function compute_vector_of_is_skeleton_per_gene!(daf::DafWriter; overwrite::Bool = false)::Nothing
-    is_regulator_per_gene = plain_array(get_vector(daf, "gene", "is_regulator"))
-    is_excluded_per_gene = plain_array(get_vector(daf, "gene", "is_excluded"))
-    is_lateral_per_gene = plain_array(get_vector(daf, "gene", "is_lateral"))
-    is_marker_per_gene = plain_array(get_vector(daf, "gene", "is_marker"))
-    is_forbidden_per_gene = plain_array(get_vector(daf, "gene", "is_forbidden"))
+    stored_is_regulator_per_gene = get_vector(daf, "gene", "is_regulator")
+    stored_is_excluded_per_gene = get_vector(daf, "gene", "is_excluded")
+    stored_is_lateral_per_gene = get_vector(daf, "gene", "is_lateral")
+    stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
+    stored_is_forbidden_per_gene = get_vector(daf, "gene", "is_forbidden")
+    name_per_gene = axis_vector(daf, "gene")
 
-    is_skeleton_per_gene = is_regulator_per_gene .& is_marker_per_gene
-    is_skeleton_per_gene .&= .!is_excluded_per_gene .& .!is_lateral_per_gene .& .!is_forbidden_per_gene
+    is_skeleton_per_gene, name_per_skeleton = @barrier begin
+        is_skeleton_per_gene = plain_array(stored_is_regulator_per_gene) .& plain_array(stored_is_marker_per_gene)
+        is_skeleton_per_gene .&= .!plain_array(stored_is_excluded_per_gene)
+        is_skeleton_per_gene .&= .!plain_array(stored_is_lateral_per_gene)
+        is_skeleton_per_gene .&= .!plain_array(stored_is_forbidden_per_gene)
+        @assert any(is_skeleton_per_gene)
+        name_per_skeleton = sort(name_per_gene[is_skeleton_per_gene])
+        (is_skeleton_per_gene, name_per_skeleton)
+    end
 
     set_vector!(daf, "gene", "is_skeleton", is_skeleton_per_gene; overwrite)
-
-    name_per_skeleton = sort(axis_vector(daf, "gene")[is_skeleton_per_gene])
     @debug "Skeletons: $(length(name_per_skeleton)) [ $(join(name_per_skeleton, ", ")) ]" _group = :mcs_results
-
-    @assert any(is_skeleton_per_gene)
     return nothing
 end
 
