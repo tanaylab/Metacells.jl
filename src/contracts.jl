@@ -160,10 +160,13 @@ function get_sparse_matrix(
     columns_axis::AbstractString,
     name::AbstractString,
 )::SparseMatrixCSC
-    matrix = plain_array(get_matrix(daf, rows_axis, columns_axis, name))
-    require_sparse_matrix(daf, rows_axis, columns_axis, name, matrix)
-    touch_mapped_pages(matrix)
-    return matrix
+    stored_matrix = get_matrix(daf, rows_axis, columns_axis, name)
+    return @barrier begin
+        matrix = plain_array(stored_matrix)
+        require_sparse_matrix(daf, rows_axis, columns_axis, name, matrix)
+        touch_mapped_pages(matrix)
+        matrix
+    end
 end
 
 # Raise an error naming the matrix `name` of the `rows_axis` and `columns_axis` of the `daf` unless the `matrix` read

@@ -118,20 +118,20 @@ $(CONTRACT)
         )
         clusters = hclust(distances_between_metacells; linkage = :complete)
         seed_block_index_per_metacell = cutree(clusters; h = max_block_span)
-        metacell_indices_per_seed_block = collect_group_members(seed_block_index_per_metacell)
-        mean_log_linear_fraction_per_skeleton_per_block = Matrix{Float32}(
-            undef,
-            size(log_linear_fraction_per_skeleton_per_metacell, 1),
-            length(metacell_indices_per_seed_block),
-        )
+        n_seed_blocks = maximum(seed_block_index_per_metacell)
+        metacell_indices_per_seed_block = collect_group_members(seed_block_index_per_metacell; n_groups = n_seed_blocks)
+        mean_log_linear_fraction_per_skeleton_per_block =
+            Matrix{Float32}(undef, size(log_linear_fraction_per_skeleton_per_metacell, 1), n_seed_blocks)
         centroid_per_skeleton = Vector{Float64}(undef, size(log_linear_fraction_per_skeleton_per_metacell, 1))
-        for (seed_block_index, metacell_indices) in enumerate(metacell_indices_per_seed_block)
-            fill_centroid_per_skeleton!(
-                centroid_per_skeleton,
-                log_linear_fraction_per_skeleton_per_metacell,
-                metacell_indices,
-            )
-            @views mean_log_linear_fraction_per_skeleton_per_block[:, seed_block_index] .= centroid_per_skeleton
+        @barrier begin
+            for (seed_block_index, metacell_indices) in enumerate(metacell_indices_per_seed_block)
+                fill_centroid_per_skeleton!(
+                    centroid_per_skeleton,
+                    log_linear_fraction_per_skeleton_per_metacell,
+                    metacell_indices,
+                )
+                @views mean_log_linear_fraction_per_skeleton_per_block[:, seed_block_index] .= centroid_per_skeleton
+            end
         end
     else
         seed_metacell_index_per_block = initseeds(:kmpp, log_linear_fraction_per_skeleton_per_metacell, n_blocks; rng)
@@ -194,75 +194,80 @@ function compute_max_skeleton_fold_distance_between_metacells(
     fold_confidence::AbstractFloat,
     min_confidence_UMIs::Real,
 )::Matrix{Float32}
-    linear_fraction_per_skeleton_per_metacell =
-        densify(daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"].array)
-    total_UMIs_per_metacell = plain_array(densify(get_vector(daf, "metacell", "total_UMIs")))
-    confidence_intervals = compute_confidence_intervals(;
-        linear_fraction_per_skeleton_per_metacell,
-        total_UMIs_per_metacell,
-        gene_fraction_regularization,
-        fold_confidence,
-        min_confidence_UMIs,
-    )
-    low_log_linear_fraction_per_skeleton_per_metacell =
-        confidence_intervals.low_log_linear_fraction_per_skeleton_per_metacell
-    high_log_linear_fraction_per_skeleton_per_metacell =
-        confidence_intervals.high_log_linear_fraction_per_skeleton_per_metacell
+    stored_linear_fraction_per_skeleton_per_metacell = daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"]
+    stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
+    stored_UMIs_per_skeleton_per_metacell = daf["@ gene [ is_skeleton ] @ metacell :: UMIs"]
 
-    UMIs_per_skeleton_per_metacell = densify(daf["@ gene [ is_skeleton ] @ metacell :: UMIs"].array)
-
-    n_skeletons, n_metacells = size(UMIs_per_skeleton_per_metacell)
-
-    distances_between_metacells = Matrix{Float32}(undef, n_metacells, n_metacells)
-    distances_between_metacells[1, 1] = 0.0
-
-    parallel_loop_wo_rng(
-        reverse(2:(n_metacells));
-        progress = DebugProgress(
-            n_metacells - 1;
-            group = :mcs_loops,
-            desc = "max_skeleton_fold_distance_between_metacells",
-        ),
-    ) do base_metacell_index
-        distances_between_metacells[base_metacell_index, base_metacell_index] = 0.0
-
-        @views base_metacell_UMIs_per_skeleton = vec(UMIs_per_skeleton_per_metacell[:, base_metacell_index])
-        @views base_metacell_low_log_linear_fraction_per_skeleton =
-            vec(low_log_linear_fraction_per_skeleton_per_metacell[:, base_metacell_index])
-        @views base_metacell_high_log_linear_fraction_per_skeleton =
-            vec(high_log_linear_fraction_per_skeleton_per_metacell[:, base_metacell_index])
-
-        n_other_metacells = base_metacell_index - 1
-        index_per_other_metacell = 1:(base_metacell_index - 1)
-        @views UMIs_per_skeleton_per_other_metacells = UMIs_per_skeleton_per_metacell[:, index_per_other_metacell]
-        @views low_log_linear_fraction_per_skeleton_per_other_metacells =
-            low_log_linear_fraction_per_skeleton_per_metacell[:, index_per_other_metacell]
-        @views high_log_linear_fraction_per_skeleton_per_other_metacells =
-            high_log_linear_fraction_per_skeleton_per_metacell[:, index_per_other_metacell]
-
-        significant_fold_per_skeleton_per_other_metacell = confident_gene_distance.(
-            min_significant_gene_UMIs,
-            base_metacell_UMIs_per_skeleton,
-            base_metacell_low_log_linear_fraction_per_skeleton,
-            base_metacell_high_log_linear_fraction_per_skeleton,
-            UMIs_per_skeleton_per_other_metacells,
-            low_log_linear_fraction_per_skeleton_per_other_metacells,
-            high_log_linear_fraction_per_skeleton_per_other_metacells,
+    return @barrier begin
+        linear_fraction_per_skeleton_per_metacell = densify(stored_linear_fraction_per_skeleton_per_metacell.array)
+        total_UMIs_per_metacell = plain_array(densify(stored_total_UMIs_per_metacell))
+        confidence_intervals = compute_confidence_intervals(;
+            linear_fraction_per_skeleton_per_metacell,
+            total_UMIs_per_metacell,
+            gene_fraction_regularization,
+            fold_confidence,
+            min_confidence_UMIs,
         )
-        @assert_matrix(significant_fold_per_skeleton_per_other_metacell, n_skeletons, n_other_metacells, Columns)
+        low_log_linear_fraction_per_skeleton_per_metacell =
+            confidence_intervals.low_log_linear_fraction_per_skeleton_per_metacell
+        high_log_linear_fraction_per_skeleton_per_metacell =
+            confidence_intervals.high_log_linear_fraction_per_skeleton_per_metacell
 
-        distances_between_base_and_other_metacells =
-            vec(maximum(significant_fold_per_skeleton_per_other_metacell; dims = 1))
-        @assert_vector(distances_between_base_and_other_metacells, n_other_metacells)
+        UMIs_per_skeleton_per_metacell = densify(stored_UMIs_per_skeleton_per_metacell.array)
 
-        distances_between_metacells[index_per_other_metacell, base_metacell_index] .=
-            distances_between_base_and_other_metacells
-        distances_between_metacells[base_metacell_index, index_per_other_metacell] .=
-            distances_between_base_and_other_metacells
-        return nothing
+        n_skeletons, n_metacells = size(UMIs_per_skeleton_per_metacell)
+
+        distances_between_metacells = Matrix{Float32}(undef, n_metacells, n_metacells)
+        distances_between_metacells[1, 1] = 0.0
+
+        parallel_loop_wo_rng(
+            reverse(2:(n_metacells));
+            progress = DebugProgress(
+                n_metacells - 1;
+                group = :mcs_loops,
+                desc = "max_skeleton_fold_distance_between_metacells",
+            ),
+        ) do base_metacell_index
+            distances_between_metacells[base_metacell_index, base_metacell_index] = 0.0
+
+            @views base_metacell_UMIs_per_skeleton = vec(UMIs_per_skeleton_per_metacell[:, base_metacell_index])
+            @views base_metacell_low_log_linear_fraction_per_skeleton =
+                vec(low_log_linear_fraction_per_skeleton_per_metacell[:, base_metacell_index])
+            @views base_metacell_high_log_linear_fraction_per_skeleton =
+                vec(high_log_linear_fraction_per_skeleton_per_metacell[:, base_metacell_index])
+
+            n_other_metacells = base_metacell_index - 1
+            index_per_other_metacell = 1:(base_metacell_index - 1)
+            @views UMIs_per_skeleton_per_other_metacells = UMIs_per_skeleton_per_metacell[:, index_per_other_metacell]
+            @views low_log_linear_fraction_per_skeleton_per_other_metacells =
+                low_log_linear_fraction_per_skeleton_per_metacell[:, index_per_other_metacell]
+            @views high_log_linear_fraction_per_skeleton_per_other_metacells =
+                high_log_linear_fraction_per_skeleton_per_metacell[:, index_per_other_metacell]
+
+            significant_fold_per_skeleton_per_other_metacell = confident_gene_distance.(
+                min_significant_gene_UMIs,
+                base_metacell_UMIs_per_skeleton,
+                base_metacell_low_log_linear_fraction_per_skeleton,
+                base_metacell_high_log_linear_fraction_per_skeleton,
+                UMIs_per_skeleton_per_other_metacells,
+                low_log_linear_fraction_per_skeleton_per_other_metacells,
+                high_log_linear_fraction_per_skeleton_per_other_metacells,
+            )
+            @assert_matrix(significant_fold_per_skeleton_per_other_metacell, n_skeletons, n_other_metacells, Columns)
+
+            distances_between_base_and_other_metacells =
+                vec(maximum(significant_fold_per_skeleton_per_other_metacell; dims = 1))
+            @assert_vector(distances_between_base_and_other_metacells, n_other_metacells)
+
+            distances_between_metacells[index_per_other_metacell, base_metacell_index] .=
+                distances_between_base_and_other_metacells
+            distances_between_metacells[base_metacell_index, index_per_other_metacell] .=
+                distances_between_base_and_other_metacells
+            return nothing
+        end
+
+        distances_between_metacells
     end
-
-    return distances_between_metacells
 end
 
 # The low and high log of the confidence interval of the linear fraction of each skeleton gene in each metacell. See

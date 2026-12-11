@@ -455,7 +455,7 @@ it. In practice these masks come in a metacells `h5ad` rather than a cells one.
     daf::DafWriter;
     type_axis::AbstractString = "type",
 )::Nothing
-    type_names = axis_vector(daf, type_axis)
+    stored_type_names = axis_vector(daf, type_axis)
 
     prefixes = Set{AbstractString}()
     for property in vectors_set(daf, "gene")
@@ -465,8 +465,10 @@ it. In practice these masks come in a metacells `h5ad` rather than a cells one.
         end
     end
 
-    for prefix in prefixes
-        import_mask_matrix(daf, type_axis, type_names, prefix)
+    @barrier begin
+        for prefix in prefixes
+            import_mask_matrix(daf, type_axis, stored_type_names, prefix)
+        end
     end
 
     return nothing
@@ -482,13 +484,15 @@ function import_mask_matrix(
     for type_name in type_names
         mask_name = "$(prefix)_gene_of_$(type_name)"
         named_mask_vector = get_vector(daf, "gene", mask_name; default = false)
-        @assert named_mask_vector !== nothing
-        mask_vector = plain_array(named_mask_vector)
-        @assert eltype(mask_vector) == Bool
-        if !(mask_vector isa SparseVector{Bool})
-            mask_vector = SparseVector{Bool}(mask_vector)
+        @barrier begin
+            @assert named_mask_vector !== nothing
+            mask_vector = plain_array(named_mask_vector)
+            @assert eltype(mask_vector) == Bool
+            if !(mask_vector isa SparseVector{Bool})
+                mask_vector = SparseVector{Bool}(mask_vector)
+            end
+            push!(mask_vectors, mask_vector)
         end
-        push!(mask_vectors, mask_vector)
     end
 
     mask_matrix::SparseMatrixCSC{Bool} = hcat(mask_vectors...)  # NOJET
@@ -551,16 +555,20 @@ Nothing is written until all of the above has been verified, so a rejected file 
     end
 
     listed_type_names = Set(type_names)
-    type_per_entry = plain_array(get_vector(daf, axis, property))
-    unlisted_type_names = AbstractString[
-        type_name for type_name in unique(type_per_entry) if !isempty(type_name) && !(type_name in listed_type_names)
-    ]
-    if !isempty(unlisted_type_names)
-        error(chomp("""
-            type(s) of the axis: $(axis)
-            missing from the type colors csv: $(type_colors_csv)
-            are: $(join(unlisted_type_names, ", "))
-            """))
+    stored_type_per_entry = get_vector(daf, axis, property)
+    @barrier begin
+        type_per_entry = plain_array(stored_type_per_entry)
+        unlisted_type_names = AbstractString[
+            type_name for
+            type_name in unique(type_per_entry) if !isempty(type_name) && !(type_name in listed_type_names)
+        ]
+        if !isempty(unlisted_type_names)
+            error(chomp("""
+                type(s) of the axis: $(axis)
+                missing from the type colors csv: $(type_colors_csv)
+                are: $(join(unlisted_type_names, ", "))
+                """))
+        end
     end
 
     add_axis!(daf, type_axis, type_names; overwrite)
@@ -666,15 +674,18 @@ function import_vectors_data(
         end
 
         if endswith(vector_name, "_module")
-            zero_based_module_indices = plain_array(get_vector(source, axis, vector_name))
-            vector = zero_based_module_indices .+ oneunit.(zero_based_module_indices)
-            set_vector!(source, axis, vector_name, vector; overwrite = true)
+            stored_zero_based_module_indices = get_vector(source, axis, vector_name)
+            @barrier begin
+                zero_based_module_indices = plain_array(stored_zero_based_module_indices)
+                vector = zero_based_module_indices .+ oneunit.(zero_based_module_indices)
+                set_vector!(source, axis, vector_name, vector; overwrite = true)
+            end
         end
 
         if empty !== nothing
             eltype = typeof(empty)
         else
-            eltype = imported_eltype(get_vector(source, axis, vector_name))
+            eltype = imported_eltype(vector_metadata(source, axis, vector_name))
         end
 
         if rename == vector_name
@@ -758,7 +769,7 @@ function import_matrices_data(
         if empty !== nothing
             eltype = typeof(empty)
         else
-            eltype = imported_eltype(get_matrix(source, rows_axis, columns_axis, matrix_name; relayout = false))
+            eltype = imported_eltype(matrix_metadata(source, rows_axis, columns_axis, matrix_name))
         end
 
         if rename == matrix_name
@@ -794,8 +805,8 @@ end
 
 # The element type to store an imported property in when the copy data gives it none. A `Float64` property is stored as
 # `Float32`; any other keeps its type.
-function imported_eltype(array::AbstractArray)::Maybe{Type}
-    return eltype(array) == Float64 ? Float32 : nothing
+function imported_eltype(metadata::PropertyMetadata)::Maybe{Type}
+    return metadata.eltype == Float64 ? Float32 : nothing
 end
 
 function copy_metacells_of_cells(
@@ -811,64 +822,71 @@ function copy_metacells_of_cells(
     end
 
     if axis_length(daf, "cell") == size(cells_adata, 1)
-        cell_indices = nothing
+        stored_cell_indices = nothing
     else
-        cell_indices = axis_indices(daf, "cell", cells_adata.obs_names)
+        stored_cell_indices = axis_indices(daf, "cell", cells_adata.obs_names)
     end
 
-    index_per_metacell = axis_dict(daf, "metacell")
-    name_per_cell = cells_adata.obs_names
-    is_base_outlier_per_cell = cells_adata.obs[!, "metacell"] .< 0
+    stored_index_per_metacell = axis_dict(daf, "metacell")
+    # `@barrier` reads the function `bestify` rather than pass a variable of that name.
+    should_bestify = bestify
+    @barrier begin
+        cell_indices = stored_cell_indices
+        index_per_metacell = stored_index_per_metacell
+        name_per_cell = cells_adata.obs_names
+        is_base_outlier_per_cell = cells_adata.obs[!, "metacell"] .< 0
 
-    for (vector, rename, be_outlier) in
-        (("metacell_name", "metacell", false), ("most_similar_name", "most_similar.metacell", true))
-        if !(vector in names(cells_adata.obs))
-            if vector == "metacell_name"
-                error("missing per-obs annotation: metacell_name\nin cells h5ad: $(cells_h5ad)")
+        for (vector, rename, be_outlier) in
+            (("metacell_name", "metacell", false), ("most_similar_name", "most_similar.metacell", true))
+            if !(vector in names(cells_adata.obs))
+                if vector == "metacell_name"
+                    error("missing per-obs annotation: metacell_name\nin cells h5ad: $(cells_h5ad)")
+                end
+                continue
             end
-            continue
-        end
 
-        data = cells_adata.obs[!, vector]
-        data[is_base_outlier_per_cell .!= be_outlier] .= ""
+            data = cells_adata.obs[!, vector]
+            data[is_base_outlier_per_cell .!= be_outlier] .= ""
 
-        for (cell_name, metacell_name) in zip(name_per_cell, data)
-            if !isempty(metacell_name) && !haskey(index_per_metacell, metacell_name)
-                error(
-                    "invalid metacell_name: $(metacell_name)\n" *
-                    "for the cell: $(cell_name)\n" *
-                    "in the cells h5ad: $(cells_h5ad)",
-                )
+            for (cell_name, metacell_name) in zip(name_per_cell, data)
+                if !isempty(metacell_name) && !haskey(index_per_metacell, metacell_name)
+                    error(
+                        "invalid metacell_name: $(metacell_name)\n" *
+                        "for the cell: $(cell_name)\n" *
+                        "in the cells h5ad: $(cells_h5ad)",
+                    )
+                end
             end
+
+            if !overwrite && !insist && has_vector(daf, "cell", rename)
+                @debug "skip cell vector: $(vector)" _group = :mcs_details
+                continue
+            end
+
+            if cell_indices !== nothing
+                full_data = fill("", axis_length(daf, "cell"))
+                full_data[cell_indices] .= data
+                data = full_data
+            end
+
+            @debug "copy cell vector: $(vector) to: $(rename)" _group = :mcs_details
+            set_vector!(daf, "cell", rename, data; overwrite, packed)
         end
 
-        if !overwrite && !insist && has_vector(daf, "cell", rename)
-            @debug "skip cell vector: $(vector)" _group = :mcs_details
-            continue
+        if overwrite || insist || !has_vector(daf, "cell", "is_base_outlier")
+            if cell_indices !== nothing
+                full_is_base_outlier_per_cell = fill(true, axis_length(daf, "cell"))
+                full_is_base_outlier_per_cell[cell_indices] .= is_base_outlier_per_cell
+                is_base_outlier_per_cell = full_is_base_outlier_per_cell
+            end
+            if should_bestify
+                is_base_outlier_per_cell = TanayLabUtilities.bestify(is_base_outlier_per_cell)
+            end
+            @debug "set cell vector: is_base_outlier" _group = :mcs_details
+            set_vector!(daf, "cell", "is_base_outlier", is_base_outlier_per_cell; overwrite)
         end
-
-        if cell_indices !== nothing
-            full_data = fill("", axis_length(daf, "cell"))
-            full_data[cell_indices] .= data
-            data = full_data
-        end
-
-        @debug "copy cell vector: $(vector) to: $(rename)" _group = :mcs_details
-        set_vector!(daf, "cell", rename, data; overwrite, packed)
     end
-
-    if overwrite || insist || !has_vector(daf, "cell", "is_base_outlier")
-        if cell_indices !== nothing
-            full_is_base_outlier_per_cell = fill(true, axis_length(daf, "cell"))
-            full_is_base_outlier_per_cell[cell_indices] .= is_base_outlier_per_cell
-            is_base_outlier_per_cell = full_is_base_outlier_per_cell
-        end
-        if bestify
-            is_base_outlier_per_cell = TanayLabUtilities.bestify(is_base_outlier_per_cell)
-        end
-        @debug "set cell vector: is_base_outlier" _group = :mcs_details
-        set_vector!(daf, "cell", "is_base_outlier", is_base_outlier_per_cell; overwrite)
-    end
+    return nothing
 end
 
 end  # module

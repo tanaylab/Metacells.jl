@@ -137,176 +137,189 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     n_blocks = axis_length(daf, "block")
     n_genes = axis_length(daf, "gene")
 
-    name_per_block = axis_vector(daf, "block")
-    name_per_gene = axis_vector(daf, "gene")
+    stored_name_per_block = axis_vector(daf, "block")
+    stored_name_per_gene = axis_vector(daf, "gene")
 
     UMIs_per_gene_per_cell = get_sparse_matrix(daf, "gene", "cell", "UMIs")
-    is_lateral_per_gene = plain_array(densify(get_vector(daf, "gene", "is_lateral")))
-    is_skeleton_per_gene = plain_array(get_vector(daf, "gene", "is_skeleton"))
-    is_in_environment_per_metacell_per_block = plain_array(get_matrix(daf, "metacell", "block", "is_in_environment"))
-    is_environment_marker_per_gene_per_block = plain_array(get_matrix(daf, "gene", "block", "is_environment_marker"))
-    is_correlated_with_skeletons_in_environment_per_gene_per_block =
-        plain_array(get_matrix(daf, "gene", "block", "is_correlated_with_skeleton_in_environment"))
-    is_environment_distinct_per_gene_per_block =
-        plain_array(get_matrix(daf, "gene", "block", "is_environment_distinct"))
-    metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
-    log_fraction_per_metacell_per_gene = plain_array(get_matrix(daf, "metacell", "gene", "log_linear_fraction"))
-
-    genes_indices_of_anchor_index_per_block = Vector{Dict{Int, Vector{Int}}}(undef, n_blocks)
-
-    module_status_per_gene_per_block = module_status ? fill("", n_genes, n_blocks) : nothing
-
-    # Per-block work dominates on the environment metacells (k-means + correlations); weight blocks heaviest-first.
-    n_environment_metacells_per_block = vec(sum(is_in_environment_per_metacell_per_block; dims = 1))
-
-    # Reusable per-worker K-means buffers (a swap pair each), sized to the per-block maxima, so the per-block gene
-    # clustering runs allocation-free instead of the allocating `Clustering.kmeans` fallback. The clustered points are
-    # the block's lateral-environment-marker genes or local genes (over the environment metacell dimensions).
-    max_n_environment_metacells = maximum(n_environment_metacells_per_block)
-    n_lateral_environment_marker_genes_per_block =
-        vec(sum(is_environment_marker_per_gene_per_block .& is_lateral_per_gene; dims = 1))
-    n_local_genes_per_block =
-        vec(sum(is_correlated_with_skeletons_in_environment_per_gene_per_block .& .!is_lateral_per_gene; dims = 1))
-    max_n_kmeans_gene_points =
-        max(maximum(n_lateral_environment_marker_genes_per_block), maximum(n_local_genes_per_block))
-    # Each block's k-means runs serially, so the buffers prune the assignments.
-    kmeans_buffers_per_worker = Tuple{KMeansBuffers{Float32}, KMeansBuffers{Float32}}[
-        (
-            KMeansBuffers{Float32}(;
-                n_dims = max_n_environment_metacells,
-                max_k = max_clusters,
-                n_points = max_n_kmeans_gene_points,
-                pruning = true,
-            ),
-            KMeansBuffers{Float32}(;
-                n_dims = max_n_environment_metacells,
-                max_k = max_clusters,
-                n_points = max_n_kmeans_gene_points,
-                pruning = true,
-            ),
-        ) for _ in 1:max_worker_id(n_blocks)
-    ]
-
+    stored_is_lateral_per_gene = get_vector(daf, "gene", "is_lateral")
+    stored_is_skeleton_per_gene = get_vector(daf, "gene", "is_skeleton")
+    stored_is_in_environment_per_metacell_per_block = get_matrix(daf, "metacell", "block", "is_in_environment")
+    stored_is_environment_marker_per_gene_per_block = get_matrix(daf, "gene", "block", "is_environment_marker")
+    stored_is_correlated_with_skeletons_in_environment_per_gene_per_block =
+        get_matrix(daf, "gene", "block", "is_correlated_with_skeleton_in_environment")
+    stored_is_environment_distinct_per_gene_per_block = get_matrix(daf, "gene", "block", "is_environment_distinct")
     cell_indices_per_metacell =
-        collect_group_members(metacell_index_per_cell; n_groups = size(is_in_environment_per_metacell_per_block, 1))
+        collect_group_members(get_query(daf, "@ cell : metacell ?? 0 : index"); n_groups = axis_length(daf, "metacell"))
+    stored_log_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "log_linear_fraction")
 
-    # Reusable per-worker scratch for the rest of the per-block work, sized to the same per-block maxima. The z-scores
-    # are used first for the block's lateral environment marker genes and then for its local genes; the two are never
-    # needed at the same time.
-    cluster_masks_per_worker =
-        ClusterMasks[ClusterMasks(; n_genes = max_n_kmeans_gene_points) for _ in 1:max_worker_id(n_blocks)]
-    is_selected_per_gene_per_worker = Vector{Bool}[Vector{Bool}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
-    correlation_per_max_gene_per_worker =
-        undef_vectors_per_worker(Float32, max(max_n_kmeans_gene_points, max_clusters), max_worker_id(n_blocks))
-    lateral_cluster_per_gene_per_worker =
-        Vector{UInt32}[Vector{UInt32}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
-    active_position_per_gene_per_worker = Vector{Int}[zeros(Int, n_genes) for _ in 1:max_worker_id(n_blocks)]
-    strongest_UMIs_per_strong_cell_per_max_cluster_per_worker =
-        Matrix{UInt32}[Matrix{UInt32}(undef, min_strong_cells, max_clusters) for _ in 1:max_worker_id(n_blocks)]
-    UMIs_per_max_cluster_per_worker = undef_vectors_per_worker(UInt32, max_clusters, max_worker_id(n_blocks))
-    active_position_per_max_cluster_per_worker = undef_vectors_per_worker(Int, max_clusters, max_worker_id(n_blocks))
-    cluster_index_per_max_active_position_per_worker =
-        undef_vectors_per_worker(UInt32, max_clusters, max_worker_id(n_blocks))
-    z_score_per_max_environment_metacell_per_max_gene_per_worker = Matrix{Float32}[
-        Matrix{Float32}(undef, max_n_environment_metacells, max_n_kmeans_gene_points) for _ in 1:max_worker_id(n_blocks)
-    ]
+    @barrier begin
+        name_per_block = stored_name_per_block
+        name_per_gene = stored_name_per_gene
+        is_lateral_per_gene = plain_array(densify(stored_is_lateral_per_gene))
+        is_skeleton_per_gene = plain_array(stored_is_skeleton_per_gene)
+        is_in_environment_per_metacell_per_block = plain_array(stored_is_in_environment_per_metacell_per_block)
+        is_environment_marker_per_gene_per_block = plain_array(stored_is_environment_marker_per_gene_per_block)
+        is_correlated_with_skeletons_in_environment_per_gene_per_block =
+            plain_array(stored_is_correlated_with_skeletons_in_environment_per_gene_per_block)
+        is_environment_distinct_per_gene_per_block = plain_array(stored_is_environment_distinct_per_gene_per_block)
+        log_fraction_per_metacell_per_gene = plain_array(stored_log_fraction_per_metacell_per_gene)
 
-    parallel_loop_with_rng(
-        1:n_blocks;
-        rng,
-        weights = n_environment_metacells_per_block,
-        nesting = true,
-        progress = DebugProgress(
-            sum(n_environment_metacells_per_block);
-            group = :mcs_loops,
-            desc = "compute_blocks_modules",
-        ),
-    ) do block_index, rng
-        worker_id = current_worker_id(block_index, n_blocks)
-        if module_status_per_gene_per_block === nothing
-            module_status_per_gene = nothing
-        else
-            @views module_status_per_gene = module_status_per_gene_per_block[:, block_index]
-        end
-        z_score_per_max_environment_metacell_per_max_gene =
-            z_score_per_max_environment_metacell_per_max_gene_per_worker[worker_id]
-        strongest_UMIs_per_strong_cell_per_max_cluster =
-            strongest_UMIs_per_strong_cell_per_max_cluster_per_worker[worker_id]
-        genes_indices_of_anchor_index_per_block[block_index] = compute_block_modules!(;
-            block_index,
-            name_per_gene,
-            name_per_block,
-            max_clusters,
-            min_member_correlation,
-            min_orphan_correlation,
-            min_strong_UMIs,
-            min_strong_cells,
-            kmeans_rounds,
-            kmeans_buffers = kmeans_buffers_per_worker[worker_id],
-            cluster_masks = cluster_masks_per_worker[worker_id],
-            is_selected_per_gene = is_selected_per_gene_per_worker[worker_id],
-            correlation_per_max_gene = correlation_per_max_gene_per_worker[worker_id],
-            lateral_cluster_per_gene = lateral_cluster_per_gene_per_worker[worker_id],
-            active_position_per_gene = active_position_per_gene_per_worker[worker_id],
-            strongest_UMIs_per_strong_cell_per_max_cluster,
-            UMIs_per_max_cluster = UMIs_per_max_cluster_per_worker[worker_id],
-            active_position_per_max_cluster = active_position_per_max_cluster_per_worker[worker_id],
-            cluster_index_per_max_active_position = cluster_index_per_max_active_position_per_worker[worker_id],
-            z_score_per_max_environment_metacell_per_max_gene,
+        genes_indices_of_anchor_index_per_block = Vector{Dict{Int, Vector{Int}}}(undef, n_blocks)
+
+        module_status_per_gene_per_block = module_status ? fill("", n_genes, n_blocks) : nothing
+
+        # Per-block work dominates on the environment metacells (k-means + correlations); weight blocks
+        # heaviest-first.
+        n_environment_metacells_per_block = vec(sum(is_in_environment_per_metacell_per_block; dims = 1))
+
+        # Reusable per-worker K-means buffers (a swap pair each), sized to the per-block maxima, so the per-block gene
+        # clustering runs allocation-free instead of the allocating `Clustering.kmeans` fallback. The clustered points
+        # are the block's lateral-environment-marker genes or local genes (over the environment metacell dimensions).
+        max_n_environment_metacells = maximum(n_environment_metacells_per_block)
+        n_lateral_environment_marker_genes_per_block =
+            vec(sum(is_environment_marker_per_gene_per_block .& is_lateral_per_gene; dims = 1))
+        n_local_genes_per_block =
+            vec(sum(is_correlated_with_skeletons_in_environment_per_gene_per_block .& .!is_lateral_per_gene; dims = 1))
+        max_n_kmeans_gene_points =
+            max(maximum(n_lateral_environment_marker_genes_per_block), maximum(n_local_genes_per_block))
+        # Each block's k-means runs serially, so the buffers prune the assignments.
+        kmeans_buffers_per_worker = Tuple{KMeansBuffers{Float32}, KMeansBuffers{Float32}}[
+            (
+                KMeansBuffers{Float32}(;
+                    n_dims = max_n_environment_metacells,
+                    max_k = max_clusters,
+                    n_points = max_n_kmeans_gene_points,
+                    pruning = true,
+                ),
+                KMeansBuffers{Float32}(;
+                    n_dims = max_n_environment_metacells,
+                    max_k = max_clusters,
+                    n_points = max_n_kmeans_gene_points,
+                    pruning = true,
+                ),
+            ) for _ in 1:max_worker_id(n_blocks)
+        ]
+
+        # Reusable per-worker scratch for the rest of the per-block work, sized to the same per-block maxima. The
+        # z-scores are used first for the block's lateral environment marker genes and then for its local genes; the
+        # two are never needed at the same time.
+        cluster_masks_per_worker =
+            ClusterMasks[ClusterMasks(; n_genes = max_n_kmeans_gene_points) for _ in 1:max_worker_id(n_blocks)]
+        is_selected_per_gene_per_worker = Vector{Bool}[Vector{Bool}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
+        correlation_per_max_gene_per_worker =
+            undef_vectors_per_worker(Float32, max(max_n_kmeans_gene_points, max_clusters), max_worker_id(n_blocks))
+        lateral_cluster_per_gene_per_worker =
+            Vector{UInt32}[Vector{UInt32}(undef, n_genes) for _ in 1:max_worker_id(n_blocks)]
+        active_position_per_gene_per_worker = Vector{Int}[zeros(Int, n_genes) for _ in 1:max_worker_id(n_blocks)]
+        strongest_UMIs_per_strong_cell_per_max_cluster_per_worker =
+            Matrix{UInt32}[Matrix{UInt32}(undef, min_strong_cells, max_clusters) for _ in 1:max_worker_id(n_blocks)]
+        UMIs_per_max_cluster_per_worker = undef_vectors_per_worker(UInt32, max_clusters, max_worker_id(n_blocks))
+        active_position_per_max_cluster_per_worker =
+            undef_vectors_per_worker(Int, max_clusters, max_worker_id(n_blocks))
+        cluster_index_per_max_active_position_per_worker =
+            undef_vectors_per_worker(UInt32, max_clusters, max_worker_id(n_blocks))
+        z_score_per_max_environment_metacell_per_max_gene_per_worker = Matrix{Float32}[
+            Matrix{Float32}(undef, max_n_environment_metacells, max_n_kmeans_gene_points) for
+            _ in 1:max_worker_id(n_blocks)
+        ]
+
+        parallel_loop_with_rng(
+            1:n_blocks;
             rng,
-            module_status_per_gene,
-            UMIs_per_gene_per_cell,
-            is_lateral_per_gene,
-            is_skeleton_per_gene,
-            is_in_environment_per_metacell_per_block,
-            is_environment_marker_per_gene_per_block,
-            is_correlated_with_skeletons_in_environment_per_gene_per_block,
-            is_environment_distinct_per_gene_per_block,
-            log_fraction_per_metacell_per_gene,
-            cell_indices_per_metacell,
-        )
-        return nothing
-    end
-
-    is_anchor_per_gene = zeros(Bool, n_genes)
-    for genes_indices_of_anchor_index in genes_indices_of_anchor_index_per_block
-        for gene_index in keys(genes_indices_of_anchor_index)
-            is_anchor_per_gene[gene_index] = true
+            weights = n_environment_metacells_per_block,
+            nesting = true,
+            progress = DebugProgress(
+                sum(n_environment_metacells_per_block);
+                group = :mcs_loops,
+                desc = "compute_blocks_modules",
+            ),
+        ) do block_index, rng
+            worker_id = current_worker_id(block_index, n_blocks)
+            if module_status_per_gene_per_block === nothing
+                module_status_per_gene = nothing
+            else
+                @views module_status_per_gene = module_status_per_gene_per_block[:, block_index]
+            end
+            z_score_per_max_environment_metacell_per_max_gene =
+                z_score_per_max_environment_metacell_per_max_gene_per_worker[worker_id]
+            strongest_UMIs_per_strong_cell_per_max_cluster =
+                strongest_UMIs_per_strong_cell_per_max_cluster_per_worker[worker_id]
+            genes_indices_of_anchor_index_per_block[block_index] = compute_block_modules!(;
+                block_index,
+                name_per_gene,
+                name_per_block,
+                max_clusters,
+                min_member_correlation,
+                min_orphan_correlation,
+                min_strong_UMIs,
+                min_strong_cells,
+                kmeans_rounds,
+                kmeans_buffers = kmeans_buffers_per_worker[worker_id],
+                cluster_masks = cluster_masks_per_worker[worker_id],
+                is_selected_per_gene = is_selected_per_gene_per_worker[worker_id],
+                correlation_per_max_gene = correlation_per_max_gene_per_worker[worker_id],
+                lateral_cluster_per_gene = lateral_cluster_per_gene_per_worker[worker_id],
+                active_position_per_gene = active_position_per_gene_per_worker[worker_id],
+                strongest_UMIs_per_strong_cell_per_max_cluster,
+                UMIs_per_max_cluster = UMIs_per_max_cluster_per_worker[worker_id],
+                active_position_per_max_cluster = active_position_per_max_cluster_per_worker[worker_id],
+                cluster_index_per_max_active_position = cluster_index_per_max_active_position_per_worker[worker_id],
+                z_score_per_max_environment_metacell_per_max_gene,
+                rng,
+                module_status_per_gene,
+                UMIs_per_gene_per_cell,
+                is_lateral_per_gene,
+                is_skeleton_per_gene,
+                is_in_environment_per_metacell_per_block,
+                is_environment_marker_per_gene_per_block,
+                is_correlated_with_skeletons_in_environment_per_gene_per_block,
+                is_environment_distinct_per_gene_per_block,
+                log_fraction_per_metacell_per_gene,
+                cell_indices_per_metacell,
+            )
+            return nothing
         end
-    end
 
-    anchor_index_per_module = findall(is_anchor_per_gene)
-    anchor_per_module = name_per_gene[anchor_index_per_module]
-    name_per_module = anchor_per_module .* ".MOD"
-    n_modules = length(name_per_module)
-
-    add_axis!(daf, "module", name_per_module; overwrite)
-    set_vector!(daf, "module", "gene.anchor", anchor_per_module; overwrite)
-
-    is_found_per_module_per_block = zeros(Bool, n_modules, n_blocks)
-    module_per_gene_per_block = fill("", n_genes, n_blocks)
-
-    for (block_index, genes_indices_of_anchor_index) in enumerate(genes_indices_of_anchor_index_per_block)
-        block_name = name_per_block[block_index]
-        for (module_index, anchor_index) in enumerate(anchor_index_per_module)
-            genes_indices_of_anchor = get(genes_indices_of_anchor_index, anchor_index, nothing)
-            if genes_indices_of_anchor !== nothing
-                module_name = name_per_module[module_index]
-                module_per_gene_per_block[genes_indices_of_anchor, block_index] .= module_name
-                is_found_per_module_per_block[module_index, block_index] = true
-                @debug (
-                    "Block: $(block_name) anchor: $(name_per_gene[anchor_index]) genes: [" *
-                    " $(join(sort(name_per_gene[genes_indices_of_anchor]), ", ")) ]"
-                ) _group = :mcs_details
+        is_anchor_per_gene = zeros(Bool, n_genes)
+        for genes_indices_of_anchor_index in genes_indices_of_anchor_index_per_block
+            for gene_index in keys(genes_indices_of_anchor_index)
+                is_anchor_per_gene[gene_index] = true
             end
         end
-        @assert any(@view is_found_per_module_per_block[:, block_index])
-    end
 
-    set_matrix!(daf, "module", "block", "is_found", bestify(is_found_per_module_per_block); overwrite)
-    set_matrix!(daf, "gene", "block", "module", module_per_gene_per_block; overwrite)
-    if module_status_per_gene_per_block !== nothing
-        set_matrix!(daf, "gene", "block", "module_status", module_status_per_gene_per_block; overwrite)
+        anchor_index_per_module = findall(is_anchor_per_gene)
+        anchor_per_module = name_per_gene[anchor_index_per_module]
+        name_per_module = anchor_per_module .* ".MOD"
+        n_modules = length(name_per_module)
+
+        add_axis!(daf, "module", name_per_module; overwrite)
+        set_vector!(daf, "module", "gene.anchor", anchor_per_module; overwrite)
+
+        is_found_per_module_per_block = zeros(Bool, n_modules, n_blocks)
+        module_per_gene_per_block = fill("", n_genes, n_blocks)
+
+        for (block_index, genes_indices_of_anchor_index) in enumerate(genes_indices_of_anchor_index_per_block)
+            block_name = name_per_block[block_index]
+            for (module_index, anchor_index) in enumerate(anchor_index_per_module)
+                genes_indices_of_anchor = get(genes_indices_of_anchor_index, anchor_index, nothing)
+                if genes_indices_of_anchor !== nothing
+                    module_name = name_per_module[module_index]
+                    module_per_gene_per_block[genes_indices_of_anchor, block_index] .= module_name
+                    is_found_per_module_per_block[module_index, block_index] = true
+                    @debug (
+                        "Block: $(block_name) anchor: $(name_per_gene[anchor_index]) genes: [" *
+                        " $(join(sort(name_per_gene[genes_indices_of_anchor]), ", ")) ]"
+                    ) _group = :mcs_details
+                end
+            end
+            @assert any(@view is_found_per_module_per_block[:, block_index])
+        end
+
+        set_matrix!(daf, "module", "block", "is_found", bestify(is_found_per_module_per_block); overwrite)
+        set_matrix!(daf, "gene", "block", "module", module_per_gene_per_block; overwrite)
+        if module_status_per_gene_per_block !== nothing
+            set_matrix!(daf, "gene", "block", "module_status", module_status_per_gene_per_block; overwrite)
+        end
     end
 
     return nothing

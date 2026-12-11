@@ -418,311 +418,355 @@ $(CONTRACT2)
     n_cells = axis_length(prev_daf, "cell")
     n_blocks = axis_length(prev_daf, "block")
     n_prev_metacells = axis_length(prev_daf, "metacell")
-    name_per_block = axis_vector(prev_daf, "block")
+    n_modules = axis_length(prev_daf, "module")
+    stored_name_per_cell = axis_vector(prev_daf, "cell")
+    stored_name_per_block = axis_vector(prev_daf, "block")
+    stored_name_per_module = axis_vector(prev_daf, "module")
 
     # All the steps below read the cell UMIs, so they are read once into plain storage, which is held until the end.
     UMIs_per_gene_per_cell = get_sparse_matrix(prev_daf, "gene", "cell", "UMIs")
-    total_UMIs_per_cell = plain_array(densify(get_vector(prev_daf, "cell", "total_UMIs")))
+    stored_total_UMIs_per_cell = get_vector(prev_daf, "cell", "total_UMIs")
 
-    mean_linear_fraction_in_environment_cells_per_module_per_block =
-        plain_array(get_matrix(prev_daf, "module", "block", "mean_linear_fraction_in_environment_cells"))
-    std_linear_fraction_in_environment_cells_per_module_per_block =
-        plain_array(get_matrix(prev_daf, "module", "block", "std_linear_fraction_in_environment_cells"))
+    stored_mean_linear_fraction_in_environment_cells_per_module_per_block =
+        get_matrix(prev_daf, "module", "block", "mean_linear_fraction_in_environment_cells")
+    stored_std_linear_fraction_in_environment_cells_per_module_per_block =
+        get_matrix(prev_daf, "module", "block", "std_linear_fraction_in_environment_cells")
 
     std_fraction_regularization_per_block =
         compute_std_fraction_regularization_per_block(prev_daf; std_UMIs_regularization)
 
-    is_in_neighborhood_per_other_block_per_prev_block =
-        plain_array(get_matrix(prev_daf, "block", "block", "is_in_neighborhood"))
-    is_found_per_module_per_block = plain_array(get_matrix(prev_daf, "module", "block", "is_found"))
-    module_index_per_gene_per_block = get_query(prev_daf, "@ gene @ block :: module ?? 0 : index").array
+    stored_is_in_neighborhood_per_other_block_per_prev_block =
+        get_matrix(prev_daf, "block", "block", "is_in_neighborhood")
+    stored_is_found_per_module_per_block = get_matrix(prev_daf, "module", "block", "is_found")
+    stored_module_index_per_gene_per_block = get_query(prev_daf, "@ gene @ block :: module ?? 0 : index")
 
-    metacell_block_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : block : index").array
-    is_base_outlier_per_cell = plain_array(get_vector(prev_daf, "cell", "is_base_outlier"))
-    is_excluded_per_cell = plain_array(get_vector(prev_daf, "cell", "is_excluded"))
-    closest_block_index_per_cell = prev_daf["@ cell : block.closest_by_pertinent_markers ?? 0 : index"].array
-    # Base outliers and excluded cells are never clustered. Every other cell gets a block: grouped cells use their
-    # metacell's block; round outliers (lost their metacell in a previous sharpening round) use the closest block by
-    # pertinent markers as a synthetic previous block.
-    pre_migration_block_index_per_cell = ifelse.(
-        is_base_outlier_per_cell .| is_excluded_per_cell,
-        zero(eltype(metacell_block_index_per_cell)),
-        ifelse.(metacell_block_index_per_cell .> 0, metacell_block_index_per_cell, closest_block_index_per_cell),
-    )
-    pre_migration_cell_indices_per_block =
-        collect_group_members(pre_migration_block_index_per_cell; n_groups = n_blocks)
-    n_cells_per_block = length.(pre_migration_cell_indices_per_block)
+    stored_metacell_block_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : block : index")
+    stored_is_base_outlier_per_cell = get_vector(prev_daf, "cell", "is_base_outlier")
+    stored_is_excluded_per_cell = get_vector(prev_daf, "cell", "is_excluded")
+    stored_closest_block_index_per_cell = prev_daf["@ cell : block.closest_by_pertinent_markers ?? 0 : index"]
 
-    # Floor on metacell size (in cells) needed for each block to clear `min_metacell_total_UMIs`, assuming each cell
-    # contributes at the `target_cell_total_UMIs_quantile` of the block's per-cell UMI distribution.
-    target_min_cells_per_block = Vector{Int}(undef, n_blocks)
-    parallel_loop_wo_rng(
-        1:n_blocks;
-        name = "target_min_cells_per_block",
-        weights = n_cells_per_block,
-        progress = DebugProgress(sum(n_cells_per_block); group = :mcs_loops, desc = "target_min_cells_per_block"),
-    ) do block_index
-        @views block_total_UMIs_per_cell = total_UMIs_per_cell[pre_migration_cell_indices_per_block[block_index]]
-        if isempty(block_total_UMIs_per_cell)
-            target_min_cells_per_block[block_index] = min_cells_in_metacell  # UNTESTED
-        else
-            target_total_UMIs_per_cell = quantile(block_total_UMIs_per_cell, target_cell_total_UMIs_quantile)
-            n_cells_for_min_UMIs = Int(ceil(min_metacell_total_UMIs / target_total_UMIs_per_cell))
-            target_min_cells_per_block[block_index] =
-                min(max(n_cells_for_min_UMIs, min_cells_in_metacell), div(max_cells_in_metacell, 2))
+    stored_n_metacells_per_block = get_vector(prev_daf, "block", "n_metacells")
+    stored_block_index_per_metacell = get_query(prev_daf, "@ metacell : block : index")
+    stored_max_cells_dispersion_per_metacell = prev_daf["@ module @ metacell :: cells_dispersion >- Max"]
+    stored_n_modules_per_block = get_vector(prev_daf, "block", "n_modules")
+
+    stored_is_lateral_per_gene = get_vector(prev_daf, "gene", "is_lateral")
+    stored_is_neighborhood_marker_per_gene_per_prev_block =
+        get_matrix(prev_daf, "gene", "block", "is_neighborhood_marker")
+
+    @barrier begin
+        name_per_block = stored_name_per_block
+        total_UMIs_per_cell = plain_array(densify(stored_total_UMIs_per_cell))
+        mean_linear_fraction_in_environment_cells_per_module_per_block =
+            plain_array(stored_mean_linear_fraction_in_environment_cells_per_module_per_block)
+        std_linear_fraction_in_environment_cells_per_module_per_block =
+            plain_array(stored_std_linear_fraction_in_environment_cells_per_module_per_block)
+        is_in_neighborhood_per_other_block_per_prev_block =
+            plain_array(stored_is_in_neighborhood_per_other_block_per_prev_block)
+        is_found_per_module_per_block = plain_array(stored_is_found_per_module_per_block)
+        module_index_per_gene_per_block = stored_module_index_per_gene_per_block.array
+
+        metacell_block_index_per_cell = stored_metacell_block_index_per_cell.array
+        is_base_outlier_per_cell = plain_array(stored_is_base_outlier_per_cell)
+        is_excluded_per_cell = plain_array(stored_is_excluded_per_cell)
+        closest_block_index_per_cell = stored_closest_block_index_per_cell.array
+        # Base outliers and excluded cells are never clustered. Every other cell gets a block: grouped cells use their
+        # metacell's block; round outliers (lost their metacell in a previous sharpening round) use the closest block by
+        # pertinent markers as a synthetic previous block.
+        pre_migration_block_index_per_cell = ifelse.(
+            is_base_outlier_per_cell .| is_excluded_per_cell,
+            zero(eltype(metacell_block_index_per_cell)),
+            ifelse.(metacell_block_index_per_cell .> 0, metacell_block_index_per_cell, closest_block_index_per_cell),
+        )
+        pre_migration_cell_indices_per_block =
+            collect_group_members(pre_migration_block_index_per_cell; n_groups = n_blocks)
+        n_cells_per_block = length.(pre_migration_cell_indices_per_block)
+
+        # Floor on metacell size (in cells) needed for each block to clear `min_metacell_total_UMIs`, assuming each cell
+        # contributes at the `target_cell_total_UMIs_quantile` of the block's per-cell UMI distribution.
+        target_min_cells_per_block = Vector{Int}(undef, n_blocks)
+        parallel_loop_wo_rng(
+            1:n_blocks;
+            name = "target_min_cells_per_block",
+            weights = n_cells_per_block,
+            progress = DebugProgress(sum(n_cells_per_block); group = :mcs_loops, desc = "target_min_cells_per_block"),
+        ) do block_index
+            @views block_total_UMIs_per_cell = total_UMIs_per_cell[pre_migration_cell_indices_per_block[block_index]]
+            if isempty(block_total_UMIs_per_cell)
+                target_min_cells_per_block[block_index] = min_cells_in_metacell  # UNTESTED
+            else
+                target_total_UMIs_per_cell = quantile(block_total_UMIs_per_cell, target_cell_total_UMIs_quantile)
+                n_cells_for_min_UMIs = Int(ceil(min_metacell_total_UMIs / target_total_UMIs_per_cell))
+                target_min_cells_per_block[block_index] =
+                    min(max(n_cells_for_min_UMIs, min_cells_in_metacell), div(max_cells_in_metacell, 2))
+            end
+            return nothing
         end
-        return nothing
-    end
 
-    n_metacells_per_block = plain_array(get_vector(prev_daf, "block", "n_metacells"))
-    block_index_per_metacell = get_query(prev_daf, "@ metacell : block : index").array
-    max_cells_dispersion_per_metacell = prev_daf["@ module @ metacell :: cells_dispersion >- Max"].array
-    @assert_vector(max_cells_dispersion_per_metacell, n_prev_metacells)
+        n_metacells_per_block = plain_array(stored_n_metacells_per_block)
+        block_index_per_metacell = stored_block_index_per_metacell.array
+        max_cells_dispersion_per_metacell = stored_max_cells_dispersion_per_metacell.array
+        @assert_vector(max_cells_dispersion_per_metacell, n_prev_metacells)
 
-    n_target_metacells_per_block = copy_array(n_metacells_per_block)
-    n_added_metacells = 0
-    for metacell_index in 1:n_prev_metacells
-        if max_cells_dispersion_per_metacell[metacell_index] > max_cells_dispersion_in_metacell
-            block_index = block_index_per_metacell[metacell_index]  # UNTESTED
-            if (n_target_metacells_per_block[block_index] + 1) * target_min_cells_per_block[block_index] * 2 <  # UNTESTED
-               n_cells_per_block[block_index]
-                n_added_metacells += 1  # UNTESTED
-                n_target_metacells_per_block[block_index_per_metacell[metacell_index]] += 1  # UNTESTED
+        n_target_metacells_per_block = copy_array(n_metacells_per_block)
+        n_added_metacells = 0
+        for metacell_index in 1:n_prev_metacells
+            if max_cells_dispersion_per_metacell[metacell_index] > max_cells_dispersion_in_metacell
+                block_index = block_index_per_metacell[metacell_index]  # UNTESTED
+                if (n_target_metacells_per_block[block_index] + 1) * target_min_cells_per_block[block_index] * 2 <  # UNTESTED
+                   n_cells_per_block[block_index]
+                    n_added_metacells += 1  # UNTESTED
+                    n_target_metacells_per_block[block_index_per_metacell[metacell_index]] += 1  # UNTESTED
+                end
             end
         end
-    end
-    @debug "Adding metacells: $(n_added_metacells) to prev: $(n_prev_metacells) due to cells dispersion" _group =
-        :mcs_results
+        @debug "Adding metacells: $(n_added_metacells) to prev: $(n_prev_metacells) due to cells dispersion" _group =
+            :mcs_results
 
-    mean_metacell_cells_per_block = Float32.(n_cells_per_block ./ max.(n_target_metacells_per_block, 1))
+        mean_metacell_cells_per_block = Float32.(n_cells_per_block ./ max.(n_target_metacells_per_block, 1))
 
-    n_modules_per_block = plain_array(get_vector(prev_daf, "block", "n_modules"))
-    max_n_block_modules = maximum(n_modules_per_block)
-    n_neighborhood_cells_per_block =
-        vec(transpose(is_in_neighborhood_per_other_block_per_prev_block) * n_cells_per_block)
-    max_n_neighborhood_cells = maximum(n_neighborhood_cells_per_block)
+        n_modules_per_block = plain_array(stored_n_modules_per_block)
+        max_n_block_modules = maximum(n_modules_per_block)
+        n_neighborhood_cells_per_block =
+            vec(transpose(is_in_neighborhood_per_other_block_per_prev_block) * n_cells_per_block)
+        max_n_neighborhood_cells = maximum(n_neighborhood_cells_per_block)
 
-    n_genes = size(module_index_per_gene_per_block, 1)
-    pre_max_n_kmeans_points = max(max_n_neighborhood_cells, maximum(n_cells_per_block))
-    pre_max_n_kmeans_clusters =
-        2 * maximum(
-            max(
-                Int(
-                    round(
-                        max(n_neighborhood_cells_per_block[block_index], n_cells_per_block[block_index]) /
-                        mean_metacell_cells_per_block[block_index],
+        n_genes = size(module_index_per_gene_per_block, 1)
+        pre_max_n_kmeans_points = max(max_n_neighborhood_cells, maximum(n_cells_per_block))
+        pre_max_n_kmeans_clusters =
+            2 * maximum(
+                max(
+                    Int(
+                        round(
+                            max(n_neighborhood_cells_per_block[block_index], n_cells_per_block[block_index]) /
+                            mean_metacell_cells_per_block[block_index],
+                        ),
                     ),
-                ),
-                1,
-            ) for block_index in 1:n_blocks
-        )
-    # Channel pool of `KMeansBuffers` for `kmeans_in_rounds`'s nested parallel rounds, shared across
-    # `compute_preferred_block_index_per_cell_per_block` and `compute_local_clusters` (which run sequentially below).
-    # Each round holds a buffer in a single non-yielding scope, so it is sized to the workers of all the rounds of all
-    # the blocks. Each round runs serially, so the buffers prune the assignments.
-    n_kmeans_buffers = max_worker_id(n_blocks * kmeans_rounds)
-    kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(n_kmeans_buffers)
-    for _ in 1:n_kmeans_buffers
-        put!(
-            kmeans_buffer_pool,
-            KMeansBuffers{Float32}(;
-                n_dims = max_n_block_modules,
-                max_k = pre_max_n_kmeans_clusters,
-                n_points = pre_max_n_kmeans_points,
-                pruning = true,
-            ),
-        )
-    end
-
-    preferred_block_index_per_cell_per_block = compute_preferred_block_index_per_cell_per_block(;
-        prev_daf,
-        kmeans_rounds,
-        name_per_block,
-        n_cells_per_block,
-        n_neighborhood_cells_per_block,
-        block_index_per_cell = pre_migration_block_index_per_cell,
-        block_cell_indices_per_block = pre_migration_cell_indices_per_block,
-        UMIs_per_gene_per_cell,
-        total_UMIs_per_cell,
-        mean_metacell_cells_per_block,
-        is_in_neighborhood_per_other_block_per_prev_block,
-        is_found_per_module_per_block,
-        module_index_per_gene_per_block,
-        mean_linear_fraction_in_environment_cells_per_module_per_block,
-        std_linear_fraction_in_environment_cells_per_module_per_block,
-        std_fraction_regularization_per_block,
-        min_migration_likelihood,
-        kmeans_buffer_pool,
-        rng,
-    )
-
-    block_index_per_cell = compute_preferred_block_index_of_cells(;
-        block_index_per_cell = pre_migration_block_index_per_cell,
-        preferred_block_index_per_cell_per_block,
-    )
-
-    # Post-migration blocks can have more cells than pre-migration; grow the pre-migration `kmeans_buffer_pool` if
-    # needed (`kmeans_sizes_max_buffers_per_worker` is allocated once below, after the maxes are final).
-    post_migration_cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
-    post_migration_n_cells_per_block = length.(post_migration_cell_indices_per_block)
-    post_max_n_kmeans_points = maximum(post_migration_n_cells_per_block)
-    post_max_n_kmeans_clusters =
-        2 * maximum(
-            max(
-                Int(round(post_migration_n_cells_per_block[block_index] / mean_metacell_cells_per_block[block_index])),
-                1,
-            ) for block_index in 1:n_blocks
-        )
-    max_n_kmeans_points = max(pre_max_n_kmeans_points, post_max_n_kmeans_points)
-    max_n_kmeans_clusters = max(pre_max_n_kmeans_clusters, post_max_n_kmeans_clusters)
-    if max_n_kmeans_points > pre_max_n_kmeans_points || max_n_kmeans_clusters > pre_max_n_kmeans_clusters
-        # The pool holds references to the old (smaller) buffers. Rebuild to match the new maxes. Only fires when at
-        # least one of the maxes actually grew (gated by the surrounding `if`).
-        close(kmeans_buffer_pool)  # UNTESTED
-        kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(n_kmeans_buffers)  # UNTESTED
-        for _ in 1:n_kmeans_buffers  # UNTESTED
-            put!(  # UNTESTED
+                    1,
+                ) for block_index in 1:n_blocks
+            )
+        # Channel pool of `KMeansBuffers` for `kmeans_in_rounds`'s nested parallel rounds, shared across
+        # `compute_preferred_block_index_per_cell_per_block` and `compute_local_clusters` (which run sequentially
+        # below). Each round holds a buffer in a single non-yielding scope, so it is sized to the workers of all the
+        # rounds of all the blocks. Each round runs serially, so the buffers prune the assignments.
+        n_kmeans_buffers = max_worker_id(n_blocks * kmeans_rounds)
+        kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(n_kmeans_buffers)
+        for _ in 1:n_kmeans_buffers
+            put!(
                 kmeans_buffer_pool,
                 KMeansBuffers{Float32}(;
                     n_dims = max_n_block_modules,
-                    max_k = max_n_kmeans_clusters,
-                    n_points = max_n_kmeans_points,
+                    max_k = pre_max_n_kmeans_clusters,
+                    n_points = pre_max_n_kmeans_points,
                     pruning = true,
                 ),
             )
         end
-    end
 
-    # Sized to the final maxes; consumed only by the loop over the blocks of `compute_local_clusters` below.
-    kmeans_sizes_max_buffers_per_worker = KmeansSizesBuffers{Float32}[
-        KmeansSizesBuffers{Float32}(;
-            n_dims = max_n_block_modules,
-            max_k = max_n_kmeans_clusters,
-            n_points = max_n_kmeans_points,
-        ) for _ in 1:max_worker_id(n_blocks)
-    ]
+        preferred_block_index_per_cell_per_block = compute_preferred_block_index_per_cell_per_block(;
+            n_modules,
+            n_modules_per_block,
+            kmeans_rounds,
+            name_per_block,
+            n_cells_per_block,
+            n_neighborhood_cells_per_block,
+            block_index_per_cell = pre_migration_block_index_per_cell,
+            block_cell_indices_per_block = pre_migration_cell_indices_per_block,
+            UMIs_per_gene_per_cell,
+            total_UMIs_per_cell,
+            mean_metacell_cells_per_block,
+            is_in_neighborhood_per_other_block_per_prev_block,
+            is_found_per_module_per_block,
+            module_index_per_gene_per_block,
+            mean_linear_fraction_in_environment_cells_per_module_per_block,
+            std_linear_fraction_in_environment_cells_per_module_per_block,
+            std_fraction_regularization_per_block,
+            min_migration_likelihood,
+            kmeans_buffer_pool,
+            rng,
+        )
 
-    # The tie-break evaluates against the previous round (prev_daf), so its blocks are the prev blocks.
-    prev_block_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : block : index").array
-    is_in_prev_neighborhood_per_other_prev_block_per_prev_block = is_in_neighborhood_per_other_block_per_prev_block
-    is_lateral_per_gene = plain_array(get_vector(prev_daf, "gene", "is_lateral"))
-    is_neighborhood_marker_per_gene_per_prev_block =
-        plain_array(get_matrix(prev_daf, "gene", "block", "is_neighborhood_marker"))
-    n_prev_blocks = n_blocks
+        block_index_per_cell = compute_preferred_block_index_of_cells(;
+            block_index_per_cell = pre_migration_block_index_per_cell,
+            preferred_block_index_per_cell_per_block,
+        )
 
-    # Per prev block, the genes whose correlation series the tie-break evaluates, as raw (global) gene indices: the
-    # pertinent (non-lateral) markers of the prev block's neighborhood. This is the gene set
-    # `compute_matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block!` averages
-    # over, so the tie-break optimizes the measure the analysis reports. Consumed by `compute_block_indirection`, which
-    # builds each block's gene subspace for `fill_grouped_correlations!` and `precompute_walkable_indirection`.
-    pertinent_neighborhood_marker_gene_indices_per_prev_block = Vector{Vector{Int}}(undef, n_prev_blocks)
-    is_pertinent_neighborhood_marker_per_gene = BitVector(undef, n_genes)
-    for prev_block_index in 1:n_prev_blocks
-        @views is_neighborhood_marker_per_gene = is_neighborhood_marker_per_gene_per_prev_block[:, prev_block_index]
-        @. is_pertinent_neighborhood_marker_per_gene = is_neighborhood_marker_per_gene & !is_lateral_per_gene
-        pertinent_neighborhood_marker_gene_indices_per_prev_block[prev_block_index] =
-            findall(is_pertinent_neighborhood_marker_per_gene)
-    end
-
-    local_clusters_per_block = compute_local_clusters(;
-        prev_daf,
-        UMIs_per_gene_per_cell,
-        total_UMIs_per_cell,
-        min_cells_in_metacell,
-        max_cells_in_metacell,
-        min_metacell_total_UMIs,
-        min_cells_dispersion_in_metacell,
-        max_cells_dispersion_in_metacell,
-        normalized_UMIs_quantile,
-        min_module_UMIs,
-        kmeans_rounds,
-        sharpening_round,
-        improvement_half_life,
-        is_found_per_module_per_block,
-        module_index_per_gene_per_block,
-        block_cell_indices_per_block = post_migration_cell_indices_per_block,
-        mean_metacell_cells_per_block,
-        mean_linear_fraction_in_environment_cells_per_module_per_block,
-        std_linear_fraction_in_environment_cells_per_module_per_block,
-        std_fraction_regularization_per_block,
-        prev_block_index_per_cell,
-        is_in_prev_neighborhood_per_other_prev_block_per_prev_block,
-        pertinent_neighborhood_marker_gene_indices_per_prev_block,
-        gene_fraction_regularization,
-        max_n_kmeans_clusters,
-        kmeans_sizes_max_buffers_per_worker,
-        kmeans_buffer_pool,
-        rng,
-    )
-
-    cells_of_sharp_metacells, block_index_per_sharp_metacell =
-        combine_local_clusters(; local_clusters_per_block, n_prev_metacells)
-
-    outlier_certificates = eject_outliers!(;
-        cells_of_sharp_metacells,
-        block_index_per_sharp_metacell,
-        min_cells_in_metacell,
-        min_outlier_fold,
-        min_foreign_outlier_fold,
-        outlier_UMIs_regularization,
-        outlier_min_significant_UMIs,
-        max_modules_z_score,
-        block_index_per_cell,
-        is_found_per_module_per_block,
-        module_index_per_gene_per_block,
-        mean_linear_fraction_in_environment_cells_per_module_per_block,
-        std_linear_fraction_in_environment_cells_per_module_per_block,
-        std_fraction_regularization_per_block,
-        UMIs_per_gene_per_cell,
-        total_UMIs_per_cell,
-        name_per_block,
-        name_per_module = axis_vector(prev_daf, "module"),
-        n_cells,
-        n_genes,
-        n_modules = axis_length(prev_daf, "module"),
-        n_blocks,
-    )
-
-    name_per_sharp_metacell = group_names(axis_vector(prev_daf, "cell"), cells_of_sharp_metacells; prefix)
-    sharp_metacell_name_per_cell = fill("", n_cells)
-    for (sharp_metacell_name, cells_of_sharp_metacell) in zip(name_per_sharp_metacell, cells_of_sharp_metacells)
-        sharp_metacell_name_per_cell[cells_of_sharp_metacell] .= sharp_metacell_name
-    end
-
-    # Each outlier cell names the block it was clustered in, and the metacell it was ejected from (the metacell whose
-    # punctuated expectation flagged it, which always survives). Both are the empty string for a cell that kept its
-    # metacell, and for base outliers and excluded cells (which are never clustered).
-    outlier_in_block_name_per_cell = fill("", n_cells)
-    outlier_in_metacell_name_per_cell = fill("", n_cells)
-    for cell_index in 1:n_cells
-        if outlier_certificates.is_outlier_per_cell[cell_index]
-            outlier_in_block_name_per_cell[cell_index] = name_per_block[block_index_per_cell[cell_index]]  # UNTESTED
-            outlier_in_metacell_name_per_cell[cell_index] =  # UNTESTED
-                name_per_sharp_metacell[outlier_certificates.in_metacell_index_per_cell[cell_index]]
+        # Post-migration blocks can have more cells than pre-migration; grow the pre-migration `kmeans_buffer_pool` if
+        # needed (`kmeans_sizes_max_buffers_per_worker` is allocated once below, after the maxes are final).
+        post_migration_cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
+        post_migration_n_cells_per_block = length.(post_migration_cell_indices_per_block)
+        post_max_n_kmeans_points = maximum(post_migration_n_cells_per_block)
+        post_max_n_kmeans_clusters =
+            2 * maximum(
+                max(
+                    Int(
+                        round(
+                            post_migration_n_cells_per_block[block_index] / mean_metacell_cells_per_block[block_index],
+                        ),
+                    ),
+                    1,
+                ) for block_index in 1:n_blocks
+            )
+        max_n_kmeans_points = max(pre_max_n_kmeans_points, post_max_n_kmeans_points)
+        max_n_kmeans_clusters = max(pre_max_n_kmeans_clusters, post_max_n_kmeans_clusters)
+        if max_n_kmeans_points > pre_max_n_kmeans_points || max_n_kmeans_clusters > pre_max_n_kmeans_clusters
+            # The pool holds references to the old (smaller) buffers. Rebuild to match the new maxes. Only fires when at
+            # least one of the maxes actually grew (gated by the surrounding `if`).
+            close(kmeans_buffer_pool)  # UNTESTED
+            kmeans_buffer_pool = Channel{KMeansBuffers{Float32}}(n_kmeans_buffers)  # UNTESTED
+            for _ in 1:n_kmeans_buffers  # UNTESTED
+                put!(  # UNTESTED
+                    kmeans_buffer_pool,
+                    KMeansBuffers{Float32}(;
+                        n_dims = max_n_block_modules,
+                        max_k = max_n_kmeans_clusters,
+                        n_points = max_n_kmeans_points,
+                        pruning = true,
+                    ),
+                )
+            end
         end
-    end
 
-    add_axis!(sharp_daf, "metacell", name_per_sharp_metacell; overwrite)
-    set_vector!(sharp_daf, "cell", "metacell", sharp_metacell_name_per_cell; overwrite)
-    set_vector!(sharp_daf, "metacell", "prev_block", name_per_block[block_index_per_sharp_metacell]; overwrite)
-    set_vector!(sharp_daf, "cell", "prev_block.outlier_in", outlier_in_block_name_per_cell; overwrite)
-    set_vector!(sharp_daf, "cell", "metacell.outlier_in", outlier_in_metacell_name_per_cell; overwrite)
-    set_vector!(sharp_daf, "cell", "prev_block.outlier_by", outlier_certificates.by_prev_block_name_per_cell; overwrite)
-    set_vector!(
-        sharp_daf,
-        "cell",
-        "prev_module.outlier_by",
-        outlier_certificates.by_prev_module_name_per_cell;
-        overwrite,
-    )
-    set_vector!(sharp_daf, "cell", "outlier_expected_UMIs", outlier_certificates.expected_UMIs_per_cell; overwrite)
-    set_vector!(sharp_daf, "cell", "outlier_actual_UMIs", outlier_certificates.actual_UMIs_per_cell; overwrite)
+        # Sized to the final maxes; consumed only by the loop over the blocks of `compute_local_clusters` below.
+        kmeans_sizes_max_buffers_per_worker = KmeansSizesBuffers{Float32}[
+            KmeansSizesBuffers{Float32}(;
+                n_dims = max_n_block_modules,
+                max_k = max_n_kmeans_clusters,
+                n_points = max_n_kmeans_points,
+            ) for _ in 1:max_worker_id(n_blocks)
+        ]
+
+        # The tie-break evaluates against the previous round (prev_daf), so its blocks are the prev blocks.
+        prev_block_index_per_cell = metacell_block_index_per_cell
+        is_in_prev_neighborhood_per_other_prev_block_per_prev_block = is_in_neighborhood_per_other_block_per_prev_block
+        is_lateral_per_gene = plain_array(stored_is_lateral_per_gene)
+        is_neighborhood_marker_per_gene_per_prev_block =
+            plain_array(stored_is_neighborhood_marker_per_gene_per_prev_block)
+        n_prev_blocks = n_blocks
+
+        # Per prev block, the genes whose correlation series the tie-break evaluates, as raw (global) gene indices: the
+        # pertinent (non-lateral) markers of the prev block's neighborhood. This is the gene set
+        # `compute_matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block!`
+        # averages over, so the tie-break optimizes the measure the analysis reports. Consumed by
+        # `compute_block_indirection`, which builds each block's gene subspace for `fill_grouped_correlations!` and
+        # `precompute_walkable_indirection`.
+        pertinent_neighborhood_marker_gene_indices_per_prev_block = Vector{Vector{Int}}(undef, n_prev_blocks)
+        is_pertinent_neighborhood_marker_per_gene = BitVector(undef, n_genes)
+        for prev_block_index in 1:n_prev_blocks
+            @views is_neighborhood_marker_per_gene = is_neighborhood_marker_per_gene_per_prev_block[:, prev_block_index]
+            @. is_pertinent_neighborhood_marker_per_gene = is_neighborhood_marker_per_gene & !is_lateral_per_gene
+            pertinent_neighborhood_marker_gene_indices_per_prev_block[prev_block_index] =
+                findall(is_pertinent_neighborhood_marker_per_gene)
+        end
+
+        local_clusters_per_block = compute_local_clusters(;
+            n_modules,
+            n_modules_per_block,
+            UMIs_per_gene_per_cell,
+            total_UMIs_per_cell,
+            min_cells_in_metacell,
+            max_cells_in_metacell,
+            min_metacell_total_UMIs,
+            min_cells_dispersion_in_metacell,
+            max_cells_dispersion_in_metacell,
+            normalized_UMIs_quantile,
+            min_module_UMIs,
+            kmeans_rounds,
+            sharpening_round,
+            improvement_half_life,
+            is_found_per_module_per_block,
+            module_index_per_gene_per_block,
+            block_cell_indices_per_block = post_migration_cell_indices_per_block,
+            mean_metacell_cells_per_block,
+            mean_linear_fraction_in_environment_cells_per_module_per_block,
+            std_linear_fraction_in_environment_cells_per_module_per_block,
+            std_fraction_regularization_per_block,
+            prev_block_index_per_cell,
+            is_in_prev_neighborhood_per_other_prev_block_per_prev_block,
+            pertinent_neighborhood_marker_gene_indices_per_prev_block,
+            gene_fraction_regularization,
+            max_n_kmeans_clusters,
+            kmeans_sizes_max_buffers_per_worker,
+            kmeans_buffer_pool,
+            rng,
+        )
+
+        cells_of_sharp_metacells, block_index_per_sharp_metacell =
+            combine_local_clusters(; local_clusters_per_block, n_prev_metacells)
+
+        outlier_certificates = eject_outliers!(;
+            cells_of_sharp_metacells,
+            block_index_per_sharp_metacell,
+            min_cells_in_metacell,
+            min_outlier_fold,
+            min_foreign_outlier_fold,
+            outlier_UMIs_regularization,
+            outlier_min_significant_UMIs,
+            max_modules_z_score,
+            block_index_per_cell,
+            is_found_per_module_per_block,
+            module_index_per_gene_per_block,
+            mean_linear_fraction_in_environment_cells_per_module_per_block,
+            std_linear_fraction_in_environment_cells_per_module_per_block,
+            std_fraction_regularization_per_block,
+            UMIs_per_gene_per_cell,
+            total_UMIs_per_cell,
+            name_per_block,
+            name_per_module = stored_name_per_module,
+            n_cells,
+            n_genes,
+            n_modules,
+            n_blocks,
+        )
+
+        name_per_sharp_metacell = group_names(stored_name_per_cell, cells_of_sharp_metacells; prefix)
+        sharp_metacell_name_per_cell = fill("", n_cells)
+        for (sharp_metacell_name, cells_of_sharp_metacell) in zip(name_per_sharp_metacell, cells_of_sharp_metacells)
+            sharp_metacell_name_per_cell[cells_of_sharp_metacell] .= sharp_metacell_name
+        end
+
+        # Each outlier cell names the block it was clustered in, and the metacell it was ejected from (the metacell
+        # whose punctuated expectation flagged it, which always survives). Both are the empty string for a cell that
+        # kept its metacell, and for base outliers and excluded cells (which are never clustered).
+        outlier_in_block_name_per_cell = fill("", n_cells)
+        outlier_in_metacell_name_per_cell = fill("", n_cells)
+        for cell_index in 1:n_cells
+            if outlier_certificates.is_outlier_per_cell[cell_index]
+                outlier_in_block_name_per_cell[cell_index] = name_per_block[block_index_per_cell[cell_index]]  # UNTESTED
+                outlier_in_metacell_name_per_cell[cell_index] =  # UNTESTED
+                    name_per_sharp_metacell[outlier_certificates.in_metacell_index_per_cell[cell_index]]
+            end
+        end
+
+        add_axis!(sharp_daf, "metacell", name_per_sharp_metacell; overwrite)
+        set_vector!(sharp_daf, "cell", "metacell", sharp_metacell_name_per_cell; overwrite)
+        set_vector!(sharp_daf, "metacell", "prev_block", name_per_block[block_index_per_sharp_metacell]; overwrite)
+        set_vector!(sharp_daf, "cell", "prev_block.outlier_in", outlier_in_block_name_per_cell; overwrite)
+        set_vector!(sharp_daf, "cell", "metacell.outlier_in", outlier_in_metacell_name_per_cell; overwrite)
+        set_vector!(
+            sharp_daf,
+            "cell",
+            "prev_block.outlier_by",
+            outlier_certificates.by_prev_block_name_per_cell;
+            overwrite,
+        )
+        set_vector!(
+            sharp_daf,
+            "cell",
+            "prev_module.outlier_by",
+            outlier_certificates.by_prev_module_name_per_cell;
+            overwrite,
+        )
+        set_vector!(sharp_daf, "cell", "outlier_expected_UMIs", outlier_certificates.expected_UMIs_per_cell; overwrite)
+        set_vector!(sharp_daf, "cell", "outlier_actual_UMIs", outlier_certificates.actual_UMIs_per_cell; overwrite)
+    end
 
     return nothing
 end
 
 function compute_preferred_block_index_per_cell_per_block(;
-    prev_daf::DafReader,
+    n_modules::Integer,
+    n_modules_per_block::AbstractVector{<:Integer},
     kmeans_rounds::Integer,
     name_per_block::AbstractVector{<:AbstractString},
     n_cells_per_block::AbstractVector{<:Integer},
@@ -744,9 +788,6 @@ function compute_preferred_block_index_per_cell_per_block(;
 )::Vector{Maybe{SparseVector{<:Integer}}}
     n_cells = length(block_index_per_cell)
     n_blocks = length(name_per_block)
-    n_modules = axis_length(prev_daf, "module")
-
-    n_modules_per_block = plain_array(get_vector(prev_daf, "block", "n_modules"))
     max_n_block_modules = maximum(n_modules_per_block)
 
     max_n_neighborhood_cells = maximum(n_neighborhood_cells_per_block)
@@ -1010,7 +1051,8 @@ function compute_preferred_block_index_of_cells(;
 end
 
 function compute_local_clusters(;
-    prev_daf::DafReader,
+    n_modules::Integer,
+    n_modules_per_block::AbstractVector{<:Integer},
     UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
     total_UMIs_per_cell::AbstractVector{<:Integer},
     min_cells_in_metacell::Integer,
@@ -1041,7 +1083,6 @@ function compute_local_clusters(;
 )::AbstractVector{Maybe{LocalClusters}}
     n_cells = length(total_UMIs_per_cell)
     n_blocks = size(is_found_per_module_per_block, 2)
-    n_modules = axis_length(prev_daf, "module")
     n_genes = size(module_index_per_gene_per_block, 1)
     n_prev_blocks = size(is_in_prev_neighborhood_per_other_prev_block_per_prev_block, 1)
 
@@ -1054,7 +1095,6 @@ function compute_local_clusters(;
     n_cells_per_block = length.(block_cell_indices_per_block)
     max_n_block_cells = maximum(n_cells_per_block)
 
-    n_modules_per_block = plain_array(get_vector(prev_daf, "block", "n_modules"))
     max_n_block_modules = maximum(n_modules_per_block)
 
     n_workers = max_worker_id(n_blocks)
@@ -4066,12 +4106,10 @@ $(CONTRACT2)
     prev_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    @assert is_equal_array(axis_vector(other_daf, "cell"), axis_vector(prev_daf, "cell")) (
-        "the cells differ between `other_daf` and `prev_daf`"
-    )
+    @assert is_same_axis(other_daf, prev_daf, "cell") "the cells differ between `other_daf` and `prev_daf`"
 
     if has_axis(other_daf, "prev_block")
-        @assert is_equal_array(axis_vector(other_daf, "prev_block"), axis_vector(prev_daf, "block"))
+        @assert is_same_axis(other_daf, prev_daf, "prev_block", "block")
     else
         copy_axis!(source = prev_daf, destination = other_daf, axis = "block", rename = "prev_block"; overwrite)
     end
@@ -4079,13 +4117,17 @@ $(CONTRACT2)
     n_blocks = axis_length(other_daf, "block")
     n_prev_blocks = axis_length(prev_daf, "block")
 
-    block_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : block : index").array
-    prev_block_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : block : index").array
+    stored_block_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : block : index")
+    stored_prev_block_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : block : index")
 
     n_cells_per_prev_block_per_block = zeros(UInt32, n_prev_blocks, n_blocks)
-    for (prev_block_index, block_index) in zip(prev_block_index_per_cell, block_index_per_cell)
-        if prev_block_index > 0 && block_index > 0
-            n_cells_per_prev_block_per_block[prev_block_index, block_index] += 1
+    @barrier begin
+        block_index_per_cell = stored_block_index_per_cell.array
+        prev_block_index_per_cell = stored_prev_block_index_per_cell.array
+        for (prev_block_index, block_index) in zip(prev_block_index_per_cell, block_index_per_cell)
+            if prev_block_index > 0 && block_index > 0
+                n_cells_per_prev_block_per_block[prev_block_index, block_index] += 1
+            end
         end
     end
 
@@ -4146,22 +4188,22 @@ $(CONTRACT2)
     prev_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    @assert is_equal_array(axis_vector(other_daf, "cell"), axis_vector(prev_daf, "cell")) (
-        "the cells differ between `other_daf` and `prev_daf`"
-    )
-    @assert is_equal_array(axis_vector(other_daf, "type"), axis_vector(prev_daf, "type")) (
-        "the types differ between `other_daf` and `prev_daf`"
-    )
+    @assert is_same_axis(other_daf, prev_daf, "cell") "the cells differ between `other_daf` and `prev_daf`"
+    @assert is_same_axis(other_daf, prev_daf, "type") "the types differ between `other_daf` and `prev_daf`"
 
     n_types = axis_length(other_daf, "type")
 
-    block_type_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : block : type ?? 0 : index").array
-    prev_block_type_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : block : type ?? 0 : index").array
+    stored_block_type_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : block : type ?? 0 : index")
+    stored_prev_block_type_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : block : type ?? 0 : index")
 
     n_cells_per_prev_block_type_per_block_type = zeros(UInt32, n_types, n_types)
-    for (prev_block_type_index, block_type_index) in zip(prev_block_type_index_per_cell, block_type_index_per_cell)
-        if prev_block_type_index > 0 && block_type_index > 0
-            n_cells_per_prev_block_type_per_block_type[prev_block_type_index, block_type_index] += 1
+    @barrier begin
+        block_type_index_per_cell = stored_block_type_index_per_cell.array
+        prev_block_type_index_per_cell = stored_prev_block_type_index_per_cell.array
+        for (prev_block_type_index, block_type_index) in zip(prev_block_type_index_per_cell, block_type_index_per_cell)
+            if prev_block_type_index > 0 && block_type_index > 0
+                n_cells_per_prev_block_type_per_block_type[prev_block_type_index, block_type_index] += 1
+            end
         end
     end
 
@@ -4214,23 +4256,23 @@ $(CONTRACT2)
     prev_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    @assert is_equal_array(axis_vector(other_daf, "cell"), axis_vector(prev_daf, "cell")) (
-        "the cells differ between `other_daf` and `prev_daf`"
-    )
-    @assert is_equal_array(axis_vector(other_daf, "type"), axis_vector(prev_daf, "type")) (
-        "the types differ between `other_daf` and `prev_daf`"
-    )
+    @assert is_same_axis(other_daf, prev_daf, "cell") "the cells differ between `other_daf` and `prev_daf`"
+    @assert is_same_axis(other_daf, prev_daf, "type") "the types differ between `other_daf` and `prev_daf`"
 
     n_types = axis_length(other_daf, "type")
 
-    metacell_type_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : type ?? 0 : index").array
-    prev_metacell_type_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : type ?? 0 : index").array
+    stored_metacell_type_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : type ?? 0 : index")
+    stored_prev_metacell_type_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : type ?? 0 : index")
 
     n_cells_per_prev_metacell_type_per_metacell_type = zeros(UInt32, n_types, n_types)
-    for (prev_metacell_type_index, metacell_type_index) in
-        zip(prev_metacell_type_index_per_cell, metacell_type_index_per_cell)
-        if prev_metacell_type_index > 0 && metacell_type_index > 0
-            n_cells_per_prev_metacell_type_per_metacell_type[prev_metacell_type_index, metacell_type_index] += 1
+    @barrier begin
+        metacell_type_index_per_cell = stored_metacell_type_index_per_cell.array
+        prev_metacell_type_index_per_cell = stored_prev_metacell_type_index_per_cell.array
+        for (prev_metacell_type_index, metacell_type_index) in
+            zip(prev_metacell_type_index_per_cell, metacell_type_index_per_cell)
+            if prev_metacell_type_index > 0 && metacell_type_index > 0
+                n_cells_per_prev_metacell_type_per_metacell_type[prev_metacell_type_index, metacell_type_index] += 1
+            end
         end
     end
 
@@ -4554,15 +4596,10 @@ $(CONTRACT2)
     n_rounds = length(daf_per_round)
     @assert n_rounds > 0
 
-    type_names = axis_vector(final_daf, "type")
     for round_daf in daf_per_round
-        @assert is_equal_array(axis_vector(round_daf, "type"), type_names) (
-            "the types differ between the round repositories"
-        )
+        @assert is_same_axis(round_daf, final_daf, "type") "the types differ between the round repositories"
     end
-    @assert is_equal_array(axis_vector(output_daf, "type"), type_names) (
-        "the types differ between the rounds and the output"
-    )
+    @assert is_same_axis(output_daf, final_daf, "type") "the types differ between the rounds and the output"
 
     # The order minimizes the total crossings over both the by-block and by-metacell type-flow matrices of each
     # transition, which (up to a constant factor) is the average of the two.
@@ -4573,7 +4610,10 @@ $(CONTRACT2)
 
     function push_type_flow!(daf::DafReader, name::AbstractString)::Nothing  # UNTESTED
         @assert has_matrix(daf, "type", "type", name) "missing the $(name) matrix"
-        push!(n_cells_per_prev_type_per_type_per_transition, plain_array(get_matrix(daf, "type", "type", name)))
+        stored_n_cells_per_prev_type_per_type = get_matrix(daf, "type", "type", name)
+        @barrier begin
+            push!(n_cells_per_prev_type_per_type_per_transition, plain_array(stored_n_cells_per_prev_type_per_type))
+        end
         return nothing
     end
 

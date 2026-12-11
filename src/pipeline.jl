@@ -244,8 +244,10 @@ $(CONTRACT2)
     if empty_metacells !== nothing
         metacell_per_cell = unify_empty_vector_values(metacell_per_cell; empty_values = empty_metacells)
     end
-    metacell_per_cell = ungrouped_small_metacells(metacell_per_cell; min_cells_in_metacell)
-    set_vector!(metacells_daf, "cell", "metacell", metacell_per_cell; overwrite)
+    @barrier begin
+        ungrouped_metacell_per_cell = ungrouped_small_metacells(metacell_per_cell; min_cells_in_metacell)
+        set_vector!(metacells_daf, "cell", "metacell", ungrouped_metacell_per_cell; overwrite)
+    end
     compute_vector_of_is_base_outlier_per_cell!(; cells_daf, metacells_daf, overwrite)
     return nothing
 end

@@ -53,14 +53,18 @@ $(CONTRACT)
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
-    total_UMIs_per_cell = daf["@ gene [ ! is_excluded ] @ cell :: UMIs >- Sum type UInt32"].array
-    is_excluded_per_cell = get_vector(daf, "cell", "is_excluded"; default = false).array
-    @assert all(
-        cell_index -> is_excluded_per_cell[cell_index] || total_UMIs_per_cell[cell_index] > 0,
-        eachindex(total_UMIs_per_cell),
-    ) "a non-excluded cell has no UMIs"
-    set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell; overwrite)
-    @debug "Mean (included) UMIs per cell: $(mean(total_UMIs_per_cell))" _group = :mcs_results
+    stored_total_UMIs_per_cell = daf["@ gene [ ! is_excluded ] @ cell :: UMIs >- Sum type UInt32"]
+    stored_is_excluded_per_cell = get_vector(daf, "cell", "is_excluded"; default = false)
+    @barrier begin
+        total_UMIs_per_cell = stored_total_UMIs_per_cell.array
+        is_excluded_per_cell = stored_is_excluded_per_cell.array
+        @assert all(
+            cell_index -> is_excluded_per_cell[cell_index] || total_UMIs_per_cell[cell_index] > 0,
+            eachindex(total_UMIs_per_cell),
+        ) "a non-excluded cell has no UMIs"
+        set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell; overwrite)
+        @debug "Mean (included) UMIs per cell: $(mean(total_UMIs_per_cell))" _group = :mcs_results
+    end
     return nothing
 end
 
@@ -100,10 +104,13 @@ $(CONTRACT2)
     metacells_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    is_base_outlier_per_cell = bestify(isempty.(plain_array(get_vector(metacells_daf, "cell", "metacell"))))
-    set_vector!(cells_daf, "cell", "is_base_outlier", is_base_outlier_per_cell; overwrite)
-    @debug "Base outlier cells: $(sum(is_base_outlier_per_cell)) out of $(length(is_base_outlier_per_cell))" _group =
-        :mcs_results
+    n_cells = axis_length(metacells_daf, "cell")
+    stored_metacell_per_cell = get_vector(metacells_daf, "cell", "metacell")
+    @barrier begin
+        is_base_outlier_per_cell = bestify(isempty.(plain_array(stored_metacell_per_cell)))
+        set_vector!(cells_daf, "cell", "is_base_outlier", is_base_outlier_per_cell; overwrite)
+        @debug "Base outlier cells: $(sum(is_base_outlier_per_cell)) out of $(n_cells)" _group = :mcs_results
+    end
     return nothing
 end
 
@@ -152,51 +159,65 @@ $(CONTRACT2)
     focus_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    is_excluded_per_full_cell = densify(get_vector(full_daf, "cell", "is_excluded").array)
-    is_base_outlier_per_full_cell = densify(get_vector(full_daf, "cell", "is_base_outlier").array)
-    is_deviant_per_full_cell = densify(get_vector(full_daf, "cell", "is_deviant").array)
-    projected_metacell_index_per_full_cell =
-        axis_indices(full_daf, "metacell", get_vector(full_daf, "cell", "projected_metacell").array; allow_empty = true)
-    is_projected_per_full_cell = projected_metacell_index_per_full_cell .> 0
-    @assert !any(is_projected_per_full_cell .& is_excluded_per_full_cell) "an excluded cell has a projected metacell"
-
+    stored_is_excluded_per_full_cell = get_vector(full_daf, "cell", "is_excluded")
+    stored_is_base_outlier_per_full_cell = get_vector(full_daf, "cell", "is_base_outlier")
+    stored_is_deviant_per_full_cell = get_vector(full_daf, "cell", "is_deviant")
+    stored_projected_metacell_per_full_cell = get_vector(full_daf, "cell", "projected_metacell")
+    stored_metacell_per_focus_cell = get_vector(focus_daf, "cell", "metacell")
     full_cell_index_per_focus_cell = axis_indices(full_daf, "cell", axis_vector(focus_daf, "cell"))
-    metacell_index_per_focus_cell =
-        axis_indices(full_daf, "metacell", get_vector(focus_daf, "cell", "metacell").array; allow_empty = true)
-    is_kept_per_focus_cell = metacell_index_per_focus_cell .> 0
-    full_cell_index_per_kept_cell = full_cell_index_per_focus_cell[is_kept_per_focus_cell]
-
-    n_full_cells = length(is_excluded_per_full_cell)
-    is_kept_per_full_cell = zeros(Bool, n_full_cells)
-    is_kept_per_full_cell[full_cell_index_per_kept_cell] .= true
-    @assert !any(is_kept_per_full_cell .& is_excluded_per_full_cell) "an excluded cell has a focus metacell"
-
-    is_refused_per_full_cell = is_excluded_per_full_cell .| is_base_outlier_per_full_cell .| is_deviant_per_full_cell
-    is_absorbed_per_full_cell = .!is_kept_per_full_cell .& .!is_refused_per_full_cell
-    @assert all(is_projected_per_full_cell[is_absorbed_per_full_cell]) "a cell to absorb has no projected metacell"
-
-    metacell_index_per_full_cell = ifelse.(
-        is_absorbed_per_full_cell,
-        projected_metacell_index_per_full_cell,
-        zero(eltype(projected_metacell_index_per_full_cell)),
-    )
-    metacell_index_per_full_cell[full_cell_index_per_kept_cell] .= metacell_index_per_focus_cell[is_kept_per_focus_cell]
-
     name_per_metacell = axis_vector(full_daf, "metacell")
-    metacell_per_full_cell = AbstractString[
-        metacell_index == 0 ? "" : name_per_metacell[metacell_index] for metacell_index in metacell_index_per_full_cell
-    ]
-    set_vector!(full_daf, "cell", "metacell", metacell_per_full_cell; overwrite)
 
-    is_left_per_full_cell = .!is_kept_per_full_cell .& .!is_absorbed_per_full_cell
-    n_excluded_cells = sum(is_left_per_full_cell .& is_excluded_per_full_cell)
-    n_base_outlier_cells = sum(is_left_per_full_cell .& .!is_excluded_per_full_cell .& is_base_outlier_per_full_cell)
-    n_deviant_cells = sum(is_left_per_full_cell) - n_excluded_cells - n_base_outlier_cells
-    @debug (
-        "Kept cells: $(length(full_cell_index_per_kept_cell)) absorbed: $(sum(is_absorbed_per_full_cell))" *
-        " deviant: $(n_deviant_cells) base outliers: $(n_base_outlier_cells) excluded: $(n_excluded_cells)" *
-        " out of $(n_full_cells)"
-    ) _group = :mcs_results
+    @barrier begin
+        is_excluded_per_full_cell = densify(stored_is_excluded_per_full_cell.array)
+        is_base_outlier_per_full_cell = densify(stored_is_base_outlier_per_full_cell.array)
+        is_deviant_per_full_cell = densify(stored_is_deviant_per_full_cell.array)
+        projected_metacell_index_per_full_cell =
+            axis_indices(full_daf, "metacell", stored_projected_metacell_per_full_cell.array; allow_empty = true)
+        is_projected_per_full_cell = projected_metacell_index_per_full_cell .> 0
+        @assert !any(is_projected_per_full_cell .& is_excluded_per_full_cell) (
+            "an excluded cell has a projected metacell"
+        )
+
+        metacell_index_per_focus_cell =
+            axis_indices(full_daf, "metacell", stored_metacell_per_focus_cell.array; allow_empty = true)
+        is_kept_per_focus_cell = metacell_index_per_focus_cell .> 0
+        full_cell_index_per_kept_cell = full_cell_index_per_focus_cell[is_kept_per_focus_cell]
+
+        n_full_cells = length(is_excluded_per_full_cell)
+        is_kept_per_full_cell = zeros(Bool, n_full_cells)
+        is_kept_per_full_cell[full_cell_index_per_kept_cell] .= true
+        @assert !any(is_kept_per_full_cell .& is_excluded_per_full_cell) "an excluded cell has a focus metacell"
+
+        is_refused_per_full_cell =
+            is_excluded_per_full_cell .| is_base_outlier_per_full_cell .| is_deviant_per_full_cell
+        is_absorbed_per_full_cell = .!is_kept_per_full_cell .& .!is_refused_per_full_cell
+        @assert all(is_projected_per_full_cell[is_absorbed_per_full_cell]) "a cell to absorb has no projected metacell"
+
+        metacell_index_per_full_cell = ifelse.(
+            is_absorbed_per_full_cell,
+            projected_metacell_index_per_full_cell,
+            zero(eltype(projected_metacell_index_per_full_cell)),
+        )
+        metacell_index_per_full_cell[full_cell_index_per_kept_cell] .=
+            metacell_index_per_focus_cell[is_kept_per_focus_cell]
+
+        metacell_per_full_cell = AbstractString[
+            metacell_index == 0 ? "" : name_per_metacell[metacell_index] for
+            metacell_index in metacell_index_per_full_cell
+        ]
+        set_vector!(full_daf, "cell", "metacell", metacell_per_full_cell; overwrite)
+
+        is_left_per_full_cell = .!is_kept_per_full_cell .& .!is_absorbed_per_full_cell
+        n_excluded_cells = sum(is_left_per_full_cell .& is_excluded_per_full_cell)
+        n_base_outlier_cells =
+            sum(is_left_per_full_cell .& .!is_excluded_per_full_cell .& is_base_outlier_per_full_cell)
+        n_deviant_cells = sum(is_left_per_full_cell) - n_excluded_cells - n_base_outlier_cells
+        @debug (
+            "Kept cells: $(length(full_cell_index_per_kept_cell)) absorbed: $(sum(is_absorbed_per_full_cell))" *
+            " deviant: $(n_deviant_cells) base outliers: $(n_base_outlier_cells) excluded: $(n_excluded_cells)" *
+            " out of $(n_full_cells)"
+        ) _group = :mcs_results
+    end
     return nothing
 end
 

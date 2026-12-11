@@ -688,13 +688,16 @@ Returns the number of genes that are set in the mask.
         end
         mask_property = "is_$(list)"
     end
-    names = plain_array(get_vector(daf, "gene", name_property))
-    is_in_list_per_gene = gmara_genes_mask(; names, species, namespace, list, version, cache_dir, timeout)
-    if !any(is_in_list_per_gene)
-        error("empty $(mask_property) genes mask loaded from Gmara")  # UNTESTED
+    stored_names = get_vector(daf, "gene", name_property)
+    return @barrier begin
+        names = plain_array(stored_names)
+        is_in_list_per_gene = gmara_genes_mask(; names, species, namespace, list, version, cache_dir, timeout)
+        if !any(is_in_list_per_gene)
+            error("empty $(mask_property) genes mask loaded from Gmara")  # UNTESTED
+        end
+        set_vector!(daf, "gene", mask_property, is_in_list_per_gene; overwrite)
+        sum(is_in_list_per_gene)
     end
-    set_vector!(daf, "gene", mask_property, is_in_list_per_gene; overwrite)
-    return sum(is_in_list_per_gene)
 end
 
 # Return the per-gene property holding the names of the genes in the `namespace`. If the `name_property` is specified,

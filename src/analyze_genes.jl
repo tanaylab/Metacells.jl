@@ -99,23 +99,26 @@ $(CONTRACT)
     @assert gene_fraction_regularization > 0
     n_genes = axis_length(daf, "gene")
     n_metacells = axis_length(daf, "metacell")
-    indices_of_included_genes = findall(.!plain_array(get_vector(daf, "gene", "is_excluded")))
-    is_marker_per_region_per_included_gene = compute_is_marker_per_region_per_gene(
-        daf;
-        indices_of_genes = indices_of_included_genes,
-        indices_of_metacells_per_region = [1:n_metacells],
-        progress_desc = "is_marker_per_gene",
-        min_marker_gene_max_fraction,
-        min_marker_gene_range_fold,
-        min_marker_quantile,
-        min_significant_gene_UMIs,
-        gene_fraction_regularization,
-    )
-    is_marker_per_gene = zeros(Bool, n_genes)
-    is_marker_per_gene[indices_of_included_genes] .= vec(is_marker_per_region_per_included_gene)
+    stored_is_excluded_per_gene = get_vector(daf, "gene", "is_excluded")
+    @barrier begin
+        indices_of_included_genes = findall(.!plain_array(stored_is_excluded_per_gene))
+        is_marker_per_region_per_included_gene = compute_is_marker_per_region_per_gene(
+            daf;
+            indices_of_genes = indices_of_included_genes,
+            indices_of_metacells_per_region = [1:n_metacells],
+            progress_desc = "is_marker_per_gene",
+            min_marker_gene_max_fraction,
+            min_marker_gene_range_fold,
+            min_marker_quantile,
+            min_significant_gene_UMIs,
+            gene_fraction_regularization,
+        )
+        is_marker_per_gene = zeros(Bool, n_genes)
+        is_marker_per_gene[indices_of_included_genes] .= vec(is_marker_per_region_per_included_gene)
 
-    set_vector!(daf, "gene", "is_marker", is_marker_per_gene; overwrite)
-    @debug "Marker genes: $(sum(is_marker_per_gene))" _group = :mcs_results
+        set_vector!(daf, "gene", "is_marker", is_marker_per_gene; overwrite)
+        @debug "Marker genes: $(sum(is_marker_per_gene))" _group = :mcs_results
+    end
 
     return nothing
 end
@@ -133,20 +136,26 @@ function compute_is_marker_per_region_per_gene(
     min_significant_gene_UMIs::Integer,
     gene_fraction_regularization::AbstractFloat,
 )::Matrix{Bool}
-    return compute_is_marker_per_region_per_gene(;
-        indices_of_genes,
-        indices_of_metacells_per_region,
-        total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs")),
-        UMIs_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "UMIs"),
-        linear_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "linear_fraction"),
-        log_linear_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "log_linear_fraction"),
-        progress_desc,
-        min_marker_gene_max_fraction,
-        min_marker_gene_range_fold,
-        min_marker_quantile,
-        min_significant_gene_UMIs,
-        gene_fraction_regularization,
-    )
+    stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
+    stored_UMIs_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "UMIs")
+    stored_linear_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "linear_fraction")
+    stored_log_linear_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "log_linear_fraction")
+    return @barrier begin
+        compute_is_marker_per_region_per_gene(;
+            indices_of_genes,
+            indices_of_metacells_per_region,
+            total_UMIs_per_metacell = plain_array(stored_total_UMIs_per_metacell),
+            UMIs_per_metacell_per_gene = stored_UMIs_per_metacell_per_gene,
+            linear_fraction_per_metacell_per_gene = stored_linear_fraction_per_metacell_per_gene,
+            log_linear_fraction_per_metacell_per_gene = stored_log_linear_fraction_per_metacell_per_gene,
+            progress_desc,
+            min_marker_gene_max_fraction,
+            min_marker_gene_range_fold,
+            min_marker_quantile,
+            min_significant_gene_UMIs,
+            gene_fraction_regularization,
+        )
+    end
 end
 
 # The same, for the genes (given by their column indices) of the given (metacell, gene) matrices.
@@ -388,7 +397,7 @@ $(CONTRACT)
     stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
     stored_correlation_per_gene_per_gene = get_matrix(daf, "gene", "gene", "correlation_between_markers")
 
-    is_correlated_with_skeleton_per_gene = @barrier begin
+    @barrier begin
         indices_of_skeletons = findall(plain_array(stored_is_skeleton_per_gene))
         indices_of_markers = findall(plain_array(stored_is_marker_per_gene))
         n_markers = length(indices_of_markers)
@@ -413,11 +422,11 @@ $(CONTRACT)
             scratch_per_marker,
             scratch_marker_window,
         )
-        is_correlated_with_skeleton_per_gene
-    end
 
-    set_vector!(daf, "gene", "is_correlated_with_skeleton", is_correlated_with_skeleton_per_gene; overwrite)
-    @debug "Markers correlated with skeleton genes: $(sum(is_correlated_with_skeleton_per_gene))" _group = :mcs_results
+        set_vector!(daf, "gene", "is_correlated_with_skeleton", is_correlated_with_skeleton_per_gene; overwrite)
+        @debug "Markers correlated with skeleton genes: $(sum(is_correlated_with_skeleton_per_gene))" _group =
+            :mcs_results
+    end
 
     return nothing
 end
@@ -548,7 +557,7 @@ $(CONTRACT)
     stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
     stored_median_log_fraction_per_marker = daf["@ metacell @ gene [ is_marker ] :: log_linear_fraction >- Median"]
 
-    marker_rank_per_gene = @barrier begin
+    @barrier begin
         is_marker_per_gene = plain_array(stored_is_marker_per_gene)
         n_markers = sum(is_marker_per_gene)
 
@@ -597,10 +606,8 @@ $(CONTRACT)
 
         marker_rank_per_gene = fill(typemax(UInt32), n_genes)
         marker_rank_per_gene[is_marker_per_gene] .= rank_per_marker
-        marker_rank_per_gene
+        set_vector!(daf, "gene", "marker_rank", marker_rank_per_gene; overwrite)
     end
-
-    set_vector!(daf, "gene", "marker_rank", marker_rank_per_gene; overwrite)
     return nothing
 end
 
@@ -815,18 +822,16 @@ $(CONTRACT)
     stored_is_forbidden_per_gene = get_vector(daf, "gene", "is_forbidden")
     name_per_gene = axis_vector(daf, "gene")
 
-    is_skeleton_per_gene, name_per_skeleton = @barrier begin
+    @barrier begin
         is_skeleton_per_gene = plain_array(stored_is_regulator_per_gene) .& plain_array(stored_is_marker_per_gene)
         is_skeleton_per_gene .&= .!plain_array(stored_is_excluded_per_gene)
         is_skeleton_per_gene .&= .!plain_array(stored_is_lateral_per_gene)
         is_skeleton_per_gene .&= .!plain_array(stored_is_forbidden_per_gene)
         @assert any(is_skeleton_per_gene)
+        set_vector!(daf, "gene", "is_skeleton", is_skeleton_per_gene; overwrite)
         name_per_skeleton = sort(name_per_gene[is_skeleton_per_gene])
-        (is_skeleton_per_gene, name_per_skeleton)
+        @debug "Skeletons: $(length(name_per_skeleton)) [ $(join(name_per_skeleton, ", ")) ]" _group = :mcs_results
     end
-
-    set_vector!(daf, "gene", "is_skeleton", is_skeleton_per_gene; overwrite)
-    @debug "Skeletons: $(length(name_per_skeleton)) [ $(join(name_per_skeleton, ", ")) ]" _group = :mcs_results
     return nothing
 end
 
@@ -921,88 +926,97 @@ $(CONTRACT2)
     base_daf::Maybe{DafReader} = nothing,
     regulators_count::Integer = 5,
 )::DataFrame
-    is_marker_per_gene = plain_array(get_vector(daf, "gene", "is_marker"))
-    indices_of_markers = findall(is_marker_per_gene)
-
+    stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
     gene_name_per_gene = axis_vector(daf, "gene")
-    gene_name_per_marker = gene_name_per_gene[indices_of_markers]
-    is_lateral_per_gene = plain_array(get_vector(daf, "gene", "is_lateral"))
-    is_transcription_factor_per_gene = plain_array(get_vector(daf, "gene", "is_transcription_factor"))
-    is_regulator_per_gene = plain_array(get_vector(daf, "gene", "is_regulator"))
-    is_skeleton_per_gene = plain_array(get_vector(daf, "gene", "is_skeleton"))
+    stored_is_lateral_per_gene = get_vector(daf, "gene", "is_lateral")
+    stored_is_transcription_factor_per_gene = get_vector(daf, "gene", "is_transcription_factor")
+    stored_is_regulator_per_gene = get_vector(daf, "gene", "is_regulator")
+    stored_is_skeleton_per_gene = get_vector(daf, "gene", "is_skeleton")
+    stored_marker_rank_per_gene = get_vector(daf, "gene", "marker_rank")
+    stored_correlation_per_gene_per_gene = get_matrix(daf, "gene", "gene", "correlation_between_markers")
 
-    correlation_per_gene_per_gene = plain_array(get_matrix(daf, "gene", "gene", "correlation_between_markers"))
-    correlation_per_marker_per_marker =
-        Matrix{Float32}(correlation_per_gene_per_gene[indices_of_markers, indices_of_markers])
+    return @barrier begin
+        is_marker_per_gene = plain_array(stored_is_marker_per_gene)
+        indices_of_markers = findall(is_marker_per_gene)
 
-    top_marker, top_marker_correlation = most_correlated_gene_in_set_per_marker(
-        correlation_per_marker_per_marker,
-        gene_name_per_marker,
-        indices_of_markers,
-        is_marker_per_gene,
-    )
-    top_lateral, top_lateral_correlation = most_correlated_gene_in_set_per_marker(
-        correlation_per_marker_per_marker,
-        gene_name_per_marker,
-        indices_of_markers,
-        is_lateral_per_gene,
-    )
-    top_regulator, top_regulator_correlation = most_correlated_gene_in_set_per_marker(
-        correlation_per_marker_per_marker,
-        gene_name_per_marker,
-        indices_of_markers,
-        is_regulator_per_gene,
-    )
-    top_skeleton, top_skeleton_correlation = most_correlated_gene_in_set_per_marker(
-        correlation_per_marker_per_marker,
-        gene_name_per_marker,
-        indices_of_markers,
-        is_skeleton_per_gene,
-    )
+        gene_name_per_marker = gene_name_per_gene[indices_of_markers]
+        is_lateral_per_gene = plain_array(stored_is_lateral_per_gene)
+        is_transcription_factor_per_gene = plain_array(stored_is_transcription_factor_per_gene)
+        is_regulator_per_gene = plain_array(stored_is_regulator_per_gene)
+        is_skeleton_per_gene = plain_array(stored_is_skeleton_per_gene)
 
-    data_frame = DataFrame(
-        "gene" => gene_name_per_marker,
-        "rank" => plain_array(get_vector(daf, "gene", "marker_rank"))[indices_of_markers],
-        "lat?" => is_lateral_per_gene[indices_of_markers],
-        "tf?" => is_transcription_factor_per_gene[indices_of_markers],
-        "reg?" => is_regulator_per_gene[indices_of_markers],
-        "skl?" => is_skeleton_per_gene[indices_of_markers],
-        "mrk" => top_marker,
-        "mrk_c" => top_marker_correlation,
-        "lat" => top_lateral,
-        "lat_c" => top_lateral_correlation,
-        "reg" => top_regulator,
-        "reg_c" => top_regulator_correlation,
-        "skl" => top_skeleton,
-        "skl_c" => top_skeleton_correlation,
-    )
+        correlation_per_gene_per_gene = plain_array(stored_correlation_per_gene_per_gene)
+        correlation_per_marker_per_marker =
+            Matrix{Float32}(correlation_per_gene_per_gene[indices_of_markers, indices_of_markers])
 
-    if base_daf !== nothing
-        delta_per_marker, improved_per_marker, degraded_per_marker = correlation_change_per_marker(
-            daf,
-            base_daf,
-            "correlation_between_base_neighborhood_cells_and_punctuated_metacells",
+        top_marker, top_marker_correlation = most_correlated_gene_in_set_per_marker(
+            correlation_per_marker_per_marker,
+            gene_name_per_marker,
             indices_of_markers,
+            is_marker_per_gene,
         )
-        data_frame[!, "delta"] = delta_per_marker
-        data_frame[!, "imp_f"] = improved_per_marker
-        data_frame[!, "deg_f"] = degraded_per_marker
-    end
-
-    for (prefix, side) in (("imp", "improved"), ("deg", "degraded"))
-        collect_module_sharing_columns!(
-            data_frame,
-            daf,
-            gene_name_per_gene,
+        top_lateral, top_lateral_correlation = most_correlated_gene_in_set_per_marker(
+            correlation_per_marker_per_marker,
+            gene_name_per_marker,
             indices_of_markers,
-            regulators_count,
-            prefix,
-            side,
+            is_lateral_per_gene,
         )
-    end
+        top_regulator, top_regulator_correlation = most_correlated_gene_in_set_per_marker(
+            correlation_per_marker_per_marker,
+            gene_name_per_marker,
+            indices_of_markers,
+            is_regulator_per_gene,
+        )
+        top_skeleton, top_skeleton_correlation = most_correlated_gene_in_set_per_marker(
+            correlation_per_marker_per_marker,
+            gene_name_per_marker,
+            indices_of_markers,
+            is_skeleton_per_gene,
+        )
 
-    sort!(data_frame, "rank")
-    return data_frame
+        data_frame = DataFrame(
+            "gene" => gene_name_per_marker,
+            "rank" => plain_array(stored_marker_rank_per_gene)[indices_of_markers],
+            "lat?" => is_lateral_per_gene[indices_of_markers],
+            "tf?" => is_transcription_factor_per_gene[indices_of_markers],
+            "reg?" => is_regulator_per_gene[indices_of_markers],
+            "skl?" => is_skeleton_per_gene[indices_of_markers],
+            "mrk" => top_marker,
+            "mrk_c" => top_marker_correlation,
+            "lat" => top_lateral,
+            "lat_c" => top_lateral_correlation,
+            "reg" => top_regulator,
+            "reg_c" => top_regulator_correlation,
+            "skl" => top_skeleton,
+            "skl_c" => top_skeleton_correlation,
+        )
+
+        if base_daf !== nothing
+            delta_per_marker, improved_per_marker, degraded_per_marker = correlation_change_per_marker(
+                daf,
+                base_daf,
+                "correlation_between_base_neighborhood_cells_and_punctuated_metacells",
+                indices_of_markers,
+            )
+            data_frame[!, "delta"] = delta_per_marker
+            data_frame[!, "imp_f"] = improved_per_marker
+            data_frame[!, "deg_f"] = degraded_per_marker
+        end
+
+        for (prefix, side) in (("imp", "improved"), ("deg", "degraded"))
+            collect_module_sharing_columns!(
+                data_frame,
+                daf,
+                gene_name_per_gene,
+                indices_of_markers,
+                regulators_count,
+                prefix,
+                side,
+            )
+        end
+
+        sort!(data_frame, "rank")
+    end
 end
 
 # Add to the report, for one of the two sides, how often each marker gene is in no module there and which regulators it
@@ -1033,17 +1047,19 @@ function collect_module_sharing_columns!(  # UNTESTED
         return nothing
     end
 
-    data_frame[!, "$(prefix)_no_mod_f"] = plain_array(no_module_fraction_per_gene)[indices_of_markers]
+    @barrier begin
+        data_frame[!, "$(prefix)_no_mod_f"] = plain_array(no_module_fraction_per_gene)[indices_of_markers]
 
-    name_per_marker_per_rank, fraction_per_marker_per_rank = top_shared_regulators_per_marker(
-        plain_array(shared_fraction_per_regulator_per_gene),
-        gene_name_per_gene,
-        indices_of_markers,
-        regulators_count,
-    )
-    for rank in 1:regulators_count
-        data_frame[!, "$(prefix)_reg$(rank)"] = name_per_marker_per_rank[rank]
-        data_frame[!, "$(prefix)_reg$(rank)_f"] = fraction_per_marker_per_rank[rank]
+        name_per_marker_per_rank, fraction_per_marker_per_rank = top_shared_regulators_per_marker(
+            plain_array(shared_fraction_per_regulator_per_gene),
+            gene_name_per_gene,
+            indices_of_markers,
+            regulators_count,
+        )
+        for rank in 1:regulators_count
+            data_frame[!, "$(prefix)_reg$(rank)"] = name_per_marker_per_rank[rank]
+            data_frame[!, "$(prefix)_reg$(rank)_f"] = fraction_per_marker_per_rank[rank]
+        end
     end
 
     return nothing
@@ -1130,39 +1146,44 @@ function correlation_change_per_marker(
     property_name::AbstractString,
     indices_of_markers::AbstractVector{<:Integer},
 )::Tuple{Vector{Float32}, Vector{Float32}, Vector{Float32}}
-    correlation_per_gene_per_base_block = plain_array(get_matrix(daf, "gene", "base_block", property_name))
-    base_correlation_per_gene_per_base_block = plain_array(get_matrix(base_daf, "gene", "base_block", property_name))
-    @assert is_equal_array(axis_vector(daf, "base_block"), axis_vector(base_daf, "base_block"))
-    n_base_blocks = size(base_correlation_per_gene_per_base_block, 2)
-
+    stored_correlation_per_gene_per_base_block = get_matrix(daf, "gene", "base_block", property_name)
+    stored_base_correlation_per_gene_per_base_block = get_matrix(base_daf, "gene", "base_block", property_name)
+    name_per_base_block = axis_vector(daf, "base_block")
+    base_name_per_base_block = axis_vector(base_daf, "base_block")
     n_markers = length(indices_of_markers)
     delta_per_marker = zeros(Float32, n_markers)
     improved_per_marker = zeros(Float32, n_markers)
     degraded_per_marker = zeros(Float32, n_markers)
-    for (marker_position, gene_index) in enumerate(indices_of_markers)
-        @views correlation_per_base_block = correlation_per_gene_per_base_block[gene_index, :]
-        @views base_correlation_per_base_block = base_correlation_per_gene_per_base_block[gene_index, :]
-        n_relevant = 0
-        sum_delta = 0.0
-        n_improved = 0
-        n_degraded = 0
-        for base_block in 1:n_base_blocks
-            base_correlation = base_correlation_per_base_block[base_block]
-            if base_correlation != 0
-                n_relevant += 1
-                delta = correlation_per_base_block[base_block] - base_correlation
-                sum_delta += delta
-                if delta >= 0.05
-                    n_improved += 1
-                elseif delta <= -0.05
-                    n_degraded += 1
+    @barrier begin
+        @assert is_equal_array(name_per_base_block, base_name_per_base_block)
+        correlation_per_gene_per_base_block = plain_array(stored_correlation_per_gene_per_base_block)
+        base_correlation_per_gene_per_base_block = plain_array(stored_base_correlation_per_gene_per_base_block)
+        n_base_blocks = size(base_correlation_per_gene_per_base_block, 2)
+        for (marker_position, gene_index) in enumerate(indices_of_markers)
+            @views correlation_per_base_block = correlation_per_gene_per_base_block[gene_index, :]
+            @views base_correlation_per_base_block = base_correlation_per_gene_per_base_block[gene_index, :]
+            n_relevant = 0
+            sum_delta = 0.0
+            n_improved = 0
+            n_degraded = 0
+            for base_block in 1:n_base_blocks
+                base_correlation = base_correlation_per_base_block[base_block]
+                if base_correlation != 0
+                    n_relevant += 1
+                    delta = correlation_per_base_block[base_block] - base_correlation
+                    sum_delta += delta
+                    if delta >= 0.05
+                        n_improved += 1
+                    elseif delta <= -0.05
+                        n_degraded += 1
+                    end
                 end
             end
-        end
-        if n_relevant > 0
-            delta_per_marker[marker_position] = sum_delta / n_relevant
-            improved_per_marker[marker_position] = n_improved / n_relevant
-            degraded_per_marker[marker_position] = n_degraded / n_relevant
+            if n_relevant > 0
+                delta_per_marker[marker_position] = sum_delta / n_relevant
+                improved_per_marker[marker_position] = n_improved / n_relevant
+                degraded_per_marker[marker_position] = n_degraded / n_relevant
+            end
         end
     end
     return (delta_per_marker, improved_per_marker, degraded_per_marker)
@@ -1225,92 +1246,98 @@ $(CONTRACT2)
         ),
     ],
 ) function compute_skeleton_report(; daf::DafReader, base_daf::Maybe{DafReader} = nothing)::DataFrame
-    is_marker_per_gene = plain_array(get_vector(daf, "gene", "is_marker"))
-    indices_of_markers = findall(is_marker_per_gene)
-    n_markers = length(indices_of_markers)
-
-    is_skeleton_per_gene = plain_array(get_vector(daf, "gene", "is_skeleton"))
-    indices_of_skeletons = findall(is_skeleton_per_gene)
-    n_skeletons = length(indices_of_skeletons)
-
-    is_lateral_per_gene = plain_array(get_vector(daf, "gene", "is_lateral"))
+    stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
+    stored_is_skeleton_per_gene = get_vector(daf, "gene", "is_skeleton")
+    stored_is_lateral_per_gene = get_vector(daf, "gene", "is_lateral")
     gene_name_per_gene = axis_vector(daf, "gene")
+    stored_correlation_per_gene_per_gene = get_matrix(daf, "gene", "gene", "correlation_between_markers")
 
-    correlation_per_gene_per_gene = plain_array(get_matrix(daf, "gene", "gene", "correlation_between_markers"))
-    correlation_per_marker_per_skeleton =
-        Matrix{Float32}(correlation_per_gene_per_gene[indices_of_markers, indices_of_skeletons])
+    return @barrier begin
+        indices_of_markers = findall(plain_array(stored_is_marker_per_gene))
+        n_markers = length(indices_of_markers)
 
-    # Assign each marker to the skeleton it is most correlated with (excluding itself when it is a skeleton), and note
-    # whether it is lateral. A marker with no other skeleton is assigned to none (position 0), and isn't counted.
-    top_skeleton_per_marker = Vector{Int}(undef, n_markers)
-    is_lateral_per_marker = Vector{Bool}(undef, n_markers)
-    for marker_position in 1:n_markers
-        marker_gene_index = indices_of_markers[marker_position]
-        is_lateral_per_marker[marker_position] = is_lateral_per_gene[marker_gene_index]
-        best_skeleton_position = 0
-        best_correlation = -Inf32  # Only seeds the maximum (approved); "none" is `best_skeleton_position == 0`.
-        for skeleton_position in 1:n_skeletons
-            if indices_of_skeletons[skeleton_position] == marker_gene_index
-                continue
+        indices_of_skeletons = findall(plain_array(stored_is_skeleton_per_gene))
+        n_skeletons = length(indices_of_skeletons)
+
+        is_lateral_per_gene = plain_array(stored_is_lateral_per_gene)
+
+        correlation_per_gene_per_gene = plain_array(stored_correlation_per_gene_per_gene)
+        correlation_per_marker_per_skeleton =
+            Matrix{Float32}(correlation_per_gene_per_gene[indices_of_markers, indices_of_skeletons])
+
+        # Assign each marker to the skeleton it is most correlated with (excluding itself when it is a skeleton), and
+        # note whether it is lateral. A marker with no other skeleton is assigned to none (position 0), and isn't
+        # counted.
+        top_skeleton_per_marker = Vector{Int}(undef, n_markers)
+        is_lateral_per_marker = Vector{Bool}(undef, n_markers)
+        for marker_position in 1:n_markers
+            marker_gene_index = indices_of_markers[marker_position]
+            is_lateral_per_marker[marker_position] = is_lateral_per_gene[marker_gene_index]
+            best_skeleton_position = 0
+            best_correlation = -Inf32  # Only seeds the maximum (approved); "none" is `best_skeleton_position == 0`.
+            for skeleton_position in 1:n_skeletons
+                if indices_of_skeletons[skeleton_position] == marker_gene_index
+                    continue
+                end
+                correlation = correlation_per_marker_per_skeleton[marker_position, skeleton_position]
+                if correlation > best_correlation
+                    best_correlation = correlation
+                    best_skeleton_position = skeleton_position
+                end
             end
-            correlation = correlation_per_marker_per_skeleton[marker_position, skeleton_position]
-            if correlation > best_correlation
-                best_correlation = correlation
-                best_skeleton_position = skeleton_position
-            end
+            top_skeleton_per_marker[marker_position] = best_skeleton_position
         end
-        top_skeleton_per_marker[marker_position] = best_skeleton_position
-    end
 
-    change_per_marker = nothing
-    if base_daf !== nothing
-        change_per_marker = correlation_change_per_marker(
-            daf,
-            base_daf,
-            "correlation_between_base_neighborhood_cells_and_punctuated_metacells",
-            indices_of_markers,
-        )
-    end
-
-    lateral_count_per_skeleton = zeros(Int, n_skeletons)
-    pertinent_count_per_skeleton = zeros(Int, n_skeletons)
-    for marker_position in 1:n_markers
-        skeleton = top_skeleton_per_marker[marker_position]
-        if skeleton == 0
-            continue
-        end
-        if is_lateral_per_marker[marker_position]
-            lateral_count_per_skeleton[skeleton] += 1
-        else
-            pertinent_count_per_skeleton[skeleton] += 1
-        end
-    end
-    total_count_per_skeleton = lateral_count_per_skeleton .+ pertinent_count_per_skeleton
-
-    data_frame = DataFrame(; gene = gene_name_per_gene[indices_of_skeletons])
-    add_skeleton_trio!(data_frame, "#", lateral_count_per_skeleton, pertinent_count_per_skeleton)
-
-    # Each statistic is a `lat_<name>`, `lat_<name>_r`, `pert_<name>` trio (the lateral value, its ratio out of the
-    # total, and the pertinent value). Over the grouped markers it aggregates the gene report's per-marker values: the
-    # mean of the improved (`imp_f`) and degraded (`deg_f`) base-block fractions and of the `delta` correlation.
-    if change_per_marker !== nothing
-        delta_per_marker, improved_per_marker, degraded_per_marker = change_per_marker
-        for (statistic_name, value_per_marker) in
-            (("imp_f", improved_per_marker), ("deg_f", degraded_per_marker), ("delta", delta_per_marker))
-            lateral_sum_per_skeleton =
-                sum_per_skeleton(top_skeleton_per_marker, is_lateral_per_marker, value_per_marker, n_skeletons)
-            pertinent_sum_per_skeleton =
-                sum_per_skeleton(top_skeleton_per_marker, .!is_lateral_per_marker, value_per_marker, n_skeletons)
-            add_skeleton_trio!(
-                data_frame,
-                statistic_name,
-                mean_per_skeleton(lateral_sum_per_skeleton, lateral_count_per_skeleton),
-                mean_per_skeleton(pertinent_sum_per_skeleton, pertinent_count_per_skeleton),
+        change_per_marker = nothing
+        if base_daf !== nothing
+            change_per_marker = correlation_change_per_marker(
+                daf,
+                base_daf,
+                "correlation_between_base_neighborhood_cells_and_punctuated_metacells",
+                indices_of_markers,
             )
         end
-    end
 
-    return data_frame[sortperm(total_count_per_skeleton; rev = true), :]
+        lateral_count_per_skeleton = zeros(Int, n_skeletons)
+        pertinent_count_per_skeleton = zeros(Int, n_skeletons)
+        for marker_position in 1:n_markers
+            skeleton = top_skeleton_per_marker[marker_position]
+            if skeleton == 0
+                continue
+            end
+            if is_lateral_per_marker[marker_position]
+                lateral_count_per_skeleton[skeleton] += 1
+            else
+                pertinent_count_per_skeleton[skeleton] += 1
+            end
+        end
+        total_count_per_skeleton = lateral_count_per_skeleton .+ pertinent_count_per_skeleton
+
+        data_frame = DataFrame(; gene = gene_name_per_gene[indices_of_skeletons])
+        add_skeleton_trio!(data_frame, "#", lateral_count_per_skeleton, pertinent_count_per_skeleton)
+
+        # Each statistic is a `lat_<name>`, `lat_<name>_r`, `pert_<name>` trio (the lateral value, its ratio out of the
+        # total, and the pertinent value). Over the grouped markers it aggregates the gene report's per-marker values:
+        # the mean of the improved (`imp_f`) and degraded (`deg_f`) base-block fractions and of the `delta` correlation.
+        if change_per_marker !== nothing
+            delta_per_marker, improved_per_marker, degraded_per_marker = change_per_marker
+            for (statistic_name, value_per_marker) in
+                (("imp_f", improved_per_marker), ("deg_f", degraded_per_marker), ("delta", delta_per_marker))
+                lateral_sum_per_skeleton =
+                    sum_per_skeleton(top_skeleton_per_marker, is_lateral_per_marker, value_per_marker, n_skeletons)
+                pertinent_sum_per_skeleton =
+                    sum_per_skeleton(top_skeleton_per_marker, .!is_lateral_per_marker, value_per_marker, n_skeletons)
+                add_skeleton_trio!(
+                    data_frame,
+                    statistic_name,
+                    mean_per_skeleton(lateral_sum_per_skeleton, lateral_count_per_skeleton),
+                    mean_per_skeleton(pertinent_sum_per_skeleton, pertinent_count_per_skeleton),
+                )
+            end
+        end
+
+        data_frame[sortperm(total_count_per_skeleton; rev = true), :]
+    end
 end
 
 # The per-skeleton sum of a per-marker value over the markers of a category (grouped by their most-correlated skeleton).

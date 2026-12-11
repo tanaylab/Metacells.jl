@@ -66,12 +66,13 @@ function level_per_gene_per_cell()::Matrix{Float32}
     return level_per_gene_per_cell
 end
 
-# The cells' UMIs, summed over the cells of each metacell.
+# The cells' UMIs, summed over the cells of each metacell. The excluded gene has no UMIs.
 function UMIs_per_gene_per_metacell(UMIs_per_gene_per_cell::AbstractMatrix{UInt32})::Matrix{UInt32}
     UMIs_per_gene_per_metacell = zeros(UInt32, N_GENES, N_METACELLS)
     for cell_index in 1:N_CELLS
         UMIs_per_gene_per_metacell[:, METACELL_INDEX_PER_CELL[cell_index]] .+= UMIs_per_gene_per_cell[:, cell_index]
     end
+    UMIs_per_gene_per_metacell[EXCLUDED_GENE, :] .= 0
     return UMIs_per_gene_per_metacell
 end
 
@@ -120,7 +121,6 @@ function add_metacells!(daf::DafWriter)::Nothing
     add_axis!(daf, "metacell", METACELL_NAMES)
     set_vector!(daf, "cell", "metacell", METACELL_NAMES[METACELL_INDEX_PER_CELL])
     UMIs_per_gene_per_metacell = Fixtures.UMIs_per_gene_per_metacell(cells_UMIs())
-    UMIs_per_gene_per_metacell[EXCLUDED_GENE, :] .= 0
     total_UMIs_per_metacell = vec(sum(UMIs_per_gene_per_metacell; dims = 1))
     linear_fraction_per_gene_per_metacell = Float32.(UMIs_per_gene_per_metacell ./ transpose(total_UMIs_per_metacell))
     set_vector!(daf, "metacell", "n_cells", fill(UInt32(N_CELLS_PER_METACELL), N_METACELLS))
@@ -180,7 +180,6 @@ function add_blocks!(daf::DafWriter)::Nothing
         UMIs_per_gene_per_block[:, BLOCK_INDEX_PER_METACELL[metacell_index]] .+=
             UMIs_per_gene_per_metacell[:, metacell_index]
     end
-    UMIs_per_gene_per_block[EXCLUDED_GENE, :] .= 0
     total_UMIs_per_block = vec(sum(UMIs_per_gene_per_block; dims = 1))
     linear_fraction_per_gene_per_block = Float32.(UMIs_per_gene_per_block ./ transpose(total_UMIs_per_block))
     set_vector!(daf, "block", "n_metacells", fill(UInt32(N_METACELLS_PER_BLOCK), N_BLOCKS))
@@ -207,7 +206,7 @@ end
 function add_neighborhoods!(daf::DafWriter)::Nothing
     set_matrix!(daf, "block", "block", "is_in_neighborhood", fill(true, N_BLOCKS, N_BLOCKS))
     set_matrix!(daf, "metacell", "block", "is_in_environment", fill(true, N_METACELLS, N_BLOCKS))
-    total_UMIs = sum(get_vector(daf, "block", "total_UMIs").array)::UInt64
+    total_UMIs = sum(UMIs_per_gene_per_metacell(cells_UMIs()))::UInt64
     for kind in ("neighborhood", "environment")
         set_vector!(daf, "block", "n_$(kind)_metacells", fill(UInt32(N_METACELLS), N_BLOCKS))
         set_vector!(daf, "block", "n_$(kind)_cells", fill(UInt32(N_CELLS), N_BLOCKS))

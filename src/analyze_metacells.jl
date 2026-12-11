@@ -84,9 +84,12 @@ $(CONTRACT)
     axes = [metacell_axis(RequiredInput), cell_axis(RequiredInput)],
     data = [vector_of_metacell_per_cell(RequiredInput), vector_of_n_cells_per_metacell(CreatedOutput)],
 ) function compute_vector_of_n_cells_per_metacell!(daf::DafWriter; overwrite::Bool = false)::Nothing
-    n_cells_per_metacell = daf["@ cell / metacell =@ >> Count"].array
-    set_vector!(daf, "metacell", "n_cells", n_cells_per_metacell; overwrite)
-    @debug "Mean cells in metacell: $(mean(n_cells_per_metacell))" _group = :mcs_results
+    stored_n_cells_per_metacell = daf["@ cell / metacell =@ >> Count"]
+    @barrier begin
+        n_cells_per_metacell = stored_n_cells_per_metacell.array
+        set_vector!(daf, "metacell", "n_cells", n_cells_per_metacell; overwrite)
+        @debug "Mean cells in metacell: $(mean(n_cells_per_metacell))" _group = :mcs_results
+    end
     return nothing
 end
 
@@ -108,8 +111,10 @@ $(CONTRACT)
         matrix_of_UMIs_per_gene_per_metacell(CreatedOutput),
     ],
 ) function compute_matrix_of_UMIs_per_gene_per_metacell!(daf::DafWriter; overwrite::Bool = false)::Nothing
-    UMIs_per_gene_per_metacell = daf["@ gene @ cell :: UMIs |/ metacell =@ >| Sum type UInt32"].array
-    set_matrix!(daf, "gene", "metacell", "UMIs", bestify(UMIs_per_gene_per_metacell); overwrite)
+    stored_UMIs_per_gene_per_metacell = daf["@ gene @ cell :: UMIs |/ metacell =@ >| Sum type UInt32"]
+    @barrier begin
+        set_matrix!(daf, "gene", "metacell", "UMIs", bestify(stored_UMIs_per_gene_per_metacell.array); overwrite)
+    end
     return nothing
 end
 
@@ -131,9 +136,12 @@ $(CONTRACT)
         vector_of_total_UMIs_per_metacell(CreatedOutput),
     ],
 ) function compute_vector_of_total_UMIs_per_metacell!(daf::DafWriter; overwrite::Bool = false)::Nothing
-    total_UMIs_per_metacell = daf["@ metacell @ gene [ ! is_excluded ] :: UMIs >| Sum"].array
-    set_vector!(daf, "metacell", "total_UMIs", total_UMIs_per_metacell; overwrite)
-    @debug "Mean UMIs in metacell: $(mean(total_UMIs_per_metacell))" _group = :mcs_results
+    stored_total_UMIs_per_metacell = daf["@ metacell @ gene [ ! is_excluded ] :: UMIs >| Sum"]
+    @barrier begin
+        total_UMIs_per_metacell = stored_total_UMIs_per_metacell.array
+        set_vector!(daf, "metacell", "total_UMIs", total_UMIs_per_metacell; overwrite)
+        @debug "Mean UMIs in metacell: $(mean(total_UMIs_per_metacell))" _group = :mcs_results
+    end
     return nothing
 end
 
@@ -159,15 +167,27 @@ $(CONTRACT)
     n_genes = axis_length(daf, "gene")
     n_metacells = axis_length(daf, "metacell")
 
-    indices_of_included_genes = get_query(daf, "@ gene [ ! is_excluded ] : index").array
-    UMIs_per_metacell_per_included_gene = plain_array(daf["@ metacell @ gene [ ! is_excluded ] :: UMIs"])
-    total_UMIs_per_metacell = plain_array(get_vector(daf, "metacell", "total_UMIs"))
+    stored_indices_of_included_genes = get_query(daf, "@ gene [ ! is_excluded ] : index")
+    stored_UMIs_per_metacell_per_included_gene = daf["@ metacell @ gene [ ! is_excluded ] :: UMIs"]
+    stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
 
-    linear_fraction_per_metacell_per_gene = zeros(Float32, n_metacells, n_genes)
-    @. linear_fraction_per_metacell_per_gene[:, indices_of_included_genes] =
-        UMIs_per_metacell_per_included_gene / total_UMIs_per_metacell
+    @barrier begin
+        indices_of_included_genes = stored_indices_of_included_genes.array
+        UMIs_per_metacell_per_included_gene = plain_array(stored_UMIs_per_metacell_per_included_gene)
+        total_UMIs_per_metacell = plain_array(stored_total_UMIs_per_metacell)
 
-    set_matrix!(daf, "metacell", "gene", "linear_fraction", bestify(linear_fraction_per_metacell_per_gene); overwrite)
+        linear_fraction_per_metacell_per_gene = zeros(Float32, n_metacells, n_genes)
+        @. linear_fraction_per_metacell_per_gene[:, indices_of_included_genes] =
+            UMIs_per_metacell_per_included_gene / total_UMIs_per_metacell
+        set_matrix!(
+            daf,
+            "metacell",
+            "gene",
+            "linear_fraction",
+            bestify(linear_fraction_per_metacell_per_gene);
+            overwrite,
+        )
+    end
 
     return nothing
 end
@@ -198,20 +218,22 @@ $(CONTRACT)
     @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "linear_fraction")
-    empty_dense_matrix!(
-        daf,
-        "metacell",
-        "gene",
-        "log_linear_fraction",
-        Float32;
-        overwrite,
-    ) do log_fraction_per_metacell_per_gene
-        fill_log_linear_fraction_per_metacell_per_gene!(;
-            log_fraction_per_metacell_per_gene,
-            fraction_per_metacell_per_gene,
-            gene_fraction_regularization,
-        )
-        return nothing
+    @barrier begin
+        empty_dense_matrix!(
+            daf,
+            "metacell",
+            "gene",
+            "log_linear_fraction",
+            Float32;
+            overwrite,
+        ) do log_fraction_per_metacell_per_gene
+            fill_log_linear_fraction_per_metacell_per_gene!(;
+                log_fraction_per_metacell_per_gene,
+                fraction_per_metacell_per_gene,
+                gene_fraction_regularization,
+            )
+            return nothing
+        end
     end
     return nothing
 end
@@ -280,15 +302,15 @@ function new_log_linear_fraction_per_skeleton_per_metacell(
     daf::DafReader;
     gene_fraction_regularization::AbstractFloat,
 )::Matrix{Float32}
-    log_linear_fraction_per_skeleton_per_metacell = densify(  # NOJET
-        daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"].array;
-        eltype = Float32,
-        copy = true,
-    )
+    linear_fraction_per_skeleton_per_metacell = daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"]
     regularization = Float32(gene_fraction_regularization)
-    log_linear_fraction_per_skeleton_per_metacell .=
-        log2.(log_linear_fraction_per_skeleton_per_metacell .+ regularization)
-    return log_linear_fraction_per_skeleton_per_metacell
+    return @barrier begin
+        log_linear_fraction_per_skeleton_per_metacell =
+            densify(linear_fraction_per_skeleton_per_metacell.array; eltype = Float32, copy = true)
+        log_linear_fraction_per_skeleton_per_metacell .=
+            log2.(log_linear_fraction_per_skeleton_per_metacell .+ regularization)
+        log_linear_fraction_per_skeleton_per_metacell
+    end
 end
 
 """
@@ -384,45 +406,55 @@ $(CONTRACT)
     n_genes = axis_length(daf, "gene")
 
     # Only marker genes are correlated (every consumer uses a subset of the markers); zero for non-marker genes.
-    index_per_included_gene = get_query(daf, "@ gene [ is_marker ] : index").array
+    stored_index_per_included_gene = get_query(daf, "@ gene [ is_marker ] : index")
 
     # The grouped cells form a single block, each correlated against its own metacell without its own UMIs.
-    metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
-    own_block_index_per_cell = Int[metacell_index > 0 ? 1 : 0 for metacell_index in metacell_index_per_cell]
-    UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs").array
-    require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
+    stored_metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index")
+    stored_UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs")
+    stored_total_UMIs_per_cell = get_vector(daf, "cell", "total_UMIs")
+    stored_UMIs_per_gene_per_metacell = get_matrix(daf, "gene", "metacell", "UMIs")
+    stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
+    stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
+    stored_is_lateral_per_gene = get_vector(daf, "gene", "is_lateral")
 
-    correlation_between_cells_and_punctuated_metacells_per_gene_per_block = zeros(Float32, n_genes, 1)
-    own_block_punctuated_correlation_per_gene_per_block!(
-        correlation_between_cells_and_punctuated_metacells_per_gene_per_block,
-        own_block_index_per_cell,
-        trues(1, 1),
-        UMIs_per_gene_per_cell,
-        plain_array(get_vector(daf, "cell", "total_UMIs")),
-        metacell_index_per_cell,
-        get_matrix(daf, "gene", "metacell", "UMIs").array,
-        plain_array(get_vector(daf, "metacell", "total_UMIs")),
-        index_per_included_gene,
-        gene_fraction_regularization;
-        name = "correlation_between_cells_and_punctuated_metacells_per_gene",
-    )
-    correlation_between_cells_and_punctuated_metacells_per_gene =
-        vec(correlation_between_cells_and_punctuated_metacells_per_gene_per_block)
+    @barrier begin
+        metacell_index_per_cell = stored_metacell_index_per_cell.array
+        own_block_index_per_cell = Int[metacell_index > 0 ? 1 : 0 for metacell_index in metacell_index_per_cell]
+        UMIs_per_gene_per_cell = stored_UMIs_per_gene_per_cell.array
+        require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
 
-    set_vector!(
-        daf,
-        "gene",
-        "correlation_between_cells_and_punctuated_metacells",
-        correlation_between_cells_and_punctuated_metacells_per_gene;
-        overwrite,
-    )
+        correlation_between_cells_and_punctuated_metacells_per_gene_per_block = zeros(Float32, n_genes, 1)
+        own_block_punctuated_correlation_per_gene_per_block!(
+            correlation_between_cells_and_punctuated_metacells_per_gene_per_block,
+            own_block_index_per_cell,
+            trues(1, 1),
+            UMIs_per_gene_per_cell,
+            plain_array(stored_total_UMIs_per_cell),
+            metacell_index_per_cell,
+            stored_UMIs_per_gene_per_metacell.array,
+            plain_array(stored_total_UMIs_per_metacell),
+            stored_index_per_included_gene.array,
+            gene_fraction_regularization;
+            name = "correlation_between_cells_and_punctuated_metacells_per_gene",
+        )
+        correlation_between_cells_and_punctuated_metacells_per_gene =
+            vec(correlation_between_cells_and_punctuated_metacells_per_gene_per_block)
 
-    is_pertinent_marker_per_gene =
-        plain_array(get_vector(daf, "gene", "is_marker")) .& .!plain_array(get_vector(daf, "gene", "is_lateral"))
-    @debug (
-        "Mean correlation of pertinent marker genes between cells and their punctuated metacells: " *
-        "$(mean(correlation_between_cells_and_punctuated_metacells_per_gene[is_pertinent_marker_per_gene]))"
-    ) _group = :mcs_results
+        set_vector!(
+            daf,
+            "gene",
+            "correlation_between_cells_and_punctuated_metacells",
+            correlation_between_cells_and_punctuated_metacells_per_gene;
+            overwrite,
+        )
+
+        is_pertinent_marker_per_gene =
+            plain_array(stored_is_marker_per_gene) .& .!plain_array(stored_is_lateral_per_gene)
+        @debug (
+            "Mean correlation of pertinent marker genes between cells and their punctuated metacells: " *
+            "$(mean(correlation_between_cells_and_punctuated_metacells_per_gene[is_pertinent_marker_per_gene]))"
+        ) _group = :mcs_results
+    end
 
     return nothing
 end
@@ -473,51 +505,66 @@ $(CONTRACT)
     n_genes = axis_length(daf, "gene")
 
     # Only marker genes are correlated (every consumer uses a subset of the markers); zero for non-marker genes.
-    index_per_included_gene = get_query(daf, "@ gene [ is_marker ] : index").array
+    stored_index_per_included_gene = get_query(daf, "@ gene [ is_marker ] : index")
 
     # The cells which were projected onto some metacell form a single block; one which was not is correlated with
     # nothing. Where a cell was projected onto the metacell it belongs to, its own UMIs are what have to come out; where
     # it was projected elsewhere, it is not a part of that metacell to begin with.
-    projected_metacell_per_cell = plain_array(get_vector(daf, "cell", "projected_metacell"))
-    metacell_per_cell = plain_array(get_vector(daf, "cell", "metacell"))
-    projected_metacell_index_per_cell = axis_indices(daf, "metacell", projected_metacell_per_cell; allow_empty = true)
-    own_block_index_per_cell = Int[metacell_index > 0 ? 1 : 0 for metacell_index in projected_metacell_index_per_cell]
-    is_punctuated_per_cell = metacell_per_cell .== projected_metacell_per_cell
-    UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs").array
-    require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
+    stored_projected_metacell_per_cell = get_vector(daf, "cell", "projected_metacell")
+    stored_metacell_per_cell = get_vector(daf, "cell", "metacell")
+    stored_UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs")
+    stored_total_UMIs_per_cell = get_vector(daf, "cell", "total_UMIs")
+    stored_UMIs_per_gene_per_metacell = get_matrix(daf, "gene", "metacell", "UMIs")
+    stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
+    stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
+    stored_is_lateral_per_gene = get_vector(daf, "gene", "is_lateral")
 
-    correlation_between_cells_and_projected_punctuated_metacells_per_gene_per_block = zeros(Float32, n_genes, 1)
-    own_block_punctuated_correlation_per_gene_per_block!(
-        correlation_between_cells_and_projected_punctuated_metacells_per_gene_per_block,
-        own_block_index_per_cell,
-        trues(1, 1),
-        UMIs_per_gene_per_cell,
-        plain_array(get_vector(daf, "cell", "total_UMIs")),
-        projected_metacell_index_per_cell,
-        get_matrix(daf, "gene", "metacell", "UMIs").array,
-        plain_array(get_vector(daf, "metacell", "total_UMIs")),
-        index_per_included_gene,
-        gene_fraction_regularization;
-        is_punctuated_per_cell,
-        name = "correlation_between_cells_and_projected_punctuated_metacells_per_gene",
-    )
-    correlation_between_cells_and_projected_punctuated_metacells_per_gene =
-        vec(correlation_between_cells_and_projected_punctuated_metacells_per_gene_per_block)
+    @barrier begin
+        projected_metacell_per_cell = plain_array(stored_projected_metacell_per_cell)
+        metacell_per_cell = plain_array(stored_metacell_per_cell)
+        projected_metacell_index_per_cell =
+            axis_indices(daf, "metacell", projected_metacell_per_cell; allow_empty = true)
+        own_block_index_per_cell =
+            Int[metacell_index > 0 ? 1 : 0 for metacell_index in projected_metacell_index_per_cell]
+        is_punctuated_per_cell = metacell_per_cell .== projected_metacell_per_cell
+        UMIs_per_gene_per_cell = stored_UMIs_per_gene_per_cell.array
+        require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
 
-    set_vector!(
-        daf,
-        "gene",
-        "correlation_between_cells_and_projected_punctuated_metacells",
-        correlation_between_cells_and_projected_punctuated_metacells_per_gene;
-        overwrite,
-    )
+        correlation_between_cells_and_projected_punctuated_metacells_per_gene_per_block = zeros(Float32, n_genes, 1)
+        own_block_punctuated_correlation_per_gene_per_block!(
+            correlation_between_cells_and_projected_punctuated_metacells_per_gene_per_block,
+            own_block_index_per_cell,
+            trues(1, 1),
+            UMIs_per_gene_per_cell,
+            plain_array(stored_total_UMIs_per_cell),
+            projected_metacell_index_per_cell,
+            stored_UMIs_per_gene_per_metacell.array,
+            plain_array(stored_total_UMIs_per_metacell),
+            stored_index_per_included_gene.array,
+            gene_fraction_regularization;
+            is_punctuated_per_cell,
+            name = "correlation_between_cells_and_projected_punctuated_metacells_per_gene",
+        )
+        correlation_between_cells_and_projected_punctuated_metacells_per_gene =
+            vec(correlation_between_cells_and_projected_punctuated_metacells_per_gene_per_block)
 
-    is_pertinent_marker_per_gene =
-        plain_array(get_vector(daf, "gene", "is_marker")) .& .!plain_array(get_vector(daf, "gene", "is_lateral"))
-    @debug (
-        "Mean correlation of pertinent marker genes between cells and their projected punctuated metacells: " *
-        "$(mean(correlation_between_cells_and_projected_punctuated_metacells_per_gene[is_pertinent_marker_per_gene]))"
-    ) _group = :mcs_results
+        set_vector!(
+            daf,
+            "gene",
+            "correlation_between_cells_and_projected_punctuated_metacells",
+            correlation_between_cells_and_projected_punctuated_metacells_per_gene;
+            overwrite,
+        )
+
+        is_pertinent_marker_per_gene =
+            plain_array(stored_is_marker_per_gene) .& .!plain_array(stored_is_lateral_per_gene)
+        @debug (
+            "Mean correlation of pertinent marker genes between cells and their projected punctuated metacells: " *
+            "$(mean(
+                correlation_between_cells_and_projected_punctuated_metacells_per_gene[is_pertinent_marker_per_gene]
+            ))"
+        ) _group = :mcs_results
+    end
 
     return nothing
 end
@@ -545,8 +592,10 @@ $(CONTRACT)
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
-    type_per_cell = daf["@ cell : metacell ?? '' : type"].array
-    set_vector!(daf, "cell", "type", type_per_cell; overwrite)
+    stored_type_per_cell = daf["@ cell : metacell ?? '' : type"]
+    @barrier begin
+        set_vector!(daf, "cell", "type", stored_type_per_cell.array; overwrite)
+    end
     return nothing
 end
 
@@ -570,8 +619,10 @@ $(CONTRACT)
         vector_of_type_per_metacell(CreatedOutput),
     ],
 ) function compute_vector_of_type_per_metacell_by_cells!(daf::DafWriter; overwrite::Bool = false)::Nothing
-    type_per_metacell = daf["@ cell : type / metacell =@ >> Mode"].array
-    set_vector!(daf, "metacell", "type", type_per_metacell; overwrite)
+    stored_type_per_metacell = daf["@ cell : type / metacell =@ >> Mode"]
+    @barrier begin
+        set_vector!(daf, "metacell", "type", stored_type_per_metacell.array; overwrite)
+    end
     return nothing
 end
 
@@ -611,21 +662,24 @@ in a per-gene-per-gene `matrix_name`.
     end
 
     n_genes = axis_length(daf, "gene")
-    log_fraction_per_metacell_per_gene = plain_array(get_matrix(daf, "metacell", "gene", "log_linear_fraction"))
-    is_marker_per_gene = plain_array(get_vector(daf, "gene", "is_marker"))
-    indices_of_markers = findall(is_marker_per_gene)
+    stored_log_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "log_linear_fraction")
+    stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
 
-    correlation_between_marker_genes = zero_cor_between_matrix_columns(
-        view(log_fraction_per_metacell_per_gene, indices_of_subset_metacells, indices_of_markers),
-    )
-    correlation_between_genes = embed_dense_matrix_in_sparse_matrix(
-        correlation_between_marker_genes;
-        rows_indices = indices_of_markers,
-        n_rows = n_genes,
-        columns_indices = indices_of_markers,
-        n_columns = n_genes,
-    )
-    set_matrix!(daf, "gene", "gene", matrix_name, correlation_between_genes; overwrite)
+    @barrier begin
+        log_fraction_per_metacell_per_gene = plain_array(stored_log_fraction_per_metacell_per_gene)
+        indices_of_markers = findall(plain_array(stored_is_marker_per_gene))
+        correlation_between_marker_genes = zero_cor_between_matrix_columns(
+            view(log_fraction_per_metacell_per_gene, indices_of_subset_metacells, indices_of_markers),
+        )
+        correlation_between_genes = embed_dense_matrix_in_sparse_matrix(
+            correlation_between_marker_genes;
+            rows_indices = indices_of_markers,
+            n_rows = n_genes,
+            columns_indices = indices_of_markers,
+            n_columns = n_genes,
+        )
+        set_matrix!(daf, "gene", "gene", matrix_name, correlation_between_genes; overwrite)
+    end
     return nothing
 end
 
@@ -684,24 +738,26 @@ function compute_prior_position_per_metacell(;
 )::Vector{Vector{Float32}}
     n_metacells = axis_length(daf, "metacell")
 
-    umap_x_per_prev_metacell = plain_array(get_vector(prev_daf, "metacell", "umap_x"))
-    umap_y_per_prev_metacell = plain_array(get_vector(prev_daf, "metacell", "umap_y"))
-    prev_metacell_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : index").array
+    stored_umap_x_per_prev_metacell = get_vector(prev_daf, "metacell", "umap_x")
+    stored_umap_y_per_prev_metacell = get_vector(prev_daf, "metacell", "umap_y")
+    stored_prev_metacell_index_per_cell = get_query(prev_daf, "@ cell : metacell ?? 0 : index")
 
-    metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index").array
+    stored_metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index")
 
     sum_x_per_metacell = zeros(Float64, n_metacells)
     sum_y_per_metacell = zeros(Float64, n_metacells)
     n_positioned_cells_per_metacell = zeros(Int, n_metacells)
-    sum_prev_positions_per_metacell!(;
-        sum_x_per_metacell,
-        sum_y_per_metacell,
-        n_positioned_cells_per_metacell,
-        metacell_index_per_cell,
-        prev_metacell_index_per_cell,
-        umap_x_per_prev_metacell,
-        umap_y_per_prev_metacell,
-    )
+    @barrier begin
+        sum_prev_positions_per_metacell!(;
+            sum_x_per_metacell,
+            sum_y_per_metacell,
+            n_positioned_cells_per_metacell,
+            metacell_index_per_cell = stored_metacell_index_per_cell.array,
+            prev_metacell_index_per_cell = stored_prev_metacell_index_per_cell.array,
+            umap_x_per_prev_metacell = plain_array(stored_umap_x_per_prev_metacell),
+            umap_y_per_prev_metacell = plain_array(stored_umap_y_per_prev_metacell),
+        )
+    end
 
     n_unpositioned_metacells = count(==(0), n_positioned_cells_per_metacell)
     if n_unpositioned_metacells > 0

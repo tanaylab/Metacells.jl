@@ -151,159 +151,173 @@ $(CONTRACT2)
     @assert max_fold_gene_fraction_regularization > 0
     @assert marker_gene_fraction_regularization > 0
 
-    is_skeleton_per_gene = Vector{Bool}(get_vector(full_daf, "gene", "is_skeleton").array)
-    indices_of_skeletons = findall(is_skeleton_per_gene)
-    n_skeletons = length(indices_of_skeletons)
+    stored_is_skeleton_per_gene = get_vector(full_daf, "gene", "is_skeleton")
+    stored_linear_fraction_per_metacell_per_skeleton = full_daf["@ metacell @ gene [ is_skeleton ] :: linear_fraction"]
+    stored_log_linear_fraction_per_metacell_per_skeleton =
+        full_daf["@ metacell @ gene [ is_skeleton ] :: log_linear_fraction"]
+    stored_UMIs_per_metacell_per_skeleton = full_daf["@ metacell @ gene [ is_skeleton ] :: UMIs"]
+    stored_total_UMIs_per_metacell = get_vector(full_daf, "metacell", "total_UMIs")
+    stored_n_cells_per_metacell = get_vector(full_daf, "metacell", "n_cells")
 
-    linear_fraction_per_metacell_per_skeleton =
-        plain_array(full_daf["@ metacell @ gene [ is_skeleton ] :: linear_fraction"].array)
-    log_linear_fraction_per_metacell_per_skeleton =
-        plain_array(full_daf["@ metacell @ gene [ is_skeleton ] :: log_linear_fraction"].array)
-    UMIs_per_metacell_per_skeleton = plain_array(full_daf["@ metacell @ gene [ is_skeleton ] :: UMIs"].array)
-    linear_fraction_per_skeleton_per_metacell =
-        densify(flipped(linear_fraction_per_metacell_per_skeleton); eltype = Float32)::Matrix{Float32}
-    UMIs_per_skeleton_per_metacell = densify(flipped(UMIs_per_metacell_per_skeleton); eltype = UInt32)::Matrix{UInt32}
-    total_UMIs_per_metacell = plain_array(get_vector(full_daf, "metacell", "total_UMIs"))
-    n_cells_per_metacell = plain_array(get_vector(full_daf, "metacell", "n_cells"))
-    n_metacells = length(n_cells_per_metacell)
+    is_skeleton_per_gene = Vector{Bool}(undef, axis_length(full_daf, "gene"))
+    is_focus_per_metacell = trues(axis_length(full_daf, "metacell"))
+    @barrier begin
+        is_skeleton_per_gene .= stored_is_skeleton_per_gene.array
+        indices_of_skeletons = findall(is_skeleton_per_gene)
+        n_skeletons = length(indices_of_skeletons)
 
-    confidence_intervals = compute_confidence_intervals(;
-        linear_fraction_per_skeleton_per_metacell,
-        total_UMIs_per_metacell,
-        gene_fraction_regularization = max_fold_gene_fraction_regularization,
-        fold_confidence = max_fold_confidence,
-        min_confidence_UMIs = max_fold_min_confidence_UMIs,
-    )
+        linear_fraction_per_metacell_per_skeleton = plain_array(stored_linear_fraction_per_metacell_per_skeleton.array)
+        log_linear_fraction_per_metacell_per_skeleton =
+            plain_array(stored_log_linear_fraction_per_metacell_per_skeleton.array)
+        UMIs_per_metacell_per_skeleton = plain_array(stored_UMIs_per_metacell_per_skeleton.array)
+        linear_fraction_per_skeleton_per_metacell =
+            densify(flipped(linear_fraction_per_metacell_per_skeleton); eltype = Float32)::Matrix{Float32}
+        UMIs_per_skeleton_per_metacell =
+            densify(flipped(UMIs_per_metacell_per_skeleton); eltype = UInt32)::Matrix{UInt32}
+        total_UMIs_per_metacell = plain_array(stored_total_UMIs_per_metacell)
+        n_cells_per_metacell = plain_array(stored_n_cells_per_metacell)
 
-    is_focus_per_metacell = trues(n_metacells)
-    is_focus_per_skeleton = trues(n_skeletons)
-    pass = 0
-    while true
-        pass += 1
-        indices_of_focus_metacells = findall(is_focus_per_metacell)
-
-        # Keep only the skeleton genes that are still markers of the remaining metacells.
-        previous_focus_skeleton_positions = findall(is_focus_per_skeleton)
-        is_focus_per_skeleton[previous_focus_skeleton_positions] .= vec(
-            compute_is_marker_per_region_per_gene(;
-                indices_of_genes = previous_focus_skeleton_positions,
-                indices_of_metacells_per_region = [indices_of_focus_metacells],
-                total_UMIs_per_metacell,
-                UMIs_per_metacell_per_gene = UMIs_per_metacell_per_skeleton,
-                linear_fraction_per_metacell_per_gene = linear_fraction_per_metacell_per_skeleton,
-                log_linear_fraction_per_metacell_per_gene = log_linear_fraction_per_metacell_per_skeleton,
-                progress_desc = "focus_skeleton_markers",
-                min_marker_gene_max_fraction,
-                min_marker_gene_range_fold,
-                min_marker_quantile,
-                min_significant_gene_UMIs = marker_min_significant_gene_UMIs,
-                gene_fraction_regularization = marker_gene_fraction_regularization,
-            ),
+        confidence_intervals = compute_confidence_intervals(;
+            linear_fraction_per_skeleton_per_metacell,
+            total_UMIs_per_metacell,
+            gene_fraction_regularization = max_fold_gene_fraction_regularization,
+            fold_confidence = max_fold_confidence,
+            min_confidence_UMIs = max_fold_min_confidence_UMIs,
         )
-        focus_skeleton_positions = findall(is_focus_per_skeleton)
-        @assert !isempty(focus_skeleton_positions)
 
-        # The maximal confident fold between each remaining metacell and each of its nearest neighbors.
-        log_linear_fraction_per_focus_skeleton_per_focus_metacell = log2.(
-            linear_fraction_per_skeleton_per_metacell[focus_skeleton_positions, indices_of_focus_metacells] .+
-            Float32(gene_fraction_regularization),
-        )
-        neighbor_position_per_edge, _ =
-            nearest_neighbors_per_point(log_linear_fraction_per_focus_skeleton_per_focus_metacell, n_neighbors)
-        max_fold_per_edge = Vector{Float32}(undef, length(neighbor_position_per_edge))
-        parallel_loop_wo_rng(
-            eachindex(indices_of_focus_metacells);
-            name = "focus_max_fold_per_edge",
-            progress = DebugProgress(
-                length(indices_of_focus_metacells);
-                group = :mcs_loops,
-                desc = "focus_max_fold_per_edge",
-            ),
-            progress_chunk = 100,
-        ) do focus_position
-            metacell_index = indices_of_focus_metacells[focus_position]
-            for edge_index in ((focus_position - 1) * n_neighbors + 1):(focus_position * n_neighbors)
-                neighbor_index = indices_of_focus_metacells[neighbor_position_per_edge[edge_index]]
-                max_fold = 0.0f0
-                for skeleton_position in focus_skeleton_positions
-                    max_fold = max(
-                        max_fold,
-                        confident_gene_distance(
-                            max_fold_min_significant_gene_UMIs,
-                            UMIs_per_skeleton_per_metacell[skeleton_position, metacell_index],
-                            confidence_intervals.low_log_linear_fraction_per_skeleton_per_metacell[
-                                skeleton_position,
-                                metacell_index,
-                            ],
-                            confidence_intervals.high_log_linear_fraction_per_skeleton_per_metacell[
-                                skeleton_position,
-                                metacell_index,
-                            ],
-                            UMIs_per_skeleton_per_metacell[skeleton_position, neighbor_index],
-                            confidence_intervals.low_log_linear_fraction_per_skeleton_per_metacell[
-                                skeleton_position,
-                                neighbor_index,
-                            ],
-                            confidence_intervals.high_log_linear_fraction_per_skeleton_per_metacell[
-                                skeleton_position,
-                                neighbor_index,
-                            ],
-                        ),
+        is_focus_per_skeleton = trues(n_skeletons)
+        pass = 0
+        while true
+            pass += 1
+            indices_of_focus_metacells = findall(is_focus_per_metacell)
+
+            # Keep only the skeleton genes that are still markers of the remaining metacells.
+            previous_focus_skeleton_positions = findall(is_focus_per_skeleton)
+            is_focus_per_skeleton[previous_focus_skeleton_positions] .= vec(
+                compute_is_marker_per_region_per_gene(;
+                    indices_of_genes = previous_focus_skeleton_positions,
+                    indices_of_metacells_per_region = [indices_of_focus_metacells],
+                    total_UMIs_per_metacell,
+                    UMIs_per_metacell_per_gene = UMIs_per_metacell_per_skeleton,
+                    linear_fraction_per_metacell_per_gene = linear_fraction_per_metacell_per_skeleton,
+                    log_linear_fraction_per_metacell_per_gene = log_linear_fraction_per_metacell_per_skeleton,
+                    progress_desc = "focus_skeleton_markers",
+                    min_marker_gene_max_fraction,
+                    min_marker_gene_range_fold,
+                    min_marker_quantile,
+                    min_significant_gene_UMIs = marker_min_significant_gene_UMIs,
+                    gene_fraction_regularization = marker_gene_fraction_regularization,
+                ),
+            )
+            focus_skeleton_positions = findall(is_focus_per_skeleton)
+            @assert !isempty(focus_skeleton_positions)
+
+            # The maximal confident fold between each remaining metacell and each of its nearest neighbors.
+            log_linear_fraction_per_focus_skeleton_per_focus_metacell = log2.(
+                linear_fraction_per_skeleton_per_metacell[focus_skeleton_positions, indices_of_focus_metacells] .+
+                Float32(gene_fraction_regularization),
+            )
+            neighbor_position_per_edge, _ =
+                nearest_neighbors_per_point(log_linear_fraction_per_focus_skeleton_per_focus_metacell, n_neighbors)
+            max_fold_per_edge = Vector{Float32}(undef, length(neighbor_position_per_edge))
+            parallel_loop_wo_rng(
+                eachindex(indices_of_focus_metacells);
+                name = "focus_max_fold_per_edge",
+                progress = DebugProgress(
+                    length(indices_of_focus_metacells);
+                    group = :mcs_loops,
+                    desc = "focus_max_fold_per_edge",
+                ),
+                progress_chunk = 100,
+            ) do focus_position
+                metacell_index = indices_of_focus_metacells[focus_position]
+                for edge_index in ((focus_position - 1) * n_neighbors + 1):(focus_position * n_neighbors)
+                    neighbor_index = indices_of_focus_metacells[neighbor_position_per_edge[edge_index]]
+                    max_fold = 0.0f0
+                    for skeleton_position in focus_skeleton_positions
+                        max_fold = max(
+                            max_fold,
+                            confident_gene_distance(
+                                max_fold_min_significant_gene_UMIs,
+                                UMIs_per_skeleton_per_metacell[skeleton_position, metacell_index],
+                                confidence_intervals.low_log_linear_fraction_per_skeleton_per_metacell[
+                                    skeleton_position,
+                                    metacell_index,
+                                ],
+                                confidence_intervals.high_log_linear_fraction_per_skeleton_per_metacell[
+                                    skeleton_position,
+                                    metacell_index,
+                                ],
+                                UMIs_per_skeleton_per_metacell[skeleton_position, neighbor_index],
+                                confidence_intervals.low_log_linear_fraction_per_skeleton_per_metacell[
+                                    skeleton_position,
+                                    neighbor_index,
+                                ],
+                                confidence_intervals.high_log_linear_fraction_per_skeleton_per_metacell[
+                                    skeleton_position,
+                                    neighbor_index,
+                                ],
+                            ),
+                        )
+                    end
+                    max_fold_per_edge[edge_index] = max_fold
+                end
+                return nothing
+            end
+
+            # Drop the smaller metacell of each redundant pair, in ascending order of the fold.
+            redundant_pairs = Tuple{Float32, Int, Int}[]
+            for (edge_index, max_fold) in enumerate(max_fold_per_edge)
+                if max_fold <= max_redundant_fold
+                    metacell_index = indices_of_focus_metacells[div(edge_index - 1, n_neighbors) + 1]
+                    neighbor_index = indices_of_focus_metacells[neighbor_position_per_edge[edge_index]]
+                    push!(
+                        redundant_pairs,
+                        (max_fold, min(metacell_index, neighbor_index), max(metacell_index, neighbor_index)),
                     )
                 end
-                max_fold_per_edge[edge_index] = max_fold
             end
-            return nothing
-        end
+            sort!(unique!(redundant_pairs))
 
-        # Drop the smaller metacell of each redundant pair, in ascending order of the fold.
-        redundant_pairs = Tuple{Float32, Int, Int}[]
-        for (edge_index, max_fold) in enumerate(max_fold_per_edge)
-            if max_fold <= max_redundant_fold
-                metacell_index = indices_of_focus_metacells[div(edge_index - 1, n_neighbors) + 1]
-                neighbor_index = indices_of_focus_metacells[neighbor_position_per_edge[edge_index]]
-                push!(
-                    redundant_pairs,
-                    (max_fold, min(metacell_index, neighbor_index), max(metacell_index, neighbor_index)),
-                )
+            n_dropped = 0
+            for (_, first_index, second_index) in redundant_pairs
+                if is_focus_per_metacell[first_index] && is_focus_per_metacell[second_index]
+                    is_focus_per_metacell[dropped_metacell_index(
+                        first_index,
+                        second_index,
+                        n_cells_per_metacell,
+                        total_UMIs_per_metacell,
+                    )] = false
+                    n_dropped += 1
+                end
             end
-        end
-        sort!(unique!(redundant_pairs))
 
-        n_dropped = 0
-        for (_, first_index, second_index) in redundant_pairs
-            if is_focus_per_metacell[first_index] && is_focus_per_metacell[second_index]
-                is_focus_per_metacell[dropped_metacell_index(
-                    first_index,
-                    second_index,
-                    n_cells_per_metacell,
-                    total_UMIs_per_metacell,
-                )] = false
-                n_dropped += 1
+            @debug (
+                "Focus pass: $(pass) metacells: $(length(indices_of_focus_metacells)) dropped: $(n_dropped)" *
+                " skeletons: $(length(focus_skeleton_positions))"
+            ) _group = :mcs_results
+
+            if n_dropped == 0
+                break
             end
         end
 
-        @debug (
-            "Focus pass: $(pass) metacells: $(length(indices_of_focus_metacells)) dropped: $(n_dropped)" *
-            " skeletons: $(length(focus_skeleton_positions))"
-        ) _group = :mcs_results
-
-        if n_dropped == 0
-            break
-        end
+        is_skeleton_per_gene[indices_of_skeletons[.!is_focus_per_skeleton]] .= false
     end
 
-    is_skeleton_per_gene[indices_of_skeletons[.!is_focus_per_skeleton]] .= false
-
-    name_per_metacell = axis_vector(full_daf, "metacell")
-    metacell_index_per_cell = get_query(full_daf, "@ cell : metacell ?? 0 : index").array
-    is_focus_per_cell =
-        Bool[metacell_index > 0 && is_focus_per_metacell[metacell_index] for metacell_index in metacell_index_per_cell]
-
-    add_axis!(focus_daf, "metacell", name_per_metacell[is_focus_per_metacell]; overwrite)
-    add_axis!(focus_daf, "cell", axis_vector(full_daf, "cell")[is_focus_per_cell]; overwrite)
+    stored_name_per_metacell = axis_vector(full_daf, "metacell")
+    stored_name_per_cell = axis_vector(full_daf, "cell")
+    stored_metacell_index_per_cell = get_query(full_daf, "@ cell : metacell ?? 0 : index")
+    @barrier begin
+        is_focus_per_cell = Bool[
+            metacell_index > 0 && is_focus_per_metacell[metacell_index] for
+            metacell_index in stored_metacell_index_per_cell.array
+        ]
+        add_axis!(focus_daf, "metacell", stored_name_per_metacell[is_focus_per_metacell]; overwrite)
+        add_axis!(focus_daf, "cell", stored_name_per_cell[is_focus_per_cell]; overwrite)
+    end
     if has_axis(focus_daf, "gene")
-        @assert is_equal_array(axis_vector(focus_daf, "gene"), axis_vector(full_daf, "gene"))
+        @assert is_same_axis(focus_daf, full_daf, "gene")
     else
         add_axis!(focus_daf, "gene", axis_vector(full_daf, "gene"))
     end
