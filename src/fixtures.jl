@@ -165,7 +165,7 @@ function add_metacell_layout!(daf::DafWriter)::Nothing
         end
     end
     knn_distance = SparseMatrixCSC{Float32, Int64}(sparse(distance_per_metacell_per_metacell))
-    set_matrix!(daf, "metacell", "metacell", "knn_euclidean_skeleton_fold_distance", knn_distance)  # NOJET
+    set_matrix!(daf, "metacell", "metacell", "knn_euclidean_skeleton_fold_distance", knn_distance)
     return nothing
 end
 

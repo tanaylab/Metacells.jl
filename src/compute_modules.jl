@@ -148,8 +148,8 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     stored_is_correlated_with_skeletons_in_environment_per_gene_per_block =
         get_matrix(daf, "gene", "block", "is_correlated_with_skeleton_in_environment")
     stored_is_environment_distinct_per_gene_per_block = get_matrix(daf, "gene", "block", "is_environment_distinct")
-    cell_indices_per_metacell =
-        collect_group_members(get_query(daf, "@ cell : metacell ?? 0 : index"); n_groups = axis_length(daf, "metacell"))
+    metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index")::AbstractVector{<:Integer}
+    cell_indices_per_metacell = collect_group_members(metacell_index_per_cell; n_groups = axis_length(daf, "metacell"))
     stored_log_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "log_linear_fraction")
 
     @barrier begin

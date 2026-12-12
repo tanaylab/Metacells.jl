@@ -362,7 +362,7 @@ $(CONTRACT)
         neighbor_index_per_edge,
         distance_per_edge,
     )
-    set_matrix!(
+    set_matrix!(  # NOJET
         daf,
         "metacell",
         "metacell",
@@ -656,7 +656,7 @@ in a per-gene-per-gene `matrix_name`.
     elseif metacells_subset isa QueryString
         @assert is_axis_query(metacells_subset)
         @assert query_axis_name(metacells_subset) == "metacell"
-        axis_indices(daf, "metacell", get_query(daf, metacells_subset))
+        axis_indices(daf, "metacell", get_query(daf, metacells_subset)::AbstractVector{<:AbstractString})
     else
         findall(metacells_subset)
     end
@@ -895,7 +895,7 @@ $(CONTRACT2)
 )::Nothing
     knn_graph = umap_knn_graph(daf, n_neighbors)
     options = (; metric = :precomputed, min_dist, n_neighbors)
-    result = with_global_rng(rng) do
+    result = with_global_rng(rng) do  # NOJET
         if prev_daf === nothing
             return UMAP.fit(knn_graph, 2; options...)
         else

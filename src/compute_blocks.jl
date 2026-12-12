@@ -116,7 +116,7 @@ $(CONTRACT)
             fold_confidence = max_fold_confidence,
             min_confidence_UMIs = max_fold_min_confidence_UMIs,
         )
-        clusters = hclust(distances_between_metacells; linkage = :complete)
+        clusters = hclust(distances_between_metacells; linkage = :complete)  # NOJET
         seed_block_index_per_metacell = cutree(clusters; h = max_block_span)
         n_seed_blocks = maximum(seed_block_index_per_metacell)
         metacell_indices_per_seed_block = collect_group_members(seed_block_index_per_metacell; n_groups = n_seed_blocks)

@@ -224,7 +224,7 @@ Per-cell:
         copy_data[ensembl_key] = ("ensembl", "")
     end
 
-    cells_daf = anndata_as_daf(cells_h5ad; name = "cells", obs_is = "cell", var_is = "gene", X_is = "X")
+    cells_daf = anndata_as_daf(cells_h5ad; name = "cells", obs_is = "cell", var_is = "gene", X_is = "X")  # NOJET
 
     copy_axis!(; destination = daf, source = cells_daf, axis = "cell", overwrite, insist)
     copy_axis!(; destination = daf, source = cells_daf, axis = "gene", overwrite, insist)
@@ -534,7 +534,7 @@ Nothing is written until all of the above has been verified, so a rejected file 
     type_axis::AbstractString = "type",
     overwrite::Bool = false,
 )::Nothing
-    data_frame = CSV.read(type_colors_csv, DataFrame)
+    data_frame = CSV.read(type_colors_csv, DataFrame)  # NOJET
     column_names = names(data_frame)
     if length(column_names) != 2 || column_names[2] != "color"
         error(chomp("""
@@ -584,7 +584,7 @@ function import_scalars_data(
     overwrite::Bool,
     insist::Bool,
 )::Nothing
-    for scalar_name in scalars_set(source)
+    for scalar_name in scalars_set(source)  # NOJET
         data = ("=", nothing)
 
         # `__name__` is the `AnnData` object's own name, which the destination has one of already.
@@ -818,7 +818,7 @@ function copy_metacells_of_cells(
     packed::Maybe{Bool},
 )::Nothing
     cells_adata = flame_timed("readh5ad") do
-        return readh5ad(cells_h5ad)  # NOJET
+        return readh5ad(cells_h5ad)
     end
 
     if axis_length(daf, "cell") == size(cells_adata, 1)

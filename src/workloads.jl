@@ -220,7 +220,7 @@ function open_dafs(
             path = joinpath(directory, "$(compile_case.name).$(storage).$(daf_name).daf")
             files = FilesDaf(path, "w"; name = daf_name)
             is_packed = storage == "packed"
-            copy_all!(; destination = files, source = memory, relayout = false, packed = is_packed)  # NOJET
+            copy_all!(; destination = files, source = memory, relayout = false, packed = is_packed)
             daf_per_name[daf_name] = Core.invokelatest(FilesDaf, path, "r+"; name = daf_name)
         end
     end
