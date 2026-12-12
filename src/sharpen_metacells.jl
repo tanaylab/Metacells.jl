@@ -4101,7 +4101,7 @@ $(CONTRACT2)
     name = "prev_daf",
     axes = [cell_axis(RequiredInput), metacell_axis(RequiredInput), block_axis(RequiredInput)],
     data = [vector_of_metacell_per_cell(RequiredInput), vector_of_block_per_metacell(RequiredInput)],
-) function compute_matrix_of_n_cells_per_prev_block_per_block!(;  # UNTESTED
+) function compute_matrix_of_n_cells_per_prev_block_per_block!(;  # NOT COMPILED
     other_daf::DafWriter,
     prev_daf::DafReader,
     overwrite::Bool = false,
@@ -4183,7 +4183,7 @@ $(CONTRACT2)
         vector_of_block_per_metacell(RequiredInput),
         vector_of_type_per_block(RequiredInput),
     ],
-) function compute_matrix_of_n_cells_per_prev_block_type_per_block_type!(;  # UNTESTED
+) function compute_matrix_of_n_cells_per_prev_block_type_per_block_type!(;  # NOT COMPILED
     other_daf::DafWriter,
     prev_daf::DafReader,
     overwrite::Bool = false,
@@ -4251,7 +4251,7 @@ $(CONTRACT2)
     name = "prev_daf",
     axes = [cell_axis(RequiredInput), metacell_axis(RequiredInput), type_axis(RequiredInput)],
     data = [vector_of_metacell_per_cell(RequiredInput), vector_of_type_per_metacell(RequiredInput)],
-) function compute_matrix_of_n_cells_per_prev_metacell_type_per_metacell_type!(;  # UNTESTED
+) function compute_matrix_of_n_cells_per_prev_metacell_type_per_metacell_type!(;  # NOT COMPILED
     other_daf::DafWriter,
     prev_daf::DafReader,
     overwrite::Bool = false,
@@ -4293,7 +4293,7 @@ end
 # and weighs the number of cells with that prev type and type. Two edges cross when their endpoints are in the opposite
 # order in the two columns, and such a crossing weighs the product of the two edges' cell counts. Both columns of every
 # transition use the same order, given by `position_per_type`.
-function total_type_flow_crossings(  # UNTESTED
+function total_type_flow_crossings(  # NOT COMPILED
     position_per_type::AbstractVector{<:Integer},
     prev_type_per_edge_per_transition::AbstractVector{Vector{Int}},
     type_per_edge_per_transition::AbstractVector{Vector{Int}},
@@ -4322,7 +4322,7 @@ function total_type_flow_crossings(  # UNTESTED
 end
 
 # Fill `position_per_type` with the inverse of the `type_per_position` order (the position holding each type).
-function fill_position_per_type!(  # UNTESTED
+function fill_position_per_type!(  # NOT COMPILED
     position_per_type::AbstractVector{<:Integer},
     type_per_position::AbstractVector{<:Integer},
 )::Nothing
@@ -4334,7 +4334,7 @@ end
 
 # Fill `target_per_position` with the order obtained from `source_per_position` by moving the type at `from_position` to
 # `to_position`, shifting the types in between by one place.
-function fill_type_flow_insertion!(  # UNTESTED
+function fill_type_flow_insertion!(  # NOT COMPILED
     target_per_position::AbstractVector{<:Integer},
     source_per_position::AbstractVector{<:Integer},
     from_position::Integer,
@@ -4361,7 +4361,7 @@ MOVES_PROGRESS_CHUNK::Int = 100
 # Improve the `type_per_position` order in place by repeatedly applying the best crossing-reducing move (exchanging the
 # types at two positions, or moving one type to another position), until reaching a local optimum. Returns the local
 # optimum's total weighted crossings. The other vectors are reused scratch buffers.
-function hill_climb_type_flow_order!(  # UNTESTED
+function hill_climb_type_flow_order!(  # NOT COMPILED
     type_per_position::AbstractVector{Int},
     position_per_type::AbstractVector{Int},
     prev_type_per_edge_per_transition::AbstractVector{Vector{Int}},
@@ -4466,7 +4466,7 @@ end
 # `[prev_type, type]` entry counts the cells of that prev type (left column) and type (right column). Since minimizing
 # crossings is NP-hard, we use random-restart hill climbing using the exact crossing count, seeding one restart with the
 # types ordered by their total number of cells.
-function compute_global_flow_order_per_type(  # UNTESTED
+function compute_global_flow_order_per_type(  # NOT COMPILED
     n_cells_per_prev_type_per_type_per_transition::AbstractVector{<:AbstractMatrix{<:Integer}};
     restarts::Integer,
     rng::AbstractRNG,
@@ -4584,7 +4584,7 @@ $(CONTRACT2)
     name = "output_daf",
     axes = [type_axis(RequiredInput)],
     data = [vector_of_global_flow_order_per_type(CreatedOutput)],
-) function compute_vector_of_global_flow_order_per_type!(  # UNTESTED
+) function compute_vector_of_global_flow_order_per_type!(  # NOT COMPILED
     final_daf::DafReader,
     daf_per_round::AbstractVector{<:DafReader};
     output_daf::DafWriter,
@@ -4608,7 +4608,7 @@ $(CONTRACT2)
     # neither needs to be weighted against the other.
     n_cells_per_prev_type_per_type_per_transition = AbstractMatrix{<:Integer}[]
 
-    function push_type_flow!(daf::DafReader, name::AbstractString)::Nothing  # UNTESTED
+    function push_type_flow!(daf::DafReader, name::AbstractString)::Nothing  # NOT COMPILED
         @assert has_matrix(daf, "type", "type", name) "missing the $(name) matrix"
         stored_n_cells_per_prev_type_per_type = get_matrix(daf, "type", "type", name)
         @barrier begin

@@ -339,10 +339,7 @@ $(CONTRACT2)
     return nothing
 end
 
-function map_query_atlas_genes(;
-    query_daf::DafReader,
-    atlas_daf::DafReader,
-)::Tuple{AbstractVector{<:Integer}, AbstractVector{<:Integer}}
+function map_query_atlas_genes(; query_daf::DafReader, atlas_daf::DafReader)::Tuple{Vector{UInt32}, Vector{UInt32}}
     stored_atlas_genes = axis_vector(atlas_daf, "gene")
     stored_is_in_module_per_atlas_gene = atlas_daf["@ block @ gene :: module != '' >- Max"]
     stored_is_marker_per_atlas_gene = get_vector(atlas_daf, "gene", "is_marker")
@@ -351,15 +348,9 @@ function map_query_atlas_genes(;
     return (@barrier begin
         atlas_genes = stored_atlas_genes
 
-        is_in_module_per_atlas_gene =
-            stored_is_in_module_per_atlas_gene.array
-        atlas_in_module_genes =
-            atlas_genes[is_in_module_per_atlas_gene]
-        axis_indices(
-            query_daf,
-            "gene",
-            atlas_in_module_genes,
-        )
+        is_in_module_per_atlas_gene = stored_is_in_module_per_atlas_gene.array
+        atlas_in_module_genes = atlas_genes[is_in_module_per_atlas_gene]
+        axis_indices(query_daf, "gene", atlas_in_module_genes)
 
         is_pertinent_marker_per_atlas_gene =
             plain_array(stored_is_marker_per_atlas_gene) .&
@@ -368,23 +359,15 @@ function map_query_atlas_genes(;
             atlas_genes[is_pertinent_marker_per_atlas_gene]
 
         query_gene_index_per_atlas_pertinent_marker =
-            axis_indices(
-                query_daf,
-                "gene",
-                atlas_pertinent_marker_genes,
-            )
-        query_gene_index_per_atlas_gene = axis_indices(
-            query_daf,
-            "gene",
-            atlas_genes;
-            allow_missing = true,
-        )
+            axis_indices(query_daf, "gene", atlas_pertinent_marker_genes)
+        query_gene_index_per_atlas_gene =
+            axis_indices(query_daf, "gene", atlas_genes; allow_missing = true)
 
         (
             query_gene_index_per_atlas_pertinent_marker,
             query_gene_index_per_atlas_gene,
         )
-    end)::Tuple{AbstractVector{<:Integer}, AbstractVector{<:Integer}}
+    end)::Tuple{Vector{UInt32}, Vector{UInt32}}
 end
 
 # The index of the metacell each query cell belongs to (0 if none), and its modules z-score in it. In a

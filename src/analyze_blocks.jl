@@ -1726,7 +1726,7 @@ $(CONTRACT)
         matrix_of_is_correlated_with_skeleton_in_environment_per_gene_per_block(RequiredInput),
         matrix_of_is_environment_specific_per_gene_per_metacell(CreatedOutput),
     ],
-) function compute_matrix_of_is_environment_specific_per_gene_per_metacell!(  # UNTESTED
+) function compute_matrix_of_is_environment_specific_per_gene_per_metacell!(  # NOT COMPILED
     daf::DafWriter;
     min_rare_gene_fold_factor::AbstractFloat = 2.0,
     min_significant_gene_UMIs::Integer = MIN_SIGNIFICANT_GENE_UMIS,
@@ -1799,7 +1799,7 @@ end
 
 # Each candidate gene's columns are read once. In each block where it is a candidate, its median is over the block's
 # environment metacells, and it is tested in the block's own metacells. Each gene writes its own column.
-function fill_is_environment_specific_per_metacell_per_gene!(;  # UNTESTED
+function fill_is_environment_specific_per_metacell_per_gene!(;  # NOT COMPILED
     is_environment_specific_per_metacell_per_gene::AbstractMatrix{Bool},
     is_candidate_per_block_per_gene::AbstractMatrix{Bool},
     indices_of_environment_metacells_per_block::AbstractVector{<:AbstractVector{<:Integer}},
@@ -1908,7 +1908,7 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene
         matrix_of_log_linear_fraction_per_gene_per_metacell(RequiredInput),
         matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene_per_block(CreatedOutput),
     ],
-) function compute_matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene_per_block!(  # UNTESTED
+) function compute_matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene_per_block!(  # NOT COMPILED
     daf::DafWriter;
     min_gene_correlation::AbstractFloat = function_default(
         compute_vector_of_is_correlated_with_skeleton_per_gene!,
@@ -2251,7 +2251,7 @@ $(CONTRACT)
         vector_of_is_lateral_per_gene(RequiredInput),
         matrix_of_is_neighborhood_marker_per_gene_per_block(RequiredInput),
     ],
-) function compute_matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block!(  # UNTESTED
+) function compute_matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block!(  # NOT COMPILED
     daf::DafWriter;
     gene_fraction_regularization::AbstractFloat = GENE_FRACTION_REGULARIZATION_FOR_CELLS,
     overwrite::Bool = false,
@@ -2927,7 +2927,7 @@ $(CONTRACT2)
             RequiredInput,
         ),
     ],
-) function compute_module_sharing_at_changed_base_blocks!(;  # UNTESTED
+) function compute_module_sharing_at_changed_base_blocks!(;  # NOT COMPILED
     other_daf::DafWriter,
     base_daf::DafReader,
     min_changed_correlation::AbstractFloat = 0.05,
@@ -3045,7 +3045,7 @@ end
 
 # Everything one gene takes from the base blocks it changed in. Each iteration writes only this gene's column of each
 # result, so the loop over the genes is the one which parallelizes.
-function collect_gene_module_sharing!(;  # UNTESTED
+function collect_gene_module_sharing!(;  # NOT COMPILED
     gene_index::Integer,
     mean_no_module_fraction_per_side_per_gene::Matrix{Float32},
     mean_shared_fraction_per_regulator_per_gene_per_side::Vector{Matrix{Float32}},
@@ -3130,7 +3130,7 @@ end
 # A cell counts when it has a metacell in both repositories, and it counts for every base block whose neighborhood
 # holds the base block the cell is in - so the neighborhoods overlapping means a cell counts for several of them, as it
 # does for the correlation these numbers accompany.
-function base_neighborhood_cells_of_base_blocks(  # UNTESTED
+function base_neighborhood_cells_of_base_blocks(  # NOT COMPILED
     base_daf::DafReader,
     other_daf::DafReader,
 )::BaseNeighborhoodCells
@@ -3171,7 +3171,7 @@ end
 
 # The module each gene is in in each block, as an index into that block's modules (zero for a gene in no module), and
 # the regulators of each of those modules, by their position among the regulator genes.
-function block_module_members(  # UNTESTED
+function block_module_members(  # NOT COMPILED
     other_daf::DafReader,
     regulator_position_per_gene::AbstractVector{<:Integer},
 )::Tuple{Matrix{Int32}, Vector{Vector{Vector{Int32}}}}
@@ -3203,7 +3203,7 @@ function block_module_members(  # UNTESTED
 end
 
 # The module index of each gene in one block (numbered by first appearance) and the regulators of each module.
-function collect_block_module_members!(;  # UNTESTED
+function collect_block_module_members!(;  # NOT COMPILED
     module_index_per_gene::AbstractVector{Int32},
     module_index_per_module_name::Dict{AbstractString, Int32},
     regulator_positions_per_module::Vector{Vector{Int32}},
@@ -3228,7 +3228,7 @@ end
 
 # The gene by gene matrix of the mean shared fractions. Only the regulator rows are ever filled, and only for the genes
 # which changed somewhere, so it is stored sparse.
-function sparse_shared_fractions(  # UNTESTED
+function sparse_shared_fractions(  # NOT COMPILED
     mean_shared_fraction_per_regulator_per_gene::Matrix{Float32},
     indices_of_regulator_genes::AbstractVector{<:Integer},
 )::SparseMatrixCSC{Float32, Int32}
@@ -3684,7 +3684,7 @@ $(CONTRACT)
         vector_of_type_per_block(RequiredInput),
         vector_of_type_per_metacell(CreatedOutput),
     ],
-) function compute_vector_of_type_per_metacell_by_blocks!(  # UNTESTED
+) function compute_vector_of_type_per_metacell_by_blocks!(  # NOT COMPILED
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
@@ -3715,7 +3715,7 @@ $(CONTRACT)
         vector_of_umap_x_per_block(CreatedOutput),
         vector_of_umap_y_per_block(CreatedOutput),
     ],
-) function compute_blocks_2d_umap_by_metacells!(  # UNTESTED
+) function compute_blocks_2d_umap_by_metacells!(  # NOT COMPILED
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
@@ -3750,7 +3750,7 @@ $(CONTRACT)
         vector_of_umap_v_per_block(CreatedOutput),
         vector_of_umap_w_per_block(CreatedOutput),
     ],
-) function compute_blocks_3d_umap_by_metacells!(  # UNTESTED
+) function compute_blocks_3d_umap_by_metacells!(  # NOT COMPILED
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing

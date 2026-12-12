@@ -471,7 +471,7 @@ $(CONTRACT)
         matrix_of_mean_linear_fraction_in_neighborhood_cells_per_module_per_block(CreatedOutput),
         matrix_of_std_linear_fraction_in_neighborhood_cells_per_module_per_block(CreatedOutput),
     ],
-) function compute_stats_of_linear_fraction_in_neighborhood_cells_per_module_per_block!(  # UNTESTED
+) function compute_stats_of_linear_fraction_in_neighborhood_cells_per_module_per_block!(  # NOT COMPILED
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing

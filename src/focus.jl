@@ -102,7 +102,7 @@ $(CONTRACT2)
     name = "focus_daf",
     axes = [metacell_axis(CreatedOutput), cell_axis(CreatedOutput), gene_axis(GuaranteedOutput)],
     data = [vector_of_is_skeleton_per_gene(CreatedOutput)],
-) function compute_focus_metacells!(;  # UNTESTED
+) function compute_focus_metacells!(;  # NOT COMPILED
     full_daf::DafReader,
     focus_daf::DafWriter,
     max_redundant_fold::Real = 0.5,
@@ -361,7 +361,7 @@ $(CONTRACT2)
     name = "focus_daf",
     is_relaxed = true,
     axes = [metacell_axis(RequiredInput), cell_axis(RequiredInput), gene_axis(RequiredInput)],
-) function copy_focus_metacells_data!(;  # UNTESTED
+) function copy_focus_metacells_data!(;  # NOT COMPILED
     full_daf::DafReader,
     focus_daf::DafWriter,
     excluded_contract::Contract,
@@ -389,7 +389,7 @@ end
 
 # Which of two redundant metacells to drop: the one with fewer cells, then the one with fewer UMIs, then the one with
 # the higher index.
-function dropped_metacell_index(  # UNTESTED
+function dropped_metacell_index(  # NOT COMPILED
     first_index::Integer,
     second_index::Integer,
     n_cells_per_metacell::AbstractVector{<:Integer},

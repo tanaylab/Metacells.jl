@@ -723,7 +723,7 @@ $(CONTRACT)
 @logged :mcs_ops @computation Contract(
     axes = [gene_axis(RequiredInput)],
     data = [vector_of_ensembl_per_gene(OptionalInput), vector_of_is_transcription_factor_per_gene(CreatedOutput)],
-) function fetch_gmara_vector_of_is_transcription_factor_per_gene!(  # UNTESTED
+) function fetch_gmara_vector_of_is_transcription_factor_per_gene!(  # NOT COMPILED
     daf::DafWriter;
     species::AbstractString,
     namespace::AbstractString = "GeneSymbol",
@@ -768,7 +768,7 @@ $(CONTRACT)
 @logged :mcs_ops @computation Contract(
     axes = [gene_axis(RequiredInput)],
     data = [vector_of_ensembl_per_gene(OptionalInput), vector_of_is_regulator_per_gene(CreatedOutput)],
-) function fetch_gmara_vector_of_is_regulator_per_gene!(  # UNTESTED
+) function fetch_gmara_vector_of_is_regulator_per_gene!(  # NOT COMPILED
     daf::DafWriter;
     species::AbstractString,
     namespace::AbstractString = "GeneSymbol",
@@ -921,7 +921,7 @@ $(CONTRACT2)
             RequiredInput,
         ),
     ],
-) function compute_gene_report(;  # UNTESTED
+) function compute_gene_report(;  # NOT COMPILED
     daf::DafReader,
     base_daf::Maybe{DafReader} = nothing,
     regulators_count::Integer = 5,
@@ -1021,7 +1021,7 @@ end
 
 # Add to the report, for one of the two sides, how often each marker gene is in no module there and which regulators it
 # most often shares one with. A repository which was never asked for the module sharing has no such columns.
-function collect_module_sharing_columns!(  # UNTESTED
+function collect_module_sharing_columns!(  # NOT COMPILED
     data_frame::DataFrame,
     daf::DafReader,
     gene_name_per_gene::AbstractVector{<:AbstractString},
@@ -1069,7 +1069,7 @@ end
 # often first, returned per rank rather than per marker so each is a report column. The matrix holds the regulators in
 # its rows and the genes in its columns. A gene sharing a module with fewer regulators than that is padded with an empty
 # name and a zero fraction, as an empty set of correlations is.
-function top_shared_regulators_per_marker(  # UNTESTED
+function top_shared_regulators_per_marker(  # NOT COMPILED
     shared_fraction_per_regulator_per_gene::AbstractMatrix{<:Real},
     gene_name_per_gene::AbstractVector{<:AbstractString},
     indices_of_markers::AbstractVector{<:Integer},
@@ -1102,7 +1102,7 @@ end
 
 # For each marker gene, the gene in the set (restricted to markers, since only markers are correlated) most correlated
 # with it and that correlation, excluding the gene itself. An empty set yields an empty name and a zero correlation.
-function most_correlated_gene_in_set_per_marker(  # UNTESTED
+function most_correlated_gene_in_set_per_marker(  # NOT COMPILED
     correlation_per_marker_per_marker::AbstractMatrix{<:Real},
     gene_name_per_marker::AbstractVector{<:AbstractString},
     indices_of_markers::AbstractVector{<:Integer},

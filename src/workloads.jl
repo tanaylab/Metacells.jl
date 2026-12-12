@@ -36,7 +36,7 @@ const WORKLOAD_STORAGES = ["files", "packed"]
 # called directly is inlined into its caller. Then its code isn't cached, so a user's first call compiles it.
 
 # A case of a `computation` of a single data set with the `fixtures`, given the `keywords` that suit the small data.
-function single_case(fixtures::Vector{Function}, computation::Function; keywords...)::CompileCase
+function single_case(fixtures::Vector{Function}, computation::Function; keywords...)::CompileCase  # NOT COMPILED
     return CompileCase(
         string(nameof(computation)),
         ["daf" => fixtures],
@@ -46,7 +46,7 @@ function single_case(fixtures::Vector{Function}, computation::Function; keywords
 end
 
 # A case of a `computation` of several data sets, each given as the keyword parameter of its name, with its fixtures.
-function multi_case(
+function multi_case(  # NOT COMPILED
     fixtures_per_daf::Vector{Pair{String, Vector{Function}}},
     computation::Function;
     keywords...,
@@ -195,7 +195,8 @@ const COMPILE_CASES = CompileCase[
 function first_sharpening_round(daf::DafReader)::Any
     return mktempdir() do directory
         rng = MersenneTwister(1)
-        rounds = sharpening_rounds(; initial_daf = daf, base_daf = daf, score_daf = daf, directory, rng)
+        rounds =
+            Core.invokelatest(sharpening_rounds; initial_daf = daf, base_daf = daf, score_daf = daf, directory, rng)
         return iterate(rounds)
     end
 end
@@ -209,7 +210,7 @@ function open_dafs(
 )::Dict{String, DafWriter}
     daf_per_name = Dict{String, DafWriter}()
     for (daf_name, fixtures) in compile_case.fixtures_per_daf
-        memory = MemoryDaf(; name = daf_name)
+        memory = Core.invokelatest(MemoryDaf; name = daf_name)
         for fixture in fixtures
             fixture(memory)
         end
@@ -218,9 +219,9 @@ function open_dafs(
         else
             @assert storage in WORKLOAD_STORAGES
             path = joinpath(directory, "$(compile_case.name).$(storage).$(daf_name).daf")
-            files = FilesDaf(path, "w"; name = daf_name)
+            files = Core.invokelatest(FilesDaf, path, "w"; name = daf_name)
             is_packed = storage == "packed"
-            copy_all!(; destination = files, source = memory, relayout = false, packed = is_packed)
+            Core.invokelatest(copy_all!; destination = files, source = memory, relayout = false, packed = is_packed)
             daf_per_name[daf_name] = Core.invokelatest(FilesDaf, path, "r+"; name = daf_name)
         end
     end

@@ -200,7 +200,7 @@ depending on the data set.
 
 This axis is typically created when importing data.
 """
-function gene_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # untested
+function gene_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # not compiled
     return "gene" => (expectation, "Sequenced genes.")
 end
 
@@ -216,7 +216,7 @@ This vector is populated by [`import_cells_h5ad!`](@ref Metacells.AnnDataFormat.
 no Ensembl identifiers, it can be computed from Gmara using [`fetch_gmara_ensembl_genes`](@ref
 Metacells.Gmara.fetch_gmara_ensembl_genes) and [`collect_ensembl_genes`](@ref Metacells.Gmara.collect_ensembl_genes).
 """
-function vector_of_ensembl_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_ensembl_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("gene", "ensembl") => (expectation, AbstractString, "The Ensembl identifier of each gene.")
 end
 
@@ -235,7 +235,7 @@ This vector is created in a supervised way based on biological and technical con
 with the data, as it is one of the decisions made when computing the metacells. To compare it with the Gmara list, use
 [`gmara_genes_mask`](@ref Metacells.Gmara.gmara_genes_mask) with the `mitochondrial` list.
 """
-function vector_of_is_mitochondrial_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_is_mitochondrial_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("gene", "is_mitochondrial") => (expectation, Bool, "A mask of mitochondrial genes.")
 end
 
@@ -252,7 +252,7 @@ This vector is created in a supervised way based on biological and technical con
 with the data, as it is one of the decisions made when computing the metacells. To compare it with the Gmara list, use
 [`gmara_genes_mask`](@ref Metacells.Gmara.gmara_genes_mask) with the `ribosomal` list.
 """
-function vector_of_is_ribosomal_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_is_ribosomal_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("gene", "is_ribosomal") => (expectation, Bool, "A mask of ribosomal genes.")
 end
 
@@ -267,7 +267,7 @@ estimating linear genes expression level fractions.
 
 This vector is created in a supervised way based on biological and technical considerations.
 """
-function vector_of_is_excluded_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_is_excluded_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("gene", "is_excluded") => (expectation, Bool, "A mask of genes that are excluded from consideration.")
 end
 
@@ -292,7 +292,7 @@ is_gmara_lateral_per_gene = gmara_genes_mask(; names = axis_vector(daf, "gene"),
 is_gmara_lateral_per_gene .& .!get_vector(daf, "gene", "is_lateral")
 ```
 """
-function vector_of_is_lateral_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_is_lateral_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("gene", "is_lateral") =>
         (expectation, Bool, "A mask of genes that are lateral to the biological behaviors of interest.")
 end
@@ -310,7 +310,7 @@ to other considerations (e.g., they may be lateral genes).
 This vector is populated by [`compute_vector_of_is_marker_per_gene!`](@ref
 Metacells.AnalyzeGenes.compute_vector_of_is_marker_per_gene!).
 """
-function vector_of_is_marker_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_is_marker_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("gene", "is_marker") => (expectation, Bool, "A mask of genes that distinguish between cell states.")
 end
 
@@ -326,7 +326,7 @@ maximal the data type allows).
 This vector is populated by [`compute_vector_of_marker_rank_per_gene!`](@ref
 Metacells.AnalyzeGenes.compute_vector_of_marker_rank_per_gene!).
 """
-function vector_of_marker_rank_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_marker_rank_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("gene", "marker_rank") => (expectation, StorageUnsigned, "The relative ranks of the marker genes.")
 end
 
@@ -345,7 +345,7 @@ Metacells.AnalyzeGenes.fetch_gmara_vector_of_is_transcription_factor_per_gene!).
     Regardless of the name, these are all the genes that bind to DNA, regardless of their role in actual transcription.
     See [`vector_of_is_regulator_per_gene`](@ref).
 """
-function vector_of_is_transcription_factor_per_gene(  # untested
+function vector_of_is_transcription_factor_per_gene(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("gene", "is_transcription_factor") => (expectation, Bool, "A mask of genes that bind to DNA (from Gmara).")
@@ -366,7 +366,7 @@ Metacells.AnalyzeGenes.fetch_gmara_vector_of_is_regulator_per_gene!).
 
     These are **not** all the genes that bind to DNA. See [`vector_of_is_transcription_factor_per_gene`](@ref).
 """
-function vector_of_is_regulator_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_is_regulator_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("gene", "is_regulator") =>
         (expectation, Bool, "A mask of genes that regulate the expression level of other genes.")
 end
@@ -386,7 +386,7 @@ Metacells.AnalyzeGenes.compute_vector_of_is_skeleton_per_gene!). In a focus repo
 [`compute_focus_metacells!`](@ref Metacells.Focus.compute_focus_metacells!), and holds only the skeleton genes that
 are still markers of the focus metacells.
 """
-function vector_of_is_skeleton_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_is_skeleton_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("gene", "is_skeleton") =>
         (expectation, Bool, "A mask of genes that are used to predict the values of the rest of the genes.")
 end
@@ -401,7 +401,7 @@ A mask of genes that are forbidden from being used as skeleton genes.
 This vector is created in a supervised way based on biological and technical considerations. If not set, no gene is
 forbidden.
 """
-function vector_of_is_forbidden_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_is_forbidden_per_gene(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("gene", "is_forbidden") =>
         (expectation, Bool, "A mask of genes that are forbidden from being used as skeleton genes.")
 end
@@ -417,7 +417,7 @@ marker genes which do not have such correlation; these are potential candidates 
 This vector is populated by [`compute_vector_of_is_correlated_with_skeleton_per_gene!`](@ref
 Metacells.AnalyzeGenes.compute_vector_of_is_correlated_with_skeleton_per_gene!).
 """
-function vector_of_is_correlated_with_skeleton_per_gene(  # untested
+function vector_of_is_correlated_with_skeleton_per_gene(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("gene", "is_correlated_with_skeleton") => (
@@ -439,7 +439,7 @@ associating metadata with them instead of repeating it for each cell.
 
 This axis is typically created when importing data.
 """
-function cell_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # untested
+function cell_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # not compiled
     return "cell" => (expectation, "Sequenced single cells.")
 end
 
@@ -478,7 +478,7 @@ total number of molecules in each cell, this also depends on the unknown and cel
 
 This data is obtained from scRNA-seq experiments.
 """
-function matrix_of_UMIs_per_gene_per_cell(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # untested
+function matrix_of_UMIs_per_gene_per_cell(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # not compiled
     return ("gene", "cell", "UMIs") => (
         expectation,
         StorageUnsigned,
@@ -495,7 +495,7 @@ The total number of UMIs of all the mitochondrial genes in each cell.
 
 TODO: Implement `compute_vector_of_mitochondrial_UMIs_per_cell` based on `vector_of_is_mitochondrial_per_gene`.
 """
-function vector_of_mitochondrial_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_mitochondrial_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "mitochondrial_UMIs") =>
         (expectation, StorageUnsigned, "The total number of UMIs of all the mitochondrial genes in each cell.")
 end
@@ -509,7 +509,7 @@ The total number of UMIs of all the ribosomal genes in each cell.
 
 TODO: Implement `compute_vector_of_mitochondrial_UMIs_per_cell` based on `vector_of_is_ribosomal_per_gene`.
 """
-function vector_of_ribosomal_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_ribosomal_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "ribosomal_UMIs") =>
         (expectation, StorageUnsigned, "The total number of UMIs of all the ribosomal genes in each cell.")
 end
@@ -523,7 +523,7 @@ The total number of UMIs of all the excluded genes in each cell.
 
 TODO: Implement `compute_vector_of_excluded_UMIs_per_cell` based on `vector_of_is_excluded_per_gene`.
 """
-function vector_of_excluded_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_excluded_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "excluded_UMIs") =>
         (expectation, StorageUnsigned, "The total number of UMIs of all the excluded genes in each cell.")
 end
@@ -538,7 +538,7 @@ The total number of UMIs of all the non-excluded genes in each cell.
 This vector is populated by [`compute_vector_of_total_UMIs_per_cell!`](@ref
 Metacells.AnalyzeCells.compute_vector_of_total_UMIs_per_cell!).
 """
-function vector_of_total_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_total_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "total_UMIs") =>
         (expectation, StorageUnsigned, "The total number of UMIs of all the non-excluded genes in each cell.")
 end
@@ -557,7 +557,7 @@ the non-excluded genes must be excluded.
 
 This vector is created in a supervised way based on biological and technical considerations.
 """
-function vector_of_is_excluded_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_is_excluded_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "is_excluded") =>
         (expectation, Bool, "A mask of cells that are totally excluded from the analysis.")
 end
@@ -574,7 +574,7 @@ round, which are eligible to be re-assigned in the next round).
 This vector is populated by [`compute_vector_of_is_base_outlier_per_cell!`](@ref
 Metacells.AnalyzeCells.compute_vector_of_is_base_outlier_per_cell!).
 """
-function vector_of_is_base_outlier_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_is_base_outlier_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "is_base_outlier") =>
         (expectation, Bool, "A mask of cells that were outliers at the original input.")
 end
@@ -594,7 +594,7 @@ for base outliers and excluded cells (which never enter the clustering).
 
 This vector is populated by [`sharpen_metacells!`](@ref Metacells.SharpenMetacells.sharpen_metacells!).
 """
-function vector_of_outlier_in_prev_block_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_outlier_in_prev_block_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "prev_block.outlier_in") =>
         (expectation, AbstractString, "The previous round's block each outlier cell was clustered in.")
 end
@@ -610,7 +610,7 @@ any cell that kept its metacell, and for base outliers and excluded cells.
 
 This vector is populated by [`sharpen_metacells!`](@ref Metacells.SharpenMetacells.sharpen_metacells!).
 """
-function vector_of_outlier_in_metacell_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_outlier_in_metacell_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "metacell.outlier_in") =>
         (expectation, AbstractString, "The metacell each outlier cell was ejected from.")
 end
@@ -626,7 +626,7 @@ string for any cell that is not an outlier, and for an outlier that no module fl
 
 This vector is populated by [`sharpen_metacells!`](@ref Metacells.SharpenMetacells.sharpen_metacells!).
 """
-function vector_of_outlier_by_prev_block_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_outlier_by_prev_block_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "prev_block.outlier_by") => (
         expectation,
         AbstractString,
@@ -645,7 +645,7 @@ outlier, and for an outlier that no module flagged (only its modules z score).
 
 This vector is populated by [`sharpen_metacells!`](@ref Metacells.SharpenMetacells.sharpen_metacells!).
 """
-function vector_of_outlier_by_prev_module_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_outlier_by_prev_module_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "prev_module.outlier_by") =>
         (expectation, AbstractString, "The found module that most strongly deviates in each outlier cell.")
 end
@@ -661,7 +661,7 @@ that is not an outlier, and for an outlier that no module flagged (only its modu
 
 This vector is populated by [`sharpen_metacells!`](@ref Metacells.SharpenMetacells.sharpen_metacells!).
 """
-function vector_of_outlier_expected_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_outlier_expected_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "outlier_expected_UMIs") =>
         (expectation, StorageFloat, "The expected UMIs of the outlier module's genes in each outlier cell.")
 end
@@ -676,7 +676,7 @@ and for an outlier that no module flagged (only its modules z score).
 
 This vector is populated by [`sharpen_metacells!`](@ref Metacells.SharpenMetacells.sharpen_metacells!).
 """
-function vector_of_outlier_actual_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_outlier_actual_UMIs_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "outlier_actual_UMIs") =>
         (expectation, StorageUnsigned, "The actual UMIs of the outlier module's genes in each outlier cell.")
 end
@@ -697,7 +697,7 @@ would be discarded as outliers, or not even appear in the data in the first plac
 This axis is typically created when importing data prepared by the Python metacells package, or by
 [`sharpen_metacells!`](@ref Metacells.SharpenMetacells.sharpen_metacells!).
 """
-function metacell_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # untested
+function metacell_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # not compiled
     return "metacell" => (expectation, "Minimal-sized groups of cells for robust point estimates.")
 end
 
@@ -712,7 +712,7 @@ biological state. This is the empty string if the cell does not belong to any me
 This vector can be populated by any metacells-like algorithm (the original R metacells (1) algorithm, the Python
 metacells (2) algorithm, other similar algorithms).
 """
-function vector_of_metacell_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_metacell_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "metacell") => (expectation, AbstractString, "The unique metacell each cell belongs to.")
 end
 
@@ -726,7 +726,7 @@ The number of cells in each metacell.
 This vector is populated by [`compute_vector_of_n_cells_per_metacell!`](@ref
 Metacells.AnalyzeMetacells.compute_vector_of_n_cells_per_metacell!).
 """
-function vector_of_n_cells_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_n_cells_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("metacell", "n_cells") => (expectation, StorageUnsigned, "The number of cells in each metacell.")
 end
 
@@ -740,7 +740,7 @@ The total number of UMIs of each gene in the cells of each metacell.
 This matrix is populated by [`compute_matrix_of_UMIs_per_gene_per_metacell!`](@ref
 Metacells.AnalyzeMetacells.compute_matrix_of_UMIs_per_gene_per_metacell!).
 """
-function matrix_of_UMIs_per_gene_per_metacell(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # untested
+function matrix_of_UMIs_per_gene_per_metacell(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # not compiled
     return ("gene", "metacell", "UMIs") =>
         (expectation, StorageUnsigned, "The total number of UMIs of each gene in the cells of each metacell.")
 end
@@ -756,7 +756,7 @@ The total number of UMIs of all the non-excluded genes in each metacell. This is
 This vector is populated by [`compute_vector_of_total_UMIs_per_metacell!`](@ref
 Metacells.AnalyzeMetacells.compute_vector_of_total_UMIs_per_metacell!).
 """
-function vector_of_total_UMIs_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_total_UMIs_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("metacell", "total_UMIs") =>
         (expectation, StorageUnsigned, "The total number of UMIs of all the non-excluded genes in each metacell.")
 end
@@ -775,7 +775,7 @@ levels ("bursty" genes), as these impact the denominator.
 This matrix is populated by [`compute_matrix_of_linear_fraction_per_gene_per_metacell!`](@ref
 Metacells.AnalyzeMetacells.compute_matrix_of_linear_fraction_per_gene_per_metacell!).
 """
-function matrix_of_linear_fraction_per_gene_per_metacell(  # untested
+function matrix_of_linear_fraction_per_gene_per_metacell(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "metacell", "linear_fraction") => (
@@ -798,7 +798,7 @@ measure of difference between gene expression levels.
 This matrix is populated by [`compute_matrix_of_log_linear_fraction_per_gene_per_metacell!`](@ref
 Metacells.AnalyzeMetacells.compute_matrix_of_log_linear_fraction_per_gene_per_metacell!).
 """
-function matrix_of_log_linear_fraction_per_gene_per_metacell(  # untested
+function matrix_of_log_linear_fraction_per_gene_per_metacell(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "metacell", "log_linear_fraction") => (
@@ -822,7 +822,7 @@ environment.
 This matrix is populated by [`compute_matrix_of_is_environment_specific_per_gene_per_metacell!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_is_environment_specific_per_gene_per_metacell!).
 """
-function matrix_of_is_environment_specific_per_gene_per_metacell(  # untested
+function matrix_of_is_environment_specific_per_gene_per_metacell(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "metacell", "is_environment_specific") => (
@@ -848,7 +848,7 @@ symmetric.
 This matrix is computed by [`compute_matrix_of_knn_euclidean_skeleton_fold_distance_per_metacell_per_metacell!`](@ref
 Metacells.AnalyzeMetacells.compute_matrix_of_knn_euclidean_skeleton_fold_distance_per_metacell_per_metacell!).
 """
-function matrix_of_knn_euclidean_skeleton_fold_distance_per_metacell_per_metacell(  # untested
+function matrix_of_knn_euclidean_skeleton_fold_distance_per_metacell_per_metacell(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("metacell", "metacell", "knn_euclidean_skeleton_fold_distance") => (
@@ -870,7 +870,7 @@ genes. This is a symmetric matrix.
 This matrix is populated by [`compute_matrix_of_correlation_between_markers_per_gene_per_gene!`](@ref
 Metacells.AnalyzeMetacells.compute_matrix_of_correlation_between_markers_per_gene_per_gene!).
 """
-function matrix_of_correlation_between_markers_per_gene_per_gene(  # untested
+function matrix_of_correlation_between_markers_per_gene_per_gene(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "gene", "correlation_between_markers") => (
@@ -894,7 +894,7 @@ relevant genes are properly described by the metacell model.
 This vector may be populated by [`compute_vector_of_correlation_between_cells_and_punctuated_metacells_per_gene!`](@ref
 Metacells.AnalyzeMetacells.compute_vector_of_correlation_between_cells_and_punctuated_metacells_per_gene!).
 """
-function vector_of_correlation_between_cells_and_punctuated_metacells_per_gene(  # untested
+function vector_of_correlation_between_cells_and_punctuated_metacells_per_gene(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("gene", "correlation_between_cells_and_punctuated_metacells") => (
@@ -921,7 +921,7 @@ This vector may be populated by
 [`compute_vector_of_correlation_between_cells_and_projected_punctuated_metacells_per_gene!`](@ref
 Metacells.AnalyzeMetacells.compute_vector_of_correlation_between_cells_and_projected_punctuated_metacells_per_gene!).
 """
-function vector_of_correlation_between_cells_and_projected_punctuated_metacells_per_gene(  # untested
+function vector_of_correlation_between_cells_and_projected_punctuated_metacells_per_gene(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("gene", "correlation_between_cells_and_projected_punctuated_metacells") => (
@@ -943,7 +943,7 @@ The X coordinate of each metacell in a 2D UMAP projection.
 
 This vector is populated by [`compute_metacells_2d_umap!`](@ref Metacells.AnalyzeMetacells.compute_metacells_2d_umap!).
 """
-function vector_of_umap_x_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_umap_x_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("metacell", "umap_x") =>
         (expectation, StorageFloat, "The X coordinate of each metacell in a 2D UMAP projection.")
 end
@@ -957,7 +957,7 @@ The Y coordinate of each metacell in a 2D UMAP projection.
 
 This vector is populated by [`compute_metacells_2d_umap!`](@ref Metacells.AnalyzeMetacells.compute_metacells_2d_umap!).
 """
-function vector_of_umap_y_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_umap_y_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("metacell", "umap_y") =>
         (expectation, StorageFloat, "The Y coordinate of each metacell in a 2D UMAP projection.")
 end
@@ -971,7 +971,7 @@ The U coordinate of each metacell in a 3D UMAP projection.
 
 This vector is populated by [`compute_metacells_3d_umap!`](@ref Metacells.AnalyzeMetacells.compute_metacells_3d_umap!).
 """
-function vector_of_umap_u_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_umap_u_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("metacell", "umap_u") =>
         (expectation, StorageFloat, "The U coordinate of each metacell in a 3D UMAP projection.")
 end
@@ -985,7 +985,7 @@ The V coordinate of each metacell in a 3D UMAP projection.
 
 This vector is populated by [`compute_metacells_3d_umap!`](@ref Metacells.AnalyzeMetacells.compute_metacells_3d_umap!).
 """
-function vector_of_umap_v_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_umap_v_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("metacell", "umap_v") =>
         (expectation, StorageFloat, "The V coordinate of each metacell in a 3D UMAP projection.")
 end
@@ -999,7 +999,7 @@ The W coordinate of each metacell in a 3D UMAP projection.
 
 This vector is populated by [`compute_metacells_3d_umap!`](@ref Metacells.AnalyzeMetacells.compute_metacells_3d_umap!).
 """
-function vector_of_umap_w_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_umap_w_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("metacell", "umap_w") =>
         (expectation, StorageFloat, "The W coordinate of each metacell in a 3D UMAP projection.")
 end
@@ -1017,7 +1017,7 @@ with fewer lower-quality metacells.
 
 This axis is typically created by [`compute_metacells_blocks!`](@ref Metacells.ComputeBlocks.compute_metacells_blocks!).
 """
-function block_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # untested
+function block_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # not compiled
     return "block" => (expectation, "Distinct groups of metacells with \"very close\" cell state.")
 end
 
@@ -1031,7 +1031,7 @@ The unique block each metacell belongs to.
 This vector is populated by [`compute_metacells_blocks!`](@ref
 Metacells.ComputeBlocks.compute_metacells_blocks!).
 """
-function vector_of_block_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_block_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("metacell", "block") => (expectation, AbstractString, "The unique block each metacell belongs to.")
 end
 
@@ -1047,7 +1047,7 @@ two of them.
 
 This vector is populated by [`sharpen_metacells!`](@ref Metacells.SharpenMetacells.sharpen_metacells!).
 """
-function vector_of_prev_block_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_prev_block_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("metacell", "prev_block") =>
         (expectation, AbstractString, "The unique previous round's block each sharpened metacell belongs to.")
 end
@@ -1062,7 +1062,7 @@ The number of metacells in each block.
 This vector is populated by
 [`compute_vector_of_n_metacells_per_block!`](@ref Metacells.AnalyzeBlocks.compute_vector_of_n_metacells_per_block!).
 """
-function vector_of_n_metacells_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_n_metacells_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "n_metacells") => (expectation, StorageUnsigned, "The number of metacells in each block.")
 end
 
@@ -1076,7 +1076,7 @@ The number of cells in each block.
 This vector is populated by
 [`compute_vector_of_n_cells_per_block!`](@ref Metacells.AnalyzeBlocks.compute_vector_of_n_cells_per_block!).
 """
-function vector_of_n_cells_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_n_cells_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "n_cells") => (expectation, StorageUnsigned, "The number of cells in each block.")
 end
 
@@ -1092,7 +1092,7 @@ The total number of UMIs of each gene in each block.
 This matrix is populated by [`compute_matrix_of_UMIs_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_UMIs_per_gene_per_block!).
 """
-function matrix_of_UMIs_per_gene_per_block(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # untested
+function matrix_of_UMIs_per_gene_per_block(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # not compiled
     return ("gene", "block", "UMIs") =>
         (expectation, StorageUnsigned, "The total number of UMIs of each gene in each block.")
 end
@@ -1108,7 +1108,7 @@ The total number of UMIs of all the non-excluded genes in each block. This is us
 This vector is populated by [`compute_vector_of_total_UMIs_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_total_UMIs_per_block!).
 """
-function vector_of_total_UMIs_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_total_UMIs_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "total_UMIs") =>
         (expectation, StorageUnsigned, "The total number of UMIs of all the non-excluded genes in each block.")
 end
@@ -1125,7 +1125,7 @@ The linear fraction of the UMIs of each non-excluded gene out of the total UMIs 
 This matrix is populated by [`compute_matrix_of_linear_fraction_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_linear_fraction_per_gene_per_block!).
 """
-function matrix_of_linear_fraction_per_gene_per_block(  # untested
+function matrix_of_linear_fraction_per_gene_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "block", "linear_fraction") => (
@@ -1146,7 +1146,7 @@ adds some gene fraction regularization to deal with zero fractions.
 This matrix is populated by [`compute_matrix_of_log_linear_fraction_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_log_linear_fraction_per_gene_per_block!).
 """
-function matrix_of_log_linear_fraction_per_gene_per_block(  # untested
+function matrix_of_log_linear_fraction_per_gene_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "block", "log_linear_fraction") => (
@@ -1170,7 +1170,7 @@ symmetric matrix, and the diagonal is the root mean square distance between the 
 This matrix may be computed by [`compute_matrix_of_rms_euclidean_skeleton_fold_distance_between_blocks!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_rms_euclidean_skeleton_fold_distance_between_blocks!).
 """
-function matrix_of_rms_euclidean_skeleton_fold_distance_between_blocks(  # untested
+function matrix_of_rms_euclidean_skeleton_fold_distance_between_blocks(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("block", "block", "rms_euclidean_skeleton_fold_distance") => (
@@ -1192,7 +1192,7 @@ gives the [`matrix_of_rms_euclidean_skeleton_fold_distance_between_blocks`](@ref
 This matrix may be computed by [`compute_matrix_of_rms_euclidean_skeleton_fold_distance_per_metacell_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_rms_euclidean_skeleton_fold_distance_per_metacell_per_block!).
 """
-function matrix_of_rms_euclidean_skeleton_fold_distance_per_metacell_per_block(  # untested
+function matrix_of_rms_euclidean_skeleton_fold_distance_per_metacell_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("metacell", "block", "rms_euclidean_skeleton_fold_distance") => (
@@ -1217,7 +1217,7 @@ excluded cell has no closest block (the empty string).
 This vector may be computed by [`compute_vector_of_block_closest_by_pertinent_markers_per_cell!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_block_closest_by_pertinent_markers_per_cell!).
 """
-function vector_of_block_closest_by_pertinent_markers_per_cell(  # untested
+function vector_of_block_closest_by_pertinent_markers_per_cell(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("cell", "block.closest_by_pertinent_markers") => (
@@ -1237,7 +1237,7 @@ The number of cells which are included in each (column) block and are closest to
 This matrix may be computed by [`compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block!).
 """
-function matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block(  # untested
+function matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("block", "block", "confusion_by_closest_by_pertinent_markers") => (
@@ -1257,7 +1257,7 @@ The number of cells which are included in each (row) metacell and are closest to
 This matrix may be computed by [`compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_metacell_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_metacell_per_block!).
 """
-function matrix_of_confusion_by_closest_by_pertinent_markers_per_metacell_per_block(  # untested
+function matrix_of_confusion_by_closest_by_pertinent_markers_per_metacell_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("metacell", "block", "confusion_by_closest_by_pertinent_markers") => (
@@ -1281,7 +1281,7 @@ us to investigate the local gradients of the coarse (block) cell states.
 This matrix is populated by [`compute_matrix_of_is_in_neighborhood_per_block_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_is_in_neighborhood_per_block_per_block!).
 """
-function matrix_of_is_in_neighborhood_per_block_per_block(  # untested
+function matrix_of_is_in_neighborhood_per_block_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("block", "block", "is_in_neighborhood") =>
@@ -1298,7 +1298,7 @@ The total number of (rows) blocks in each (column) block's neighborhood.
 This vector is populated by [`compute_vector_of_n_neighborhood_blocks_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_n_neighborhood_blocks_per_block!).
 """
-function vector_of_n_neighborhood_blocks_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_n_neighborhood_blocks_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "n_neighborhood_blocks") =>
         (expectation, StorageUnsigned, "The total number of (rows) blocks in each (column) block's neighborhood.")
 end
@@ -1313,7 +1313,7 @@ The total number of metacells in each block's neighborhood.
 This vector is populated by [`compute_vector_of_n_neighborhood_metacells_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_n_neighborhood_metacells_per_block!).
 """
-function vector_of_n_neighborhood_metacells_per_block(  # untested
+function vector_of_n_neighborhood_metacells_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("block", "n_neighborhood_metacells") =>
@@ -1330,7 +1330,7 @@ The total number of cells in the metacells in the each block's neighborhood.
 This vector is populated by [`compute_vector_of_n_neighborhood_cells_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_n_neighborhood_cells_per_block!).
 """
-function vector_of_n_neighborhood_cells_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_n_neighborhood_cells_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "n_neighborhood_cells") =>
         (expectation, StorageUnsigned, "The total number of cells in the metacells in each block's neighborhood.")
 end
@@ -1345,7 +1345,7 @@ The total number of non-excluded gene UMIs in the cells in the metacells in each
 This vector is populated by [`compute_vector_of_total_neighborhood_UMIs_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_total_neighborhood_UMIs_per_block!).
 """
-function vector_of_total_neighborhood_UMIs_per_block(  # untested
+function vector_of_total_neighborhood_UMIs_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("block", "total_neighborhood_UMIs") => (
@@ -1366,7 +1366,7 @@ distinguish the neighborhood from the rest of the population.
 This matrix is populated by [`compute_matrix_of_is_neighborhood_marker_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_is_neighborhood_marker_per_gene_per_block!).
 """
-function matrix_of_is_neighborhood_marker_per_gene_per_block(  # untested
+function matrix_of_is_neighborhood_marker_per_gene_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "block", "is_neighborhood_marker") =>
@@ -1387,7 +1387,7 @@ be fixed.
 This matrix is populated by [`compute_matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene_per_block!).
 """
-function matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene_per_block(  # untested
+function matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "block", "is_correlated_with_skeleton_in_neighborhood") => (
@@ -1409,7 +1409,7 @@ This matrix is populated by
 [`compute_matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block!).
 """
-function matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block(  # untested
+function matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "block", "correlation_between_neighborhood_cells_and_punctuated_metacells") => (
@@ -1435,7 +1435,7 @@ more metacells for estimating local gene programs (modules).
 This matrix is populated by [`compute_matrix_of_is_in_environment_per_metacell_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_is_in_environment_per_metacell_per_block!).
 """
-function matrix_of_is_in_environment_per_metacell_per_block(  # untested
+function matrix_of_is_in_environment_per_metacell_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("metacell", "block", "is_in_environment") =>
@@ -1452,7 +1452,7 @@ The total number of metacells in each block's environment.
 This vector is populated by [`compute_vector_of_n_environment_metacells_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_n_environment_metacells_per_block!).
 """
-function vector_of_n_environment_metacells_per_block(  # untested
+function vector_of_n_environment_metacells_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("block", "n_environment_metacells") =>
@@ -1469,7 +1469,7 @@ The total number of cells in the metacells in each block's environment.
 This vector is populated by [`compute_vector_of_n_environment_cells_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_n_environment_cells_per_block!).
 """
-function vector_of_n_environment_cells_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_n_environment_cells_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "n_environment_cells") =>
         (expectation, StorageUnsigned, "The total number of cells in the metacells in each block's environment.")
 end
@@ -1484,7 +1484,7 @@ The total number of non-excluded gene UMIs in the cells in the metacells in each
 This vector is populated by [`compute_vector_of_total_environment_UMIs_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_total_environment_UMIs_per_block!).
 """
-function vector_of_total_environment_UMIs_per_block(  # untested
+function vector_of_total_environment_UMIs_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("block", "total_environment_UMIs") => (
@@ -1506,7 +1506,7 @@ distinguish the environment from the rest of the population - see
 This matrix is populated by [`compute_matrix_of_is_environment_marker_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_is_environment_marker_per_gene_per_block!).
 """
-function matrix_of_is_environment_marker_per_gene_per_block(  # untested
+function matrix_of_is_environment_marker_per_gene_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "block", "is_environment_marker") =>
@@ -1523,7 +1523,7 @@ A mask of genes that distinguish between cell states of each block's environment
 This matrix is populated by [`compute_matrix_of_is_environment_distinct_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_is_environment_distinct_per_gene_per_block!).
 """
-function matrix_of_is_environment_distinct_per_gene_per_block(  # untested
+function matrix_of_is_environment_distinct_per_gene_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("block", "gene", "is_environment_distinct") => (
@@ -1546,7 +1546,7 @@ be fixed.
 This matrix is populated by [`compute_matrix_of_is_correlated_with_skeleton_in_environment_per_gene_per_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_is_correlated_with_skeleton_in_environment_per_gene_per_block!).
 """
-function matrix_of_is_correlated_with_skeleton_in_environment_per_gene_per_block(  # untested
+function matrix_of_is_correlated_with_skeleton_in_environment_per_gene_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "block", "is_correlated_with_skeleton_in_environment") => (
@@ -1569,7 +1569,7 @@ the block.
 This vector is populated by [`compute_blocks_2d_umap_by_metacells!`](@ref
 Metacells.AnalyzeBlocks.compute_blocks_2d_umap_by_metacells!).
 """
-function vector_of_umap_x_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_umap_x_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "umap_x") => (expectation, StorageFloat, "The X coordinate of each block in a 2D UMAP projection.")
 end
 
@@ -1584,7 +1584,7 @@ the block.
 This vector is populated by [`compute_blocks_2d_umap_by_metacells!`](@ref
 Metacells.AnalyzeBlocks.compute_blocks_2d_umap_by_metacells!).
 """
-function vector_of_umap_y_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_umap_y_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "umap_y") => (expectation, StorageFloat, "The Y coordinate of each block in a 2D UMAP projection.")
 end
 
@@ -1599,7 +1599,7 @@ the block.
 This vector is populated by [`compute_blocks_3d_umap_by_metacells!`](@ref
 Metacells.AnalyzeBlocks.compute_blocks_3d_umap_by_metacells!).
 """
-function vector_of_umap_u_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_umap_u_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "umap_u") => (expectation, StorageFloat, "The U coordinate of each block in a 3D UMAP projection.")
 end
 
@@ -1614,7 +1614,7 @@ the block.
 This vector is populated by [`compute_blocks_3d_umap_by_metacells!`](@ref
 Metacells.AnalyzeBlocks.compute_blocks_3d_umap_by_metacells!).
 """
-function vector_of_umap_v_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_umap_v_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "umap_v") => (expectation, StorageFloat, "The V coordinate of each block in a 3D UMAP projection.")
 end
 
@@ -1629,7 +1629,7 @@ the block.
 This vector is populated by [`compute_blocks_3d_umap_by_metacells!`](@ref
 Metacells.AnalyzeBlocks.compute_blocks_3d_umap_by_metacells!).
 """
-function vector_of_umap_w_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_umap_w_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "umap_w") => (expectation, StorageFloat, "The W coordinate of each block in a 3D UMAP projection.")
 end
 
@@ -1654,7 +1654,7 @@ This axis is typically created manually, or when importing data.
     with type look at and/or set "the" `type` property; specify an `adapter` to redirect them to an alternative type
     property.
 """
-function type_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # untested
+function type_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # not compiled
     return "type" => (expectation, "Distinct named biological cell states.")
 end
 
@@ -1669,7 +1669,7 @@ This vector is created in a supervised way based on biological considerations an
 often given some red color). It is also possible to use `Chameleon` to automatically assign colors to cell types based
 on some gene expression levels.
 """
-function vector_of_color_per_type(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_color_per_type(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("type", "color") => (expectation, AbstractString, "A unique color for each type for visualizations.")
 end
 
@@ -1684,7 +1684,7 @@ plotted in this order in each pair of consecutive sharpening rounds.
 This vector is populated by [`compute_vector_of_global_flow_order_per_type!`](@ref
 Metacells.SharpenMetacells.compute_vector_of_global_flow_order_per_type!).
 """
-function vector_of_global_flow_order_per_type(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_global_flow_order_per_type(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("type", "global_flow_order") => (
         expectation,
         StorageUnsigned,
@@ -1706,7 +1706,7 @@ Metacells.AnalyzeMetacells.compute_vector_of_type_per_cell_by_metacells!). If th
 level, the per-cell type vector can be populated by [`compute_vector_of_type_per_cell_by_blocks!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_type_per_cell_by_blocks!).
 """
-function vector_of_type_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_type_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "type") => (expectation, AbstractString, "The type each cell belongs to.")
 end
 
@@ -1725,7 +1725,7 @@ instead, it is also possible to populate the per-metacell type vector based on t
 [`compute_vector_of_type_per_metacell_by_blocks!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_type_per_metacell_by_blocks!).
 """
-function vector_of_type_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_type_per_metacell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("metacell", "type") => (expectation, AbstractString, "The type each metacell belongs to.")
 end
 
@@ -1742,7 +1742,7 @@ Metacells.AnalyzeBlocks.compute_vector_of_type_per_block_by_metacells!) based on
 [`compute_vector_of_type_per_block_by_cells!`](@ref Metacells.AnalyzeBlocks.compute_vector_of_type_per_block_by_cells!)
 based on the cell types in each block,
 """
-function vector_of_type_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_type_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "type") => (expectation, AbstractString, "The type each block belongs to.")
 end
 
@@ -1758,7 +1758,7 @@ are the names of their anchors followed by a `.MOD` suffix (to clarify this is t
 
 This axis is typically created by [`compute_blocks_modules!`](@ref Metacells.ComputeModules.compute_blocks_modules!).
 """
-function module_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # untested
+function module_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # not compiled
     return "module" => (
         expectation,
         "Groups of non-lateral genes that together predict the rest of the genes at a specific region of the manifold.",
@@ -1775,7 +1775,7 @@ anchor gene, the rest of the composition of the module may vary wildly, even bet
 
 This matrix is populated by [`compute_blocks_modules!`](@ref Metacells.ComputeModules.compute_blocks_modules!).
 """
-function vector_of_anchor_per_module(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_anchor_per_module(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("module", "gene.anchor") => (expectation, AbstractString, "The anchor gene each module is based on.")
 end
 
@@ -1789,7 +1789,7 @@ modules of all the blocks. This mask specifies which of the modules were actuall
 
 This matrix is populated by [`compute_blocks_modules!`](@ref Metacells.ComputeModules.compute_blocks_modules!).
 """
-function matrix_of_is_found_per_module_per_block(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # untested
+function matrix_of_is_found_per_module_per_block(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # not compiled
     return ("block", "module", "is_found") =>
         (expectation, Bool, "A mask of the modules that were found for each block.")
 end
@@ -1804,7 +1804,7 @@ have an empty string as the value.
 
 This matrix is populated by [`compute_blocks_modules!`](@ref Metacells.ComputeModules.compute_blocks_modules!).
 """
-function matrix_of_module_per_gene_per_block(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # untested
+function matrix_of_module_per_gene_per_block(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # not compiled
     return ("block", "gene", "module") =>
         (expectation, AbstractString, "The module each gene belongs to in each block.")
 end
@@ -1820,7 +1820,7 @@ in debugging.
 This matrix is (optionally) populated by [`compute_blocks_modules!`](@ref
 Metacells.ComputeModules.compute_blocks_modules!).
 """
-function matrix_of_module_status_per_gene_per_block(  # untested
+function matrix_of_module_status_per_gene_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("block", "gene", "module_status") =>
@@ -1837,7 +1837,7 @@ The number of found modules in each block.
 This vector is populated by [`compute_vector_of_n_modules_per_block!`](@ref
 Metacells.AnalyzeModules.compute_vector_of_n_modules_per_block!).
 """
-function vector_of_n_modules_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_n_modules_per_block(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("block", "n_modules") => (expectation, StorageUnsigned, "The number of found modules in each block.")
 end
 
@@ -1851,7 +1851,7 @@ The number of genes in each module in each block. This is zero for the gene modu
 This matrix is populated by [`compute_matrix_of_n_genes_per_module_per_block!`](@ref
 Metacells.AnalyzeModules.compute_matrix_of_n_genes_per_module_per_block!).
 """
-function matrix_of_n_genes_per_module_per_block(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # untested
+function matrix_of_n_genes_per_module_per_block(expectation::ContractExpectation)::Pair{MatrixKey, DataSpecification}  # not compiled
     return ("block", "module", "n_genes") =>
         (expectation, StorageUnsigned, "The number of genes in each module in each block.")
 end
@@ -1871,7 +1871,7 @@ entries are zero. Each block's matrix is stored only in the (metacell, module) l
 This matrix is populated by [`compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!`](@ref
 Metacells.AnalyzeModules.compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!).
 """
-function tensor_of_mean_cells_z_score_per_block_per_module_per_metacell(  # untested
+function tensor_of_mean_cells_z_score_per_block_per_module_per_metacell(  # not compiled
     expectation::ContractExpectation,
 )::Pair{TensorKey, DataSpecification}
     return ("block", "metacell", "module", "mean_cells_z_score") => (
@@ -1891,7 +1891,7 @@ The mean of the linear fraction of each module in the cells of the neighborhood 
 This matrix is populated by [`compute_stats_of_linear_fraction_in_neighborhood_cells_per_module_per_block!`](@ref
 Metacells.AnalyzeModules.compute_stats_of_linear_fraction_in_neighborhood_cells_per_module_per_block!).
 """
-function matrix_of_mean_linear_fraction_in_neighborhood_cells_per_module_per_block(  # untested
+function matrix_of_mean_linear_fraction_in_neighborhood_cells_per_module_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("block", "module", "mean_linear_fraction_in_neighborhood_cells") => (
@@ -1911,7 +1911,7 @@ The standard deviation of the linear fraction of each module in the cells of the
 This matrix is populated by [`compute_stats_of_linear_fraction_in_neighborhood_cells_per_module_per_block!`](@ref
 Metacells.AnalyzeModules.compute_stats_of_linear_fraction_in_neighborhood_cells_per_module_per_block!).
 """
-function matrix_of_std_linear_fraction_in_neighborhood_cells_per_module_per_block(  # untested
+function matrix_of_std_linear_fraction_in_neighborhood_cells_per_module_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("block", "module", "std_linear_fraction_in_neighborhood_cells") => (
@@ -1931,7 +1931,7 @@ The mean of the linear fraction of each module in the cells of the environment o
 This matrix is populated by [`compute_stats_of_linear_fraction_in_environment_cells_per_module_per_block!`](@ref
 Metacells.AnalyzeModules.compute_stats_of_linear_fraction_in_environment_cells_per_module_per_block!).
 """
-function matrix_of_mean_linear_fraction_in_environment_cells_per_module_per_block(  # untested
+function matrix_of_mean_linear_fraction_in_environment_cells_per_module_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("block", "module", "mean_linear_fraction_in_environment_cells") => (
@@ -1951,7 +1951,7 @@ The standard deviation of the linear fraction of each module in the cells of the
 This matrix is populated by [`compute_stats_of_linear_fraction_in_environment_cells_per_module_per_block!`](@ref
 Metacells.AnalyzeModules.compute_stats_of_linear_fraction_in_environment_cells_per_module_per_block!).
 """
-function matrix_of_std_linear_fraction_in_environment_cells_per_module_per_block(  # untested
+function matrix_of_std_linear_fraction_in_environment_cells_per_module_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("block", "module", "std_linear_fraction_in_environment_cells") => (
@@ -1972,7 +1972,7 @@ of the found modules of the metacell's block, relative to the block's environmen
 This matrix is populated by [`compute_stats_of_euclidean_modules_cells_distance_per_metacell!`](@ref
 Metacells.AnalyzeModules.compute_stats_of_euclidean_modules_cells_distance_per_metacell!).
 """
-function vector_of_mean_euclidean_modules_cells_distance_per_metacell(  # untested
+function vector_of_mean_euclidean_modules_cells_distance_per_metacell(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("metacell", "mean_euclidean_modules_cells_distance") => (
@@ -1994,7 +1994,7 @@ use the z-scores of the found modules of the metacell's block, relative to the b
 This matrix is populated by [`compute_stats_of_euclidean_modules_cells_distance_per_metacell!`](@ref
 Metacells.AnalyzeModules.compute_stats_of_euclidean_modules_cells_distance_per_metacell!).
 """
-function vector_of_std_euclidean_modules_cells_distance_per_metacell(  # untested
+function vector_of_std_euclidean_modules_cells_distance_per_metacell(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("metacell", "std_euclidean_modules_cells_distance") => (
@@ -2020,7 +2020,7 @@ the module per cell in the metacell is too low to be informative.
 This matrix is populated by [`compute_matrix_of_cells_dispersion_per_metacell_per_module!`](@ref
 Metacells.AnalyzeModules.compute_matrix_of_cells_dispersion_per_metacell_per_module!).
 """
-function matrix_of_cells_dispersion_per_metacell_per_module(  # untested
+function matrix_of_cells_dispersion_per_metacell_per_module(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("module", "metacell", "cells_dispersion") => (
@@ -2047,7 +2047,7 @@ better term).
 
 This vector is populated by [`compute_cells_projection!`](@ref Metacells.ProjectCells.compute_cells_projection!).
 """
-function vector_of_projected_metacell_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_projected_metacell_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "projected_metacell") =>
         (expectation, AbstractString, "The projected atlas metacell for each cell.")
 end
@@ -2061,7 +2061,7 @@ The atlas block of the projected metacell for each query cell.
 
 This vector is populated by [`compute_cells_projection!`](@ref Metacells.ProjectCells.compute_cells_projection!).
 """
-function vector_of_projected_block_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_projected_block_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "projected_block") =>
         (expectation, AbstractString, "The atlas block of the projected metacell for each query cell.")
 end
@@ -2077,7 +2077,7 @@ likely that the cell is actually a good match for the metacell. A cell that wasn
 
 This vector is populated by [`compute_cells_projection!`](@ref Metacells.ProjectCells.compute_cells_projection!).
 """
-function vector_of_projected_modules_z_score_per_cell(  # untested
+function vector_of_projected_modules_z_score_per_cell(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("cell", "projected_metacell_modules_z_score") => (
@@ -2100,7 +2100,7 @@ have an infinite z score.
 This vector is populated by [`compute_stats_of_euclidean_modules_cells_distance_per_metacell!`](@ref
 Metacells.AnalyzeModules.compute_stats_of_euclidean_modules_cells_distance_per_metacell!).
 """
-function vector_of_metacell_modules_z_score_per_cell(  # untested
+function vector_of_metacell_modules_z_score_per_cell(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("cell", "metacell_modules_z_score") => (
@@ -2122,7 +2122,7 @@ tested punctuated, as sharpening tests it. Excluded cells are never deviant.
 
 This vector is populated by [`compute_cells_projection!`](@ref Metacells.ProjectCells.compute_cells_projection!).
 """
-function vector_of_is_deviant_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # untested
+function vector_of_is_deviant_per_cell(expectation::ContractExpectation)::Pair{VectorKey, DataSpecification}  # not compiled
     return ("cell", "is_deviant") => (expectation, Bool, "A mask of query cells that fit no atlas metacell well.")
 end
 
@@ -2138,7 +2138,7 @@ that all relevant genes are properly described by the atlas metacell model.
 This vector may be populated by [`compute_vector_of_correlation_between_cells_and_projected_metacells!`](@ref
 Metacells.ProjectCells.compute_vector_of_correlation_between_cells_and_projected_metacells!).
 """
-function vector_of_correlation_between_cells_and_projected_metacells_per_gene(  # untested
+function vector_of_correlation_between_cells_and_projected_metacells_per_gene(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("gene", "correlation_between_cells_and_projected_metacells") => (
@@ -2161,7 +2161,7 @@ This matrix is populated by
 [`compute_matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block!`](@ref
 Metacells.ProjectCells.compute_matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block!).
 """
-function matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block(  # untested
+function matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "projected_block", "correlation_between_neighborhood_cells_and_projected_metacells") => (
@@ -2182,7 +2182,7 @@ This axis is typically created by
 [`compute_matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block!`](@ref
 Metacells.ProjectCells.compute_matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block!).
 """
-function projected_block_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # untested
+function projected_block_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # not compiled
     return "projected_block" => (expectation, "A copy of the atlas [`block_axis`](@ref), copied into the query.")
 end
 
@@ -2198,7 +2198,7 @@ This axis is typically created by
 [`compute_matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block!).
 """
-function base_block_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # untested
+function base_block_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # not compiled
     return "base_block" => (expectation, "A copy of the base [`block_axis`](@ref), copied into the alternative.")
 end
 
@@ -2211,7 +2211,7 @@ consecutive sharpening rounds (as opposed to the [`base_block_axis`](@ref), whic
 This axis is typically created by [`compute_matrix_of_n_cells_per_prev_block_per_block!`](@ref
 Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_per_block!).
 """
-function prev_block_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # untested
+function prev_block_axis(expectation::ContractExpectation)::Pair{AxisKey, AxisSpecification}  # not compiled
     return "prev_block" =>
         (expectation, "A copy of the previous round's [`block_axis`](@ref), copied into the alternative.")
 end
@@ -2229,7 +2229,7 @@ This matrix is populated by
 [`compute_matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block!).
 """
-function matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block(  # untested
+function matrix_of_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_gene_per_base_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "base_block", "correlation_between_base_neighborhood_cells_and_punctuated_metacells") => (
@@ -2256,7 +2256,7 @@ This vector is populated by
 [`compute_vector_of_mean_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_base_block!`](@ref
 Metacells.AnalyzeBlocks.compute_vector_of_mean_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_base_block!).
 """
-function vector_of_mean_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_base_block(  # untested
+function vector_of_mean_correlation_between_base_neighborhood_cells_and_punctuated_metacells_per_base_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("base_block", "mean_correlation_between_base_neighborhood_cells_and_punctuated_metacells") => (
@@ -2283,7 +2283,7 @@ is zeros for want of anything to measure rather than for want of company. Read t
 This vector is populated by [`compute_module_sharing_at_changed_base_blocks!`](@ref
 Metacells.AnalyzeBlocks.compute_module_sharing_at_changed_base_blocks!).
 """
-function vector_of_mean_no_module_fraction_in_base_neighborhood_cells_at_improved_base_blocks_per_gene(  # untested
+function vector_of_mean_no_module_fraction_in_base_neighborhood_cells_at_improved_base_blocks_per_gene(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("gene", "mean_no_module_fraction_in_base_neighborhood_cells_at_improved_base_blocks") =>
@@ -2302,7 +2302,7 @@ base blocks the gene degraded in instead.
 This vector is populated by [`compute_module_sharing_at_changed_base_blocks!`](@ref
 Metacells.AnalyzeBlocks.compute_module_sharing_at_changed_base_blocks!).
 """
-function vector_of_mean_no_module_fraction_in_base_neighborhood_cells_at_degraded_base_blocks_per_gene(  # untested
+function vector_of_mean_no_module_fraction_in_base_neighborhood_cells_at_degraded_base_blocks_per_gene(  # not compiled
     expectation::ContractExpectation,
 )::Pair{VectorKey, DataSpecification}
     return ("gene", "mean_no_module_fraction_in_base_neighborhood_cells_at_degraded_base_blocks") =>
@@ -2326,7 +2326,7 @@ regulators do not partition anything, one module holding several of them.
 This matrix is populated by [`compute_module_sharing_at_changed_base_blocks!`](@ref
 Metacells.AnalyzeBlocks.compute_module_sharing_at_changed_base_blocks!).
 """
-function matrix_of_mean_shared_module_fraction_in_base_neighborhood_cells_at_improved_base_blocks_per_regulator_per_gene(  # untested
+function matrix_of_mean_shared_module_fraction_in_base_neighborhood_cells_at_improved_base_blocks_per_regulator_per_gene(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "gene", "mean_shared_module_fraction_in_base_neighborhood_cells_at_improved_base_blocks") =>
@@ -2346,7 +2346,7 @@ taken over the base blocks the gene degraded in instead.
 This matrix is populated by [`compute_module_sharing_at_changed_base_blocks!`](@ref
 Metacells.AnalyzeBlocks.compute_module_sharing_at_changed_base_blocks!).
 """
-function matrix_of_mean_shared_module_fraction_in_base_neighborhood_cells_at_degraded_base_blocks_per_regulator_per_gene(  # untested
+function matrix_of_mean_shared_module_fraction_in_base_neighborhood_cells_at_degraded_base_blocks_per_regulator_per_gene(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "gene", "mean_shared_module_fraction_in_base_neighborhood_cells_at_degraded_base_blocks") =>
@@ -2366,7 +2366,7 @@ This matrix is populated by
 [`compute_matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block!).
 """
-function matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block(  # untested
+function matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "base_block", "correlation_between_base_neighborhood_cells_and_projected_metacells") => (
@@ -2390,7 +2390,7 @@ This matrix is populated by
 [`compute_matrix_of_correlation_between_base_neighborhood_cells_and_projected_punctuated_metacells_per_gene_per_base_block!`](@ref
 Metacells.AnalyzeBlocks.compute_matrix_of_correlation_between_base_neighborhood_cells_and_projected_punctuated_metacells_per_gene_per_base_block!).
 """
-function matrix_of_correlation_between_base_neighborhood_cells_and_projected_punctuated_metacells_per_gene_per_base_block(  # untested
+function matrix_of_correlation_between_base_neighborhood_cells_and_projected_punctuated_metacells_per_gene_per_base_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("gene", "base_block", "correlation_between_base_neighborhood_cells_and_projected_punctuated_metacells") => (
@@ -2411,7 +2411,7 @@ The number of cells in each block that existed in each previous-round block.
 This matrix is populated by [`compute_matrix_of_n_cells_per_prev_block_per_block!`](@ref
 Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_per_block!).
 """
-function matrix_of_n_cells_per_prev_block_per_block(  # untested
+function matrix_of_n_cells_per_prev_block_per_block(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("prev_block", "block", "n_cells") =>
@@ -2431,7 +2431,7 @@ new ones.
 This matrix is populated by [`compute_matrix_of_n_cells_per_prev_block_type_per_block_type!`](@ref
 Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_type_per_block_type!).
 """
-function matrix_of_n_cells_per_prev_block_type_per_block_type(  # untested
+function matrix_of_n_cells_per_prev_block_type_per_block_type(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("type", "type", "n_cells_by_block") => (
@@ -2454,7 +2454,7 @@ the new ones.
 This matrix is populated by [`compute_matrix_of_n_cells_per_prev_metacell_type_per_metacell_type!`](@ref
 Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_metacell_type_per_metacell_type!).
 """
-function matrix_of_n_cells_per_prev_metacell_type_per_metacell_type(  # untested
+function matrix_of_n_cells_per_prev_metacell_type_per_metacell_type(  # not compiled
     expectation::ContractExpectation,
 )::Pair{MatrixKey, DataSpecification}
     return ("type", "type", "n_cells_by_metacell") => (

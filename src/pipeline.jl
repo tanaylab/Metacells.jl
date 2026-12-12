@@ -346,7 +346,7 @@ $(CONTRACT)
 @logged :mcs_ops @computation (
     function_contract(compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!) |>
     function_contract(compute_stats_of_euclidean_modules_cells_distance_per_metacell!)
-) function prepare_atlas!(  # UNTESTED
+) function prepare_atlas!(  # NOT COMPILED
     daf::DafWriter;
     std_UMIs_regularization::AbstractFloat = function_default(
         compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!,
@@ -484,7 +484,7 @@ $(CONTRACT2)
 ) renamed_contract(
     function_contract(compute_focus_metacells!, 2) |> function_contract(copy_focus_metacells_data!, 2),
     "focus_daf",
-) function focus_metacells!(;  # UNTESTED
+) function focus_metacells!(;  # NOT COMPILED
     full_daf::DafWriter,
     focus_daf::DafWriter,
     max_redundant_fold::Real = function_default(compute_focus_metacells!, :max_redundant_fold),
@@ -744,7 +744,7 @@ Run one of the [`sharpening_rounds`](@ref). This creates a repository with the `
 chained on the round's `base_daf`. It fills it using [`sharpen_round!`](@ref), and returns it. The next round starts
 from it. Any of the round's parameters can be overridden for this round only.
 """
-function run!(  # UNTESTED
+function run!(  # NOT COMPILED
     sharpening_round::SharpeningRound,
     name::AbstractString;
     metacells_prefix::AbstractString = sharpening_round.metacells_prefix,

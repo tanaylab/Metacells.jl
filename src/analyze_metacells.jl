@@ -39,6 +39,7 @@ import ..AnalyzeCells.fill_dense_column!
 import ..Contracts.get_sparse_matrix
 import ..Contracts.require_sparse_matrix
 import Random.default_rng
+import UMAP.NND.HeapKNNGraph
 
 # Needed because of JET:
 import Metacells.Contracts.cell_axis
@@ -588,7 +589,7 @@ $(CONTRACT)
         vector_of_type_per_metacell(RequiredInput),
         vector_of_type_per_cell(CreatedOutput),
     ],
-) function compute_vector_of_type_per_cell_by_metacells!(  # UNTESTED
+) function compute_vector_of_type_per_cell_by_metacells!(  # NOT COMPILED
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
@@ -804,36 +805,38 @@ end
 
 # The `n_neighbors` nearest neighbors of each metacell of `daf`, taken from the stored
 # `knn_euclidean_skeleton_fold_distance`, as a graph `UMAP` can fit from.
-function umap_knn_graph(daf::DafReader, n_neighbors::Integer)::UMAP.NND.HeapKNNGraph
+function umap_knn_graph(daf::DafReader, n_neighbors::Integer)::HeapKNNGraph{Int, Float32, UnitRange{Int}, Euclidean}
     knn_distance_per_metacell_per_metacell =
         get_sparse_matrix(daf, "metacell", "metacell", "knn_euclidean_skeleton_fold_distance")
-    n_metacells = size(knn_distance_per_metacell_per_metacell, 2)
-    n_stored_neighbors = length(nzrange(knn_distance_per_metacell_per_metacell, 1))
-    @assert 0 < n_neighbors <= n_stored_neighbors
-    neighbor_index_per_stored_neighbor = rowvals(knn_distance_per_metacell_per_metacell)
-    distance_per_stored_neighbor = nonzeros(knn_distance_per_metacell_per_metacell)
+    return @barrier begin
+        n_metacells = size(knn_distance_per_metacell_per_metacell, 2)
+        n_stored_neighbors = length(nzrange(knn_distance_per_metacell_per_metacell, 1))
+        @assert 0 < n_neighbors <= n_stored_neighbors
+        neighbor_index_per_stored_neighbor = rowvals(knn_distance_per_metacell_per_metacell)
+        distance_per_stored_neighbor = nonzeros(knn_distance_per_metacell_per_metacell)
 
-    neighbor_index_per_neighbor_per_metacell = Matrix{Int}(undef, n_neighbors, n_metacells)
-    distance_per_neighbor_per_metacell = Matrix{Float32}(undef, n_neighbors, n_metacells)
-    for metacell_index in 1:n_metacells
-        stored_neighbor_indices = nzrange(knn_distance_per_metacell_per_metacell, metacell_index)
-        @assert length(stored_neighbor_indices) == n_stored_neighbors
-        nearest_stored_neighbor_indices = stored_neighbor_indices[partialsortperm(  # NOJET
-            view(distance_per_stored_neighbor, stored_neighbor_indices),
-            1:n_neighbors,
-        )]
-        neighbor_index_per_neighbor_per_metacell[:, metacell_index] .=
-            neighbor_index_per_stored_neighbor[nearest_stored_neighbor_indices]
-        distance_per_neighbor_per_metacell[:, metacell_index] .=
-            distance_per_stored_neighbor[nearest_stored_neighbor_indices]
+        neighbor_index_per_neighbor_per_metacell = Matrix{Int}(undef, n_neighbors, n_metacells)
+        distance_per_neighbor_per_metacell = Matrix{Float32}(undef, n_neighbors, n_metacells)
+        for metacell_index in 1:n_metacells
+            stored_neighbor_indices = nzrange(knn_distance_per_metacell_per_metacell, metacell_index)
+            @assert length(stored_neighbor_indices) == n_stored_neighbors
+            nearest_stored_neighbor_indices = stored_neighbor_indices[partialsortperm(
+                view(distance_per_stored_neighbor, stored_neighbor_indices),
+                1:n_neighbors,
+            )]
+            neighbor_index_per_neighbor_per_metacell[:, metacell_index] .=
+                neighbor_index_per_stored_neighbor[nearest_stored_neighbor_indices]
+            distance_per_neighbor_per_metacell[:, metacell_index] .=
+                distance_per_stored_neighbor[nearest_stored_neighbor_indices]
+        end
+
+        HeapKNNGraph(
+            1:n_metacells,
+            Euclidean(),
+            neighbor_index_per_neighbor_per_metacell,
+            distance_per_neighbor_per_metacell,
+        )
     end
-
-    return UMAP.NND.HeapKNNGraph(
-        1:n_metacells,
-        Euclidean(),
-        neighbor_index_per_neighbor_per_metacell,
-        distance_per_neighbor_per_metacell,
-    )
 end
 
 """
@@ -932,7 +935,7 @@ $(CONTRACT)
         vector_of_umap_v_per_metacell(CreatedOutput),
         vector_of_umap_w_per_metacell(CreatedOutput),
     ],
-) function compute_metacells_3d_umap!(  # UNTESTED
+) function compute_metacells_3d_umap!(  # NOT COMPILED
     daf::DafWriter;
     min_dist::AbstractFloat = 0.5,
     n_neighbors::Integer = 15,

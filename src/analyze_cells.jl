@@ -49,7 +49,7 @@ $(CONTRACT)
         matrix_of_UMIs_per_gene_per_cell(RequiredInput),
         vector_of_total_UMIs_per_cell(CreatedOutput),
     ],
-) function compute_vector_of_total_UMIs_per_cell!(  # UNTESTED
+) function compute_vector_of_total_UMIs_per_cell!(  # NOT COMPILED
     daf::DafWriter;
     overwrite::Bool = false,
 )::Nothing
