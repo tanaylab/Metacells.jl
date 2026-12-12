@@ -519,12 +519,12 @@ $(CONTRACT)
     stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
     stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
     stored_is_lateral_per_gene = get_vector(daf, "gene", "is_lateral")
+    projected_metacell_index_per_cell =
+        axis_indices(daf, "metacell", stored_projected_metacell_per_cell; allow_empty = true)
 
     @barrier begin
         projected_metacell_per_cell = plain_array(stored_projected_metacell_per_cell)
         metacell_per_cell = plain_array(stored_metacell_per_cell)
-        projected_metacell_index_per_cell =
-            axis_indices(daf, "metacell", projected_metacell_per_cell; allow_empty = true)
         own_block_index_per_cell =
             Int[metacell_index > 0 ? 1 : 0 for metacell_index in projected_metacell_index_per_cell]
         is_punctuated_per_cell = metacell_per_cell .== projected_metacell_per_cell

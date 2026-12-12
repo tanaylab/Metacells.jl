@@ -2,18 +2,14 @@
 # first case which needs it, so covering one may move a gap to a later case. The test fails if a case here stops
 # compiling, so it must then be removed.
 const KNOWN_COMPILE_GAPS = Set{String}([
-    "absorb_cells!.files",
     "compute_blocks_modules!.files",
     "compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block!.files",
     "compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block!.packed",
     "compute_matrix_of_correlation_between_base_neighborhood_cells_and_projected_metacells_per_gene_per_base_block!.files",
-    "compute_matrix_of_correlation_between_neighborhood_cells_and_projected_metacells_per_gene_per_projected_block!.files",
     "compute_matrix_of_linear_fraction_per_gene_per_metacell!.files",
-    "compute_matrix_of_rms_euclidean_skeleton_fold_distance_between_blocks!.files",
     "compute_matrix_of_UMIs_per_gene_per_block!.files",
     "compute_matrix_of_UMIs_per_gene_per_metacell!.files",
     "compute_metacells_blocks!.files",
-    "compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!.files",
     "compute_vector_of_correlation_between_cells_and_punctuated_metacells_per_gene!.packed",
     "compute_vector_of_total_UMIs_per_block!.files",
     "compute_vector_of_total_UMIs_per_metacell!.files",

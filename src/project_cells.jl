@@ -229,18 +229,20 @@ $(CONTRACT2)
     UMIs_per_query_gene_per_query_cell = get_sparse_matrix(query_daf, "gene", "cell", "UMIs")
     stored_name_per_metacell = axis_vector(atlas_daf, "metacell")
     stored_block_per_metacell = get_vector(atlas_daf, "metacell", "block")
+    n_query_cells = axis_length(query_daf, "cell")
+    own_metacell_index_and_modules_z_score_per_query_cell =
+        own_metacells_of_query_cells(; query_daf, atlas_daf, n_query_cells)
 
     @barrier begin
         is_excluded_per_query_cell = plain_array(stored_is_excluded_per_query_cell)
         total_UMIs_per_query_cell = plain_array(stored_total_UMIs_per_query_cell)
-        n_query_cells = length(is_excluded_per_query_cell)
         indices_of_included_query_cells = findall(.!is_excluded_per_query_cell)
         projected_metacell_index_per_query_cell = zeros(UInt32, n_query_cells)
         # An unprojected cell keeps the `Inf` (approved, and documented in the contract).
         projected_modules_z_score_per_query_cell = fill(Inf32, n_query_cells)
         is_deviant_per_query_cell = zeros(Bool, n_query_cells)
         own_metacell_index_per_query_cell, metacell_modules_z_score_per_query_cell =
-            own_metacells_of_query_cells(; query_daf, atlas_daf, n_query_cells)
+            own_metacell_index_and_modules_z_score_per_query_cell
 
         shifted_log_linear_fraction_per_block_per_pertinent_marker =
             projection_atlas.shifted_log_linear_fraction_per_block_per_pertinent_marker
@@ -390,18 +392,18 @@ function own_metacells_of_query_cells(;
         stored_metacell_per_query_cell = get_vector(query_daf, "cell", "metacell")  # UNTESTED
         stored_metacell_modules_z_score_per_query_cell = get_vector(query_daf, "cell", "metacell_modules_z_score")  # UNTESTED
         return (@barrier begin  # UNTESTED
-            own_metacell_index_per_query_cell =
+            own_metacell_index_per_query_cell =  # NOT COMPILED
                 axis_indices(
                     atlas_daf,
                     "metacell",
                     plain_array(stored_metacell_per_query_cell);
                     allow_empty = true,
                 )
-            metacell_modules_z_score_per_query_cell =
+            metacell_modules_z_score_per_query_cell =  # NOT COMPILED
                 plain_array(
                     stored_metacell_modules_z_score_per_query_cell,
                 )
-            (
+            (  # NOT COMPILED
                 own_metacell_index_per_query_cell,
                 metacell_modules_z_score_per_query_cell,
             )
@@ -1089,7 +1091,13 @@ $(CONTRACT2)
     stored_indices_of_included_query_cells = query_daf["@ cell [ ! is_excluded ] : index"]
     UMIs_per_gene_per_query_cell = get_sparse_matrix(query_daf, "gene", "cell", "UMIs")
     stored_total_UMIs_per_query_cell = get_vector(query_daf, "cell", "total_UMIs")
-    stored_projected_metacell_per_query_cell = get_vector(query_daf, "cell", "projected_metacell")
+    atlas_metacell_index_per_query_cell = axis_indices(
+        atlas_daf,
+        "metacell",
+        get_vector(query_daf, "cell", "projected_metacell");
+        allow_empty = true,
+        allow_missing = true,
+    )
     stored_UMIs_per_atlas_gene_per_atlas_metacell = get_matrix(atlas_daf, "gene", "metacell", "UMIs")
     stored_total_UMIs_per_atlas_metacell = get_vector(atlas_daf, "metacell", "total_UMIs")
 
@@ -1108,15 +1116,6 @@ $(CONTRACT2)
 
         indices_of_included_query_cells = stored_indices_of_included_query_cells.array
         total_UMIs_per_query_cell = plain_array(stored_total_UMIs_per_query_cell)
-
-        projected_metacell_per_query_cell = plain_array(stored_projected_metacell_per_query_cell)
-        atlas_metacell_index_per_query_cell = axis_indices(
-            atlas_daf,
-            "metacell",
-            projected_metacell_per_query_cell;
-            allow_empty = true,
-            allow_missing = true,
-        )
 
         UMIs_per_atlas_gene_per_atlas_metacell = stored_UMIs_per_atlas_gene_per_atlas_metacell.array
         total_UMIs_per_atlas_metacell = plain_array(stored_total_UMIs_per_atlas_metacell)
@@ -1159,14 +1158,14 @@ $(CONTRACT2)
 
         query_base_daf = query_daf
         if query_base_daf isa DataAxesFormats.Contracts.ContractDaf
-            query_base_daf = query_base_daf.daf
+            query_base_daf = query_base_daf.daf  # UNTESTED
         end
         atlas_base_daf = atlas_daf
         if atlas_base_daf isa DataAxesFormats.Contracts.ContractDaf
-            atlas_base_daf = atlas_base_daf.daf
+            atlas_base_daf = atlas_base_daf.daf  # UNTESTED
         end
         if query_base_daf === atlas_base_daf
-            qualifier = "self"
+            qualifier = "self"  # UNTESTED
         else
             qualifier = "common"
         end
@@ -1264,8 +1263,20 @@ $(CONTRACT2)
     stored_atlas_included_genes = get_query(atlas_daf, "@ gene [ is_marker ]")
     UMIs_per_gene_per_query_cell = get_sparse_matrix(query_daf, "gene", "cell", "UMIs")
     stored_total_UMIs_per_query_cell = get_vector(query_daf, "cell", "total_UMIs")
-    stored_projected_metacell_per_query_cell = get_vector(query_daf, "cell", "projected_metacell")
-    stored_projected_block_per_query_cell = get_vector(query_daf, "cell", "projected_block")
+    atlas_metacell_index_per_query_cell = axis_indices(
+        atlas_daf,
+        "metacell",
+        get_vector(query_daf, "cell", "projected_metacell");
+        allow_empty = true,
+        allow_missing = true,
+    )
+    atlas_block_index_per_query_cell = axis_indices(
+        atlas_daf,
+        "block",
+        get_vector(query_daf, "cell", "projected_block");
+        allow_empty = true,
+        allow_missing = true,
+    )
     stored_UMIs_per_atlas_gene_per_atlas_metacell = get_matrix(atlas_daf, "gene", "metacell", "UMIs")
     stored_total_UMIs_per_atlas_metacell = get_vector(atlas_daf, "metacell", "total_UMIs")
     stored_is_lateral_per_atlas_gene = get_vector(atlas_daf, "gene", "is_lateral")
@@ -1295,19 +1306,6 @@ $(CONTRACT2)
         indices_of_common_included_query_genes = axis_indices(query_daf, "gene", common_included_genes)
 
         total_UMIs_per_query_cell = plain_array(stored_total_UMIs_per_query_cell)
-
-        projected_metacell_per_query_cell = plain_array(stored_projected_metacell_per_query_cell)
-        atlas_metacell_index_per_query_cell = axis_indices(
-            atlas_daf,
-            "metacell",
-            projected_metacell_per_query_cell;
-            allow_empty = true,
-            allow_missing = true,
-        )
-
-        projected_block_per_query_cell = plain_array(stored_projected_block_per_query_cell)
-        atlas_block_index_per_query_cell =
-            axis_indices(atlas_daf, "block", projected_block_per_query_cell; allow_empty = true, allow_missing = true)
 
         UMIs_per_atlas_gene_per_atlas_metacell = stored_UMIs_per_atlas_gene_per_atlas_metacell.array
         total_UMIs_per_atlas_metacell = plain_array(stored_total_UMIs_per_atlas_metacell)
@@ -1353,23 +1351,26 @@ $(CONTRACT2)
             end
 
         else
-            is_in_bin_per_atlas_gene = plain_array(stored_bin_per_atlas_gene) .== bin
-            is_in_bin_per_common_included_gene = is_in_bin_per_atlas_gene[indices_of_common_included_atlas_genes]
-            @assert any(is_in_bin_per_common_included_gene)
-            @assert !all(is_in_bin_per_common_included_gene)
+            is_in_bin_per_atlas_gene = plain_array(stored_bin_per_atlas_gene) .== bin  # UNTESTED
+            is_in_bin_per_common_included_gene =  # UNTESTED
+                is_in_bin_per_atlas_gene[indices_of_common_included_atlas_genes]
+            @assert any(is_in_bin_per_common_included_gene)  # UNTESTED
+            @assert !all(is_in_bin_per_common_included_gene)  # UNTESTED
 
-            is_in_bin_pertinent_marker_per_common_included_gene =
+            is_in_bin_pertinent_marker_per_common_included_gene =  # UNTESTED
                 is_pertinent_marker_per_common_included_gene .& is_in_bin_per_common_included_gene
-            is_out_bin_pertinent_marker_per_common_included_gene =
+            is_out_bin_pertinent_marker_per_common_included_gene =  # UNTESTED
                 is_pertinent_marker_per_common_included_gene .& .!is_in_bin_per_common_included_gene
-            @assert any(is_in_bin_pertinent_marker_per_common_included_gene)
-            @assert any(is_out_bin_pertinent_marker_per_common_included_gene)
+            @assert any(is_in_bin_pertinent_marker_per_common_included_gene)  # UNTESTED
+            @assert any(is_out_bin_pertinent_marker_per_common_included_gene)  # UNTESTED
 
-            in_bin_mean_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)
-            out_bin_mean_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)
-            if is_neighborhood_marker_per_atlas_gene_per_atlas_block !== nothing
-                in_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)
-                out_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)
+            in_bin_mean_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)  # UNTESTED
+            out_bin_mean_pertinent_markers_correlation_per_atlas_block = zeros(Float32, n_atlas_blocks)  # UNTESTED
+            if is_neighborhood_marker_per_atlas_gene_per_atlas_block !== nothing  # UNTESTED
+                in_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block =  # UNTESTED
+                    zeros(Float32, n_atlas_blocks)
+                out_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block =  # UNTESTED
+                    zeros(Float32, n_atlas_blocks)
             end
         end
 
@@ -1404,18 +1405,18 @@ $(CONTRACT2)
 
         if mean_neighborhood_pertinent_markers_correlation_per_atlas_block === nothing &&
            in_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block === nothing
-            is_neighborhood_pertinent_marker_per_common_included_gene = nothing
-            is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
-            is_out_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
+            is_neighborhood_pertinent_marker_per_common_included_gene = nothing  # UNTESTED
+            is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing  # UNTESTED
+            is_out_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing  # UNTESTED
         else
             is_neighborhood_pertinent_marker_per_common_included_gene = BitVector(undef, n_common_included_genes)
             if in_bin_mean_neighborhood_pertinent_markers_correlation_per_atlas_block === nothing
                 is_in_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
                 is_out_bin_neighborhood_pertinent_marker_per_common_included_gene = nothing
             else
-                is_in_bin_neighborhood_pertinent_marker_per_common_included_gene =
+                is_in_bin_neighborhood_pertinent_marker_per_common_included_gene =  # UNTESTED
                     BitVector(undef, n_common_included_genes)
-                is_out_bin_neighborhood_pertinent_marker_per_common_included_gene =
+                is_out_bin_neighborhood_pertinent_marker_per_common_included_gene =  # UNTESTED
                     BitVector(undef, n_common_included_genes)
             end
         end
@@ -1462,14 +1463,14 @@ $(CONTRACT2)
                     end
 
                     if is_in_bin_neighborhood_pertinent_marker_per_common_included_gene !== nothing
-                        @. is_in_bin_neighborhood_pertinent_marker_per_common_included_gene =
+                        @. is_in_bin_neighborhood_pertinent_marker_per_common_included_gene =  # UNTESTED
                             is_neighborhood_pertinent_marker_per_common_included_gene &
                             is_in_bin_per_common_included_gene
-                        @. is_out_bin_neighborhood_pertinent_marker_per_common_included_gene =
+                        @. is_out_bin_neighborhood_pertinent_marker_per_common_included_gene =  # UNTESTED
                             is_neighborhood_pertinent_marker_per_common_included_gene &
                             !is_in_bin_per_common_included_gene
-                        @assert any(is_in_bin_neighborhood_pertinent_marker_per_common_included_gene)
-                        @assert any(is_out_bin_neighborhood_pertinent_marker_per_common_included_gene)
+                        @assert any(is_in_bin_neighborhood_pertinent_marker_per_common_included_gene)  # UNTESTED
+                        @assert any(is_out_bin_neighborhood_pertinent_marker_per_common_included_gene)  # UNTESTED
                     end
                 end
 
@@ -1532,14 +1533,14 @@ $(CONTRACT2)
         )
 
         if query_base_daf === atlas_base_daf
-            first_qualifier = "self"
-            projected_qualifier = " self"
+            first_qualifier = "self"  # UNTESTED
+            projected_qualifier = " self"  # UNTESTED
         else
             first_qualifier = "common"
             if bin === nothing
                 projected_qualifier = ""
             else
-                projected_qualifier = " cross"
+                projected_qualifier = " cross"  # UNTESTED
             end
         end
 

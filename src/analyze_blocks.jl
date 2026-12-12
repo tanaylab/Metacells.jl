@@ -2352,7 +2352,7 @@ function base_block_index_per_other_cell(base_daf::DafReader, other_daf::DafRead
     stored_base_block_index_per_base_cell = get_query(base_daf, "@ cell : metacell ?? 0 : block : index")  # UNTESTED
     base_cell_index_per_other_cell = axis_indices(base_daf, "cell", axis_vector(other_daf, "cell"))  # UNTESTED
     return @barrier begin  # UNTESTED
-        stored_base_block_index_per_base_cell.array[base_cell_index_per_other_cell]
+        stored_base_block_index_per_base_cell.array[base_cell_index_per_other_cell]  # NOT COMPILED
     end
 end
 
@@ -2513,13 +2513,13 @@ function log_base_neighborhood_correlation_means(;
                 "their $(metacells_qualifier) metacells: $(log_mean(all_mean_per_base_block))"
             ) _group = :mcs_results
         else
-            in_bin_mean_per_base_block = mean_over_relevant(is_pertinent_per_gene .& is_in_bin_per_gene)
-            out_bin_mean_per_base_block = mean_over_relevant(is_pertinent_per_gene .& .!is_in_bin_per_gene)
-            @debug (
+            in_bin_mean_per_base_block = mean_over_relevant(is_pertinent_per_gene .& is_in_bin_per_gene)  # UNTESTED
+            out_bin_mean_per_base_block = mean_over_relevant(is_pertinent_per_gene .& .!is_in_bin_per_gene)  # UNTESTED
+            @debug (  # UNTESTED
                 "Mean correlation of base neighborhood bin pertinent marker genes between base neighborhood cells " *
                 "and their $(metacells_qualifier) metacells: $(log_mean(in_bin_mean_per_base_block))"
             ) _group = :mcs_results
-            @debug (
+            @debug (  # UNTESTED
                 "Mean correlation of base neighborhood !bin pertinent marker genes between base neighborhood cells " *
                 "and their $(metacells_qualifier) metacells: $(log_mean(out_bin_mean_per_base_block))"
             ) _group = :mcs_results
@@ -2685,9 +2685,9 @@ $(CONTRACT2)
         if bin === nothing
             is_in_bin_per_gene = nothing
         else
-            is_in_bin_per_gene = plain_array(stored_bin_per_gene) .== bin
-            @assert any(is_in_bin_per_gene)
-            @assert !all(is_in_bin_per_gene)
+            is_in_bin_per_gene = plain_array(stored_bin_per_gene) .== bin  # UNTESTED
+            @assert any(is_in_bin_per_gene)  # UNTESTED
+            @assert !all(is_in_bin_per_gene)  # UNTESTED
         end
 
         log_base_neighborhood_correlation_means(;
@@ -3388,9 +3388,9 @@ $(CONTRACT2)
         if bin === nothing
             is_in_bin_per_gene = nothing
         else
-            is_in_bin_per_gene = plain_array(stored_bin_per_gene) .== bin
-            @assert any(is_in_bin_per_gene)
-            @assert !all(is_in_bin_per_gene)
+            is_in_bin_per_gene = plain_array(stored_bin_per_gene) .== bin  # UNTESTED
+            @assert any(is_in_bin_per_gene)  # UNTESTED
+            @assert !all(is_in_bin_per_gene)  # UNTESTED
         end
 
         log_base_neighborhood_correlation_means(;
@@ -3528,7 +3528,7 @@ $(CONTRACT2)
         # base axis).
         is_participating_per_cell = stored_metacell_index_per_cell .> 0
         if base_block_index_per_cell !== nothing
-            is_participating_per_cell = is_participating_per_cell .& (base_block_index_per_cell .> 0)
+            is_participating_per_cell = is_participating_per_cell .& (base_block_index_per_cell .> 0)  # UNTESTED
         end
         n_participating_cells = sum(is_participating_per_cell)
         n_punctuated_cells = sum(is_punctuated_per_cell .& is_participating_per_cell)
@@ -3567,9 +3567,9 @@ $(CONTRACT2)
         if bin === nothing
             is_in_bin_per_gene = nothing
         else
-            is_in_bin_per_gene = plain_array(stored_bin_per_gene) .== bin
-            @assert any(is_in_bin_per_gene)
-            @assert !all(is_in_bin_per_gene)
+            is_in_bin_per_gene = plain_array(stored_bin_per_gene) .== bin  # UNTESTED
+            @assert any(is_in_bin_per_gene)  # UNTESTED
+            @assert !all(is_in_bin_per_gene)  # UNTESTED
         end
 
         log_base_neighborhood_correlation_means(;

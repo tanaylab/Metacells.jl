@@ -269,11 +269,15 @@ $(CONTRACT2)
             redundant_pairs = Tuple{Float32, Int, Int}[]
             for (edge_index, max_fold) in enumerate(max_fold_per_edge)
                 if max_fold <= max_redundant_fold
-                    metacell_index = indices_of_focus_metacells[div(edge_index - 1, n_neighbors) + 1]
-                    neighbor_index = indices_of_focus_metacells[neighbor_position_per_edge[edge_index]]
+                    edge_metacell_index = indices_of_focus_metacells[div(edge_index - 1, n_neighbors) + 1]
+                    edge_neighbor_index = indices_of_focus_metacells[neighbor_position_per_edge[edge_index]]
                     push!(
                         redundant_pairs,
-                        (max_fold, min(metacell_index, neighbor_index), max(metacell_index, neighbor_index)),
+                        (
+                            max_fold,
+                            min(edge_metacell_index, edge_neighbor_index),
+                            max(edge_metacell_index, edge_neighbor_index),
+                        ),
                     )
                 end
             end

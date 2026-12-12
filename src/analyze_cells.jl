@@ -166,20 +166,20 @@ $(CONTRACT2)
     stored_metacell_per_focus_cell = get_vector(focus_daf, "cell", "metacell")
     full_cell_index_per_focus_cell = axis_indices(full_daf, "cell", axis_vector(focus_daf, "cell"))
     name_per_metacell = axis_vector(full_daf, "metacell")
+    projected_metacell_index_per_full_cell =
+        axis_indices(full_daf, "metacell", stored_projected_metacell_per_full_cell; allow_empty = true)
+    metacell_index_per_focus_cell =
+        axis_indices(full_daf, "metacell", stored_metacell_per_focus_cell; allow_empty = true)
 
     @barrier begin
         is_excluded_per_full_cell = densify(stored_is_excluded_per_full_cell.array)
         is_base_outlier_per_full_cell = densify(stored_is_base_outlier_per_full_cell.array)
         is_deviant_per_full_cell = densify(stored_is_deviant_per_full_cell.array)
-        projected_metacell_index_per_full_cell =
-            axis_indices(full_daf, "metacell", stored_projected_metacell_per_full_cell.array; allow_empty = true)
         is_projected_per_full_cell = projected_metacell_index_per_full_cell .> 0
         @assert !any(is_projected_per_full_cell .& is_excluded_per_full_cell) (
             "an excluded cell has a projected metacell"
         )
 
-        metacell_index_per_focus_cell =
-            axis_indices(full_daf, "metacell", stored_metacell_per_focus_cell.array; allow_empty = true)
         is_kept_per_focus_cell = metacell_index_per_focus_cell .> 0
         full_cell_index_per_kept_cell = full_cell_index_per_focus_cell[is_kept_per_focus_cell]
 
