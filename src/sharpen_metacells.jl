@@ -4106,10 +4106,17 @@ $(CONTRACT2)
     prev_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    @assert is_same_axis(other_daf, prev_daf, "cell") "the cells differ between `other_daf` and `prev_daf`"
+    @assert is_same_axis(; first_daf = other_daf, second_daf = prev_daf, first_axis = "cell") (
+        "the cells differ between `other_daf` and `prev_daf`"
+    )
 
     if has_axis(other_daf, "prev_block")
-        @assert is_same_axis(other_daf, prev_daf, "prev_block", "block")
+        @assert is_same_axis(;
+            first_daf = other_daf,
+            second_daf = prev_daf,
+            first_axis = "prev_block",
+            second_axis = "block",
+        )
     else
         copy_axis!(source = prev_daf, destination = other_daf, axis = "block", rename = "prev_block"; overwrite)
     end
@@ -4188,8 +4195,12 @@ $(CONTRACT2)
     prev_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    @assert is_same_axis(other_daf, prev_daf, "cell") "the cells differ between `other_daf` and `prev_daf`"
-    @assert is_same_axis(other_daf, prev_daf, "type") "the types differ between `other_daf` and `prev_daf`"
+    @assert is_same_axis(; first_daf = other_daf, second_daf = prev_daf, first_axis = "cell") (
+        "the cells differ between `other_daf` and `prev_daf`"
+    )
+    @assert is_same_axis(; first_daf = other_daf, second_daf = prev_daf, first_axis = "type") (
+        "the types differ between `other_daf` and `prev_daf`"
+    )
 
     n_types = axis_length(other_daf, "type")
 
@@ -4256,8 +4267,12 @@ $(CONTRACT2)
     prev_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    @assert is_same_axis(other_daf, prev_daf, "cell") "the cells differ between `other_daf` and `prev_daf`"
-    @assert is_same_axis(other_daf, prev_daf, "type") "the types differ between `other_daf` and `prev_daf`"
+    @assert is_same_axis(; first_daf = other_daf, second_daf = prev_daf, first_axis = "cell") (
+        "the cells differ between `other_daf` and `prev_daf`"
+    )
+    @assert is_same_axis(; first_daf = other_daf, second_daf = prev_daf, first_axis = "type") (
+        "the types differ between `other_daf` and `prev_daf`"
+    )
 
     n_types = axis_length(other_daf, "type")
 
@@ -4541,9 +4556,9 @@ function compute_global_flow_order_per_type(  # NOT COMPILED
 end
 
 """
-    compute_vector_of_global_flow_order_per_type!(
+    compute_vector_of_global_flow_order_per_type!(;
         final_daf::DafReader,
-        daf_per_round::AbstractVector{<:DafReader};
+        daf_per_round::AbstractVector{<:DafReader},
         output_daf::DafWriter,
         restarts::Integer = 20,
         rng::AbstractRNG = default_rng(),
@@ -4575,6 +4590,7 @@ $(CONTRACT1)
 $(CONTRACT2)
 """
 @logged :mcs_ops @computation Contract(;
+    name = "final_daf",
     axes = [type_axis(RequiredInput)],
     data = [
         matrix_of_n_cells_per_prev_block_type_per_block_type(RequiredInput),
@@ -4584,9 +4600,9 @@ $(CONTRACT2)
     name = "output_daf",
     axes = [type_axis(RequiredInput)],
     data = [vector_of_global_flow_order_per_type(CreatedOutput)],
-) function compute_vector_of_global_flow_order_per_type!(  # NOT COMPILED
+) function compute_vector_of_global_flow_order_per_type!(;  # NOT COMPILED
     final_daf::DafReader,
-    daf_per_round::AbstractVector{<:DafReader};
+    daf_per_round::AbstractVector{<:DafReader},
     output_daf::DafWriter,
     restarts::Integer = 20,
     rng::AbstractRNG = default_rng(),
@@ -4597,9 +4613,13 @@ $(CONTRACT2)
     @assert n_rounds > 0
 
     for round_daf in daf_per_round
-        @assert is_same_axis(round_daf, final_daf, "type") "the types differ between the round repositories"
+        @assert is_same_axis(; first_daf = round_daf, second_daf = final_daf, first_axis = "type") (
+            "the types differ between the round repositories"
+        )
     end
-    @assert is_same_axis(output_daf, final_daf, "type") "the types differ between the rounds and the output"
+    @assert is_same_axis(; first_daf = output_daf, second_daf = final_daf, first_axis = "type") (
+        "the types differ between the rounds and the output"
+    )
 
     # The order minimizes the total crossings over both the by-block and by-metacell type-flow matrices of each
     # transition, which (up to a constant factor) is the average of the two.

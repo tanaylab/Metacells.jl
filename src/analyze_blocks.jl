@@ -2345,8 +2345,8 @@ end
 # repositories share the cell axis (the kernel then reads the base blocks positionally, which is cheaper); otherwise
 # maps each of the other repository's cells to its base block by name (the other cells being a subset of the base
 # cells).
-function base_block_index_per_other_cell(base_daf::DafReader, other_daf::DafReader)::Maybe{Vector{<:Integer}}
-    if is_same_axis(base_daf, other_daf, "cell")
+function base_block_index_per_other_cell(; base_daf::DafReader, other_daf::DafReader)::Maybe{Vector{<:Integer}}
+    if is_same_axis(; first_daf = base_daf, second_daf = other_daf, first_axis = "cell")
         return nothing
     end
     stored_base_block_index_per_base_cell = get_query(base_daf, "@ cell : metacell ?? 0 : block : index")  # UNTESTED
@@ -2629,17 +2629,22 @@ $(CONTRACT2)
     @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
 
-    @assert is_same_axis(base_daf, other_daf, "gene")
+    @assert is_same_axis(; first_daf = base_daf, second_daf = other_daf, first_axis = "gene")
 
     if has_axis(other_daf, "base_block")
-        @assert is_same_axis(other_daf, base_daf, "base_block", "block")  # UNTESTED
+        @assert is_same_axis(;  # UNTESTED
+            first_daf = other_daf,
+            second_daf = base_daf,
+            first_axis = "base_block",
+            second_axis = "block",
+        )
     else
         copy_axis!(source = base_daf, destination = other_daf, axis = "block", rename = "base_block"; overwrite)
     end
 
     # The other repository's cells may be a subset of the base repository's (cross validation scores a model built on a
     # subset of the cells). When the axes match, score positionally; otherwise map each cell to its base block by name.
-    base_block_index_per_cell = base_block_index_per_other_cell(base_daf, other_daf)
+    base_block_index_per_cell = base_block_index_per_other_cell(; base_daf, other_daf)
 
     stored_metacell_index_per_cell = get_query(other_daf, "@ cell : metacell ?? 0 : index")
     stored_total_UMIs_per_cell = get_vector(other_daf, "cell", "total_UMIs")
@@ -2752,8 +2757,13 @@ $(CONTRACT2)
     base_daf::DafReader,
     overwrite::Bool = false,
 )::Nothing
-    @assert is_same_axis(base_daf, other_daf, "gene")
-    @assert is_same_axis(base_daf, other_daf, "block", "base_block")
+    @assert is_same_axis(; first_daf = base_daf, second_daf = other_daf, first_axis = "gene")
+    @assert is_same_axis(;
+        first_daf = base_daf,
+        second_daf = other_daf,
+        first_axis = "block",
+        second_axis = "base_block",
+    )
 
     n_base_blocks = axis_length(base_daf, "block")
 
@@ -2934,8 +2944,13 @@ $(CONTRACT2)
     overwrite::Bool = false,
 )::Nothing
     @assert min_changed_correlation > 0
-    @assert is_same_axis(base_daf, other_daf, "gene")
-    @assert is_same_axis(base_daf, other_daf, "block", "base_block")
+    @assert is_same_axis(; first_daf = base_daf, second_daf = other_daf, first_axis = "gene")
+    @assert is_same_axis(;
+        first_daf = base_daf,
+        second_daf = other_daf,
+        first_axis = "block",
+        second_axis = "base_block",
+    )
 
     n_genes = axis_length(base_daf, "gene")
     stored_indices_of_regulator_genes = get_query(base_daf, "@ gene [ is_regulator ] : index")
@@ -2960,7 +2975,7 @@ $(CONTRACT2)
 
         module_index_per_block_per_gene, regulator_positions_per_module_per_block =
             block_module_members(other_daf, regulator_position_per_gene)
-        cells_of_base_blocks = base_neighborhood_cells_of_base_blocks(base_daf, other_daf)
+        cells_of_base_blocks = base_neighborhood_cells_of_base_blocks(; base_daf, other_daf)
 
         # Everything here holds the genes in its columns, since the loop below walks the base blocks, the blocks and the
         # regulators of one gene at a time, and a column of them is contiguous where a row of them is a stride apart.
@@ -3130,7 +3145,7 @@ end
 # A cell counts when it has a metacell in both repositories, and it counts for every base block whose neighborhood
 # holds the base block the cell is in - so the neighborhoods overlapping means a cell counts for several of them, as it
 # does for the correlation these numbers accompany.
-function base_neighborhood_cells_of_base_blocks(  # NOT COMPILED
+function base_neighborhood_cells_of_base_blocks(;  # NOT COMPILED
     base_daf::DafReader,
     other_daf::DafReader,
 )::BaseNeighborhoodCells
@@ -3323,17 +3338,22 @@ $(CONTRACT2)
     @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
 
-    @assert is_same_axis(base_daf, other_daf, "gene")
+    @assert is_same_axis(; first_daf = base_daf, second_daf = other_daf, first_axis = "gene")
 
     if has_axis(other_daf, "base_block")
-        @assert is_same_axis(other_daf, base_daf, "base_block", "block")  # UNTESTED
+        @assert is_same_axis(;  # UNTESTED
+            first_daf = other_daf,
+            second_daf = base_daf,
+            first_axis = "base_block",
+            second_axis = "block",
+        )
     else
         copy_axis!(source = base_daf, destination = other_daf, axis = "block", rename = "base_block"; overwrite)
     end
 
     # The other repository's cells may be a subset of the base repository's; map each cell to its base block by name
     # when the axes differ (otherwise score positionally).
-    base_block_index_per_cell = base_block_index_per_other_cell(base_daf, other_daf)
+    base_block_index_per_cell = base_block_index_per_other_cell(; base_daf, other_daf)
 
     # Each cell's projected metacell (never a metacell it was a member of, so the metacell is not punctuated below).
     stored_projected_metacell_name_per_cell = get_vector(other_daf, "cell", "projected_metacell")
@@ -3479,17 +3499,22 @@ $(CONTRACT2)
     @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
 
-    @assert is_same_axis(base_daf, other_daf, "gene")
+    @assert is_same_axis(; first_daf = base_daf, second_daf = other_daf, first_axis = "gene")
 
     if has_axis(other_daf, "base_block")
-        @assert is_same_axis(other_daf, base_daf, "base_block", "block")  # UNTESTED
+        @assert is_same_axis(;  # UNTESTED
+            first_daf = other_daf,
+            second_daf = base_daf,
+            first_axis = "base_block",
+            second_axis = "block",
+        )
     else
         copy_axis!(source = base_daf, destination = other_daf, axis = "block", rename = "base_block"; overwrite)
     end
 
     # The other repository's cells may be a subset of the base repository's; map each cell to its base block by name
     # when the axes differ (otherwise score positionally).
-    base_block_index_per_cell = base_block_index_per_other_cell(base_daf, other_daf)
+    base_block_index_per_cell = base_block_index_per_other_cell(; base_daf, other_daf)
 
     # Each cell is correlated against its projected metacell; leave-one-out is applied only where that metacell is the
     # cell's own (a member of it), so held-out cells - projected onto a metacell they were never part of - are not

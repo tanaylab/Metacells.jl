@@ -588,18 +588,18 @@ function round_prefix(base_prefix::AbstractString, sharpening_round::Integer)::S
     letters = Vector{Char}(undef, n_letters)
     for position in n_letters:-1:1
         letters[position] = base_letter + remaining % PREFIX_LETTERS
-        remaining ÷= PREFIX_LETTERS
+        remaining = div(remaining, PREFIX_LETTERS)
     end
     return String(letters)
 end
 
 """
-    mutable struct SharpeningRounds ... end
+    @kwdef mutable struct SharpeningRounds ... end
 
 The sharpening rounds, as returned by [`sharpening_rounds`](@ref). Iterating on it gives a [`SharpeningRound`](@ref)
 for each round in turn. Each must be [`run!`](@ref) before the next one is taken.
 """
-mutable struct SharpeningRounds
+@kwdef mutable struct SharpeningRounds
     base_daf::DafReader
     score_daf::DafReader
     directory::AbstractString
@@ -613,7 +613,7 @@ mutable struct SharpeningRounds
 end
 
 """
-    struct SharpeningRound
+    @kwdef struct SharpeningRound
         index::Int
         previous_daf::DafReader
         base_daf::DafReader
@@ -633,7 +633,7 @@ from). The `metacells_prefix` and the `blocks_prefix` are this round's prefixes.
 
 Running the round using [`run!`](@ref) uses all of these. Any of the parameters can be overridden when calling it.
 """
-struct SharpeningRound
+@kwdef struct SharpeningRound
     index::Int
     previous_daf::DafReader
     base_daf::DafReader
@@ -693,7 +693,7 @@ prefix can never be mistaken for a metacells prefix.
     @assert distance >= PREFIX_LETTERS (
         "overlapping metacells prefix: $(metacells_prefix) and blocks prefix: $(blocks_prefix)"
     )
-    return SharpeningRounds(
+    return SharpeningRounds(;
         base_daf,
         score_daf,
         directory,
@@ -702,8 +702,8 @@ prefix can never be mistaken for a metacells prefix.
         module_status,
         rng,
         overwrite,
-        initial_daf,
-        0,
+        previous_daf = initial_daf,
+        n_run_rounds = 0,
     )
 end
 
@@ -713,17 +713,17 @@ Base.eltype(::Type{SharpeningRounds}) = SharpeningRound
 
 function Base.iterate(rounds::SharpeningRounds, index::Int = 1)::Tuple{SharpeningRound, Int}
     @assert rounds.n_run_rounds == index - 1 "the sharpening round: $(index - 1) was not run"
-    sharpening_round = SharpeningRound(
+    sharpening_round = SharpeningRound(;
         index,
-        rounds.previous_daf,
-        rounds.base_daf,
-        rounds.score_daf,
-        rounds.directory,
-        round_prefix(rounds.metacells_prefix, index),
-        round_prefix(rounds.blocks_prefix, index),
-        rounds.module_status,
-        rounds.rng,
-        rounds.overwrite,
+        previous_daf = rounds.previous_daf,
+        base_daf = rounds.base_daf,
+        score_daf = rounds.score_daf,
+        directory = rounds.directory,
+        metacells_prefix = round_prefix(rounds.metacells_prefix, index),
+        blocks_prefix = round_prefix(rounds.blocks_prefix, index),
+        module_status = rounds.module_status,
+        rng = rounds.rng,
+        overwrite = rounds.overwrite,
         rounds,
     )
     return (sharpening_round, index + 1)

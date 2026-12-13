@@ -1240,7 +1240,12 @@ $(CONTRACT2)
     @assert min_neighborhood_query_cells > 1
 
     if has_axis(query_daf, "projected_block")
-        @assert is_same_axis(atlas_daf, query_daf, "block", "projected_block")  # UNTESTED
+        @assert is_same_axis(;  # UNTESTED
+            first_daf = atlas_daf,
+            second_daf = query_daf,
+            first_axis = "block",
+            second_axis = "projected_block",
+        )
     else
         copy_axis!(source = atlas_daf, destination = query_daf, axis = "block", rename = "projected_block"; overwrite)
     end

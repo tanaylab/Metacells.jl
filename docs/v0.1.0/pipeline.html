@@ -2084,7 +2084,7 @@ end
 <section>
 <div>
 <pre>
-<code class="language-julia hljs">mutable struct SharpeningRounds ... end
+<code class="language-julia hljs">@kwdef mutable struct SharpeningRounds ... end
 </code>
 </pre>
 <p>The sharpening rounds, as returned by 
@@ -2118,7 +2118,7 @@ end
 <section>
 <div>
 <pre>
-<code class="language-julia hljs">struct SharpeningRound
+<code class="language-julia hljs">@kwdef struct SharpeningRound
     index::Int
     previous_daf::DafReader
     base_daf::DafReader

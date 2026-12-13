@@ -992,10 +992,10 @@ $(CONTRACT2)
         )
 
         if base_daf !== nothing
-            delta_per_marker, improved_per_marker, degraded_per_marker = correlation_change_per_marker(
+            delta_per_marker, improved_per_marker, degraded_per_marker = correlation_change_per_marker(;
                 daf,
                 base_daf,
-                "correlation_between_base_neighborhood_cells_and_punctuated_metacells",
+                property_name = "correlation_between_base_neighborhood_cells_and_punctuated_metacells",
                 indices_of_markers,
             )
             data_frame[!, "delta"] = delta_per_marker
@@ -1140,7 +1140,7 @@ end
 # For a base-neighborhood correlation matrix (gene X base_block), the per-marker mean change from the round-0 `base_daf`
 # and the fraction of the base blocks in which the gene significantly improved (by at least `0.05`) or degraded, over
 # the base blocks where the gene is scored (has a non-zero correlation) at round 0.
-function correlation_change_per_marker(
+function correlation_change_per_marker(;
     daf::DafReader,
     base_daf::DafReader,
     property_name::AbstractString,
@@ -1290,10 +1290,10 @@ $(CONTRACT2)
 
         change_per_marker = nothing
         if base_daf !== nothing
-            change_per_marker = correlation_change_per_marker(
+            change_per_marker = correlation_change_per_marker(;
                 daf,
                 base_daf,
-                "correlation_between_base_neighborhood_cells_and_punctuated_metacells",
+                property_name = "correlation_between_base_neighborhood_cells_and_punctuated_metacells",
                 indices_of_markers,
             )
         end

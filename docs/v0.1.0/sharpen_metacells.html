@@ -947,9 +947,9 @@
 <section>
 <div>
 <pre>
-<code class="language-julia hljs">compute_vector_of_global_flow_order_per_type!(
+<code class="language-julia hljs">compute_vector_of_global_flow_order_per_type!(;
     final_daf::DafReader,
-    daf_per_round::AbstractVector{&lt;:DafReader};
+    daf_per_round::AbstractVector{&lt;:DafReader},
     output_daf::DafWriter,
     restarts::Integer = 20,
     rng::AbstractRNG = default_rng(),

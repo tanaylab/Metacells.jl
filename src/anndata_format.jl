@@ -229,13 +229,13 @@ Per-cell:
     copy_axis!(; destination = daf, source = cells_daf, axis = "cell", overwrite, insist)
     copy_axis!(; destination = daf, source = cells_daf, axis = "gene", overwrite, insist)
 
-    import_scalars_data(daf, cells_daf; copy_data, overwrite, insist)
+    import_scalars_data(; destination = daf, source = cells_daf, copy_data, overwrite, insist)
 
-    import_vectors_data(
-        daf,
-        cells_daf,
-        "gene",
-        GENE_VECTORS_DATA;
+    import_vectors_data(;
+        destination = daf,
+        source = cells_daf,
+        axis = "gene",
+        base_copy_data = GENE_VECTORS_DATA,
         copy_data,
         bestify,
         min_sparse_saving_fraction,
@@ -243,11 +243,11 @@ Per-cell:
         insist,
         packed,
     )
-    import_vectors_data(
-        daf,
-        cells_daf,
-        "cell",
-        CELL_VECTORS_DATA;
+    import_vectors_data(;
+        destination = daf,
+        source = cells_daf,
+        axis = "cell",
+        base_copy_data = CELL_VECTORS_DATA,
         copy_data,
         bestify,
         min_sparse_saving_fraction,
@@ -256,12 +256,12 @@ Per-cell:
         packed,
     )
 
-    import_matrices_data(
-        daf,
-        cells_daf,
-        "cell",
-        "gene",
-        CELL_MATRICES_DATA;
+    import_matrices_data(;
+        destination = daf,
+        source = cells_daf,
+        rows_axis = "cell",
+        columns_axis = "gene",
+        base_copy_data = CELL_MATRICES_DATA,
         copy_data,
         bestify,
         min_sparse_saving_fraction,
@@ -269,12 +269,12 @@ Per-cell:
         insist,
         packed,
     )
-    import_matrices_data(
-        daf,
-        cells_daf,
-        "gene",
-        "cell",
-        CELL_MATRICES_DATA;
+    import_matrices_data(;
+        destination = daf,
+        source = cells_daf,
+        rows_axis = "gene",
+        columns_axis = "cell",
+        base_copy_data = CELL_MATRICES_DATA,
         copy_data,
         bestify,
         min_sparse_saving_fraction,
@@ -366,13 +366,13 @@ Per-metacell-per-metacell:
 
     copy_metacells_of_cells(daf, cells_h5ad; bestify, overwrite, insist, packed)
 
-    import_scalars_data(daf, metacells_daf; copy_data, overwrite, insist)
+    import_scalars_data(; destination = daf, source = metacells_daf, copy_data, overwrite, insist)
 
-    import_vectors_data(
-        daf,
-        metacells_daf,
-        "gene",
-        GENE_VECTORS_DATA;
+    import_vectors_data(;
+        destination = daf,
+        source = metacells_daf,
+        axis = "gene",
+        base_copy_data = GENE_VECTORS_DATA,
         copy_data,
         bestify,
         min_sparse_saving_fraction,
@@ -380,38 +380,11 @@ Per-metacell-per-metacell:
         insist,
         packed,
     )
-    import_vectors_data(
-        daf,
-        metacells_daf,
-        "metacell",
-        METACELL_VECTORS_DATA;
-        copy_data,
-        bestify,
-        min_sparse_saving_fraction,
-        overwrite,
-        insist,
-        packed,
-    )
-
-    import_matrices_data(
-        daf,
-        metacells_daf,
-        "metacell",
-        "gene",
-        METACELL_MATRICES_DATA;
-        copy_data,
-        bestify,
-        min_sparse_saving_fraction,
-        overwrite,
-        insist,
-        packed,
-    )
-    import_matrices_data(
-        daf,
-        metacells_daf,
-        "gene",
-        "metacell",
-        METACELL_MATRICES_DATA;
+    import_vectors_data(;
+        destination = daf,
+        source = metacells_daf,
+        axis = "metacell",
+        base_copy_data = METACELL_VECTORS_DATA,
         copy_data,
         bestify,
         min_sparse_saving_fraction,
@@ -420,12 +393,39 @@ Per-metacell-per-metacell:
         packed,
     )
 
-    import_matrices_data(
-        daf,
-        metacells_daf,
-        "metacell",
-        "metacell",
-        METACELL_SQUARE_DATA;
+    import_matrices_data(;
+        destination = daf,
+        source = metacells_daf,
+        rows_axis = "metacell",
+        columns_axis = "gene",
+        base_copy_data = METACELL_MATRICES_DATA,
+        copy_data,
+        bestify,
+        min_sparse_saving_fraction,
+        overwrite,
+        insist,
+        packed,
+    )
+    import_matrices_data(;
+        destination = daf,
+        source = metacells_daf,
+        rows_axis = "gene",
+        columns_axis = "metacell",
+        base_copy_data = METACELL_MATRICES_DATA,
+        copy_data,
+        bestify,
+        min_sparse_saving_fraction,
+        overwrite,
+        insist,
+        packed,
+    )
+
+    import_matrices_data(;
+        destination = daf,
+        source = metacells_daf,
+        rows_axis = "metacell",
+        columns_axis = "metacell",
+        base_copy_data = METACELL_SQUARE_DATA,
         copy_data,
         bestify,
         min_sparse_saving_fraction,
@@ -577,9 +577,9 @@ Nothing is written until all of the above has been verified, so a rejected file 
     return nothing
 end
 
-function import_scalars_data(
-    daf::DafWriter,
-    source::DafReader;
+function import_scalars_data(;
+    destination::DafWriter,
+    source::DafReader,
     copy_data::Maybe{CopyAnnData},
     overwrite::Bool,
     insist::Bool,
@@ -605,16 +605,16 @@ function import_scalars_data(
         end
 
         @debug "copy scalar: $(scalar_name) to: $(rename)" _group = :mcs_details
-        copy_scalar!(; destination = daf, source, name = scalar_name, rename, overwrite, insist)  # NOJET
+        copy_scalar!(; destination, source, name = scalar_name, rename, overwrite, insist)  # NOJET
     end
     return nothing
 end
 
-function import_vectors_data(
-    daf::DafWriter,
+function import_vectors_data(;
+    destination::DafWriter,
     source::DafReader,
     axis::AbstractString,
-    base_copy_data::BaseCopyAnnData;
+    base_copy_data::BaseCopyAnnData,
     copy_data::Maybe{CopyAnnData},
     bestify::Bool,
     min_sparse_saving_fraction::AbstractFloat,
@@ -668,7 +668,7 @@ function import_vectors_data(
             rename = vector_name
         end
 
-        if !overwrite && !insist && has_vector(daf, axis, rename)
+        if !overwrite && !insist && has_vector(destination, axis, rename)
             @debug "skip existing $(axis) vector: $(vector_name)" _group = :mcs_details
             continue
         end
@@ -695,7 +695,7 @@ function import_vectors_data(
         end
 
         copy_vector!(;  # NOJET
-            destination = daf,
+            destination,
             source,
             axis,
             name = vector_name,
@@ -713,12 +713,12 @@ function import_vectors_data(
     return nothing
 end
 
-function import_matrices_data(
-    daf::DafWriter,
+function import_matrices_data(;
+    destination::DafWriter,
     source::DafReader,
     rows_axis::AbstractString,
     columns_axis::AbstractString,
-    base_copy_data::BaseCopyAnnData;
+    base_copy_data::BaseCopyAnnData,
     copy_data::Maybe{CopyAnnData},
     bestify::Bool,
     min_sparse_saving_fraction::AbstractFloat,
@@ -759,7 +759,7 @@ function import_matrices_data(
 
         relayout = !has_matrix(source, columns_axis, rows_axis, matrix_name; relayout = false)
 
-        if !overwrite && !insist && has_matrix(daf, rows_axis, columns_axis, rename; relayout)
+        if !overwrite && !insist && has_matrix(destination, rows_axis, columns_axis, rename; relayout)
             @debug (
                 "skip existing $(rows_axis)-$(columns_axis) matrix: $(matrix_name) ($(relayout ? "" : "!")relayout)"
             ) _group = :mcs_details
@@ -783,7 +783,7 @@ function import_matrices_data(
         end
 
         copy_matrix!(;  # NOJET
-            destination = daf,
+            destination,
             source,
             rows_axis,
             columns_axis,

@@ -321,7 +321,7 @@ $(CONTRACT2)
         add_axis!(focus_daf, "cell", stored_name_per_cell[is_focus_per_cell]; overwrite)
     end
     if has_axis(focus_daf, "gene")
-        @assert is_same_axis(focus_daf, full_daf, "gene")
+        @assert is_same_axis(; first_daf = focus_daf, second_daf = full_daf, first_axis = "gene")
     else
         add_axis!(focus_daf, "gene", axis_vector(full_daf, "gene"))
     end
