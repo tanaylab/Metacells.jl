@@ -76,7 +76,7 @@ nested_test("project_cells") do
                 hcat(PASSING_MODULE_UMIS, PASSING_MODULE_UMIS, PASSING_MODULE_UMIS, PASSING_MODULE_UMIS),
             )
             @test metacell_index == 1
-            @test distance ≈ 0 atol = 1e-3
+            @test isapprox(distance, 0; atol = 1e-3)
             @test !is_deviant
         end
 
@@ -85,7 +85,7 @@ nested_test("project_cells") do
                 hcat(DEVIANT_MODULE_UMIS, PASSING_MODULE_UMIS, PASSING_MODULE_UMIS, PASSING_MODULE_UMIS),
             )
             @test metacell_index == 2
-            @test distance ≈ 1 atol = 1e-3
+            @test isapprox(distance, 1; atol = 1e-3)
             @test !is_deviant
         end
 
@@ -95,7 +95,7 @@ nested_test("project_cells") do
                 mean_euclidean_modules_cells_distance_per_metacell = Float32[-10, 0, 0, 0],
             )
             @test metacell_index == 2
-            @test distance ≈ 1 atol = 1e-3
+            @test isapprox(distance, 1; atol = 1e-3)
             @test !is_deviant
         end
 
@@ -106,7 +106,7 @@ nested_test("project_cells") do
                 distance_per_metacell_per_block = [Float32[2, 3, 0, 1], Float32[0, 3, 1, 2]],
             )
             @test metacell_index == 3
-            @test distance ≈ 1 atol = 1e-3
+            @test isapprox(distance, 1; atol = 1e-3)
             @test !is_deviant
         end
 
@@ -117,7 +117,7 @@ nested_test("project_cells") do
                 distance_per_metacell_per_block = [Float32[0, 2, 1, 3], Float32[2, 3, 0, 1]],
             )
             @test metacell_index == 3
-            @test distance ≈ 0 atol = 1e-3
+            @test isapprox(distance, 0; atol = 1e-3)
             @test !is_deviant
         end
 
@@ -127,7 +127,7 @@ nested_test("project_cells") do
                 hcat(DEVIANT_MODULE_UMIS, DEVIANT_MODULE_UMIS, PASSING_MODULE_UMIS, PASSING_MODULE_UMIS),
             )
             @test metacell_index == 1
-            @test distance ≈ 0 atol = 1e-3
+            @test isapprox(distance, 0; atol = 1e-3)
             @test is_deviant
         end
 
@@ -138,7 +138,7 @@ nested_test("project_cells") do
                 distance_per_metacell_per_block = [Float32[0, 2, 1, 3], Float32[2, 3, 0, 1]],
             )
             @test metacell_index == 1
-            @test distance ≈ 0 atol = 1e-3
+            @test isapprox(distance, 0; atol = 1e-3)
             @test is_deviant
         end
 
@@ -150,7 +150,7 @@ nested_test("project_cells") do
                 indices_of_candidate_metacells_per_block = [[1, 2, 3, 4], [1, 2, 3]],
             )
             @test metacell_index == 3
-            @test distance ≈ 0 atol = 1e-3
+            @test isapprox(distance, 0; atol = 1e-3)
             @test is_deviant
         end
 
@@ -175,7 +175,7 @@ nested_test("project_cells") do
                     own_metacell_index = 1,
                 )
                 @test metacell_index == 2
-                @test distance ≈ 1 atol = 1e-3
+                @test isapprox(distance, 1; atol = 1e-3)
                 @test !is_deviant
             end
         end

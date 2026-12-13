@@ -1,4 +1,4 @@
-# Six metacells in two blocks, with their linear fractions stored as a dense `Float32` metacell × gene matrix, so the
+# Six metacells in two blocks, with their linear fractions stored as a dense `Float32` metacell by gene matrix, so the
 # query of the skeletons' fractions is a plain matrix, which `densify` returns itself.
 function dense_skeleton_fractions_daf()::MemoryDaf
     daf = MemoryDaf(; name = "skeleton!")

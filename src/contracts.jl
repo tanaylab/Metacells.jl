@@ -2,7 +2,7 @@
 Functions for defining a `Contract` for a metacells `Daf` data set `@computation`. This also serves as a vocabulary
 describing the data we keep when doing metacells based analysis, which is a solid basis for understanding what is going
 on. As Fred Brooks said: "Show me your flowcharts and conceal your tables, and I shall continue to be mystified. Show me
-your tables, and I won’t usually need your flowcharts; they’ll be obvious.".
+your tables, and I won't usually need your flowcharts; they'll be obvious.".
 
 We often look at the log base 2 of the gene expression level. We use a regularization factor of 1e-5 to avoid a log of
 zero. This means the minimal log value is -16.6 and the maximal value for a well-behaved gene (~0.1% of the total UMIs

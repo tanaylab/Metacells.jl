@@ -67,8 +67,8 @@ nested_test("analyze_modules") do
                     module_UMIs = sum(Float64.(UMIs_per_gene_per_cell[module_genes, cell_index]))
                     push!(fractions, module_UMIs / total_UMIs_per_cell[cell_index])
                 end
-                @test mean_per_module_per_block[module_index, block_index] ≈ mean(fractions)
-                @test std_per_module_per_block[module_index, block_index] ≈ std(fractions)
+                @test isapprox(mean_per_module_per_block[module_index, block_index], mean(fractions))
+                @test isapprox(std_per_module_per_block[module_index, block_index], std(fractions))
             end
         end
     end

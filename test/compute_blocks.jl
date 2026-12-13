@@ -30,14 +30,16 @@ nested_test("compute_blocks") do
             fraction = Float64(linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index])
             total = Float64(total_UMIs_per_metacell[metacell_index])
             confidence = confidence_stds * max(sqrt(fraction * total), min_confidence_UMIs) / total
-            @test confidence_intervals.low_log_linear_fraction_per_skeleton_per_metacell[
-                skeleton_index,
-                metacell_index,
-            ] ≈ log2(max(fraction - confidence, 0.0) + gene_fraction_regularization) rtol = 1e-6
-            @test confidence_intervals.high_log_linear_fraction_per_skeleton_per_metacell[
-                skeleton_index,
-                metacell_index,
-            ] ≈ log2(fraction + confidence + gene_fraction_regularization) rtol = 1e-6
+            @test isapprox(
+                confidence_intervals.low_log_linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index],
+                log2(max(fraction - confidence, 0.0) + gene_fraction_regularization);
+                rtol = 1e-6,
+            )
+            @test isapprox(
+                confidence_intervals.high_log_linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index],
+                log2(fraction + confidence + gene_fraction_regularization);
+                rtol = 1e-6,
+            )
         end
     end
 end

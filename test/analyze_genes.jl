@@ -56,8 +56,8 @@ nested_test("analyze_genes") do
         @test data_frame[1, "pert_imp_f"] == 1
         @test data_frame[1, "lat_deg_f"] == 1
         @test data_frame[1, "pert_deg_f"] == 0
-        @test data_frame[1, "lat_delta"] ≈ -0.1
-        @test data_frame[1, "pert_delta"] ≈ 0.2
+        @test isapprox(data_frame[1, "lat_delta"], -0.1)
+        @test isapprox(data_frame[1, "pert_delta"], 0.2)
     end
 
     nested_test("rank_variables") do

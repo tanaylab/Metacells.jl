@@ -66,10 +66,10 @@ const PUNCTUATED_PANEL_WIDTH = 64
 # How many times the rounding error of a squared distance a variance of distances must exceed to count as nonzero.
 const PUNCTUATED_VARIANCE_ROUNDING_FACTOR = 1e3
 
-# A `variance` of distances, floored at their rounding error (`PUNCTUATED_VARIANCE_ROUNDING_FACTOR` times `ε` times the
-# `max_squared_distance`, which includes the distance of the point being scored). A z score divided by its square root
-# is then about 0 for a difference that is only rounding, and large but finite for a real one. It is zero only if all
-# the distances are zero, that is, all the points are identical.
+# A `variance` of distances, floored at their rounding error (`PUNCTUATED_VARIANCE_ROUNDING_FACTOR` times `eps` times
+# the `max_squared_distance`, which includes the distance of the point being scored). A z score divided by its square
+# root is then about 0 for a difference that is only rounding, and large but finite for a real one. It is zero only if
+# all the distances are zero, that is, all the points are identical.
 function floored_distance_variance(variance::Real, max_squared_distance::Real)::Float64
     return max(Float64(variance), PUNCTUATED_VARIANCE_ROUNDING_FACTOR * eps(Float64) * Float64(max_squared_distance))
 end
@@ -1384,12 +1384,12 @@ end
 # `floored_distance_variance`). Return the squared distance of each point from the center of all the points, which is
 # valid until the next call with the same `buffers`.
 #
-# Removing point `i` from a group of `n` points moves the center by `-(xᵢ - c) / (n - 1)`, so point `i`'s distance from
+# Removing point `i` from a group of `n` points moves the center by `-(x_i - c) / (n - 1)`, so point `i`'s distance from
 # it is `n / (n - 1)` times its distance from `c`, and another point `j`'s squared distance from it is
-# `dⱼ² + 2 (xⱼ - c)·(xᵢ - c) / (n - 1) + dᵢ² / (n - 1)²`. The dot products are the Gram matrix of the offsets from `c`,
-# computed a panel of columns at a time, so the whole group takes `O(n² × n_dims)`. This sum cancels: a squared distance
-# that should be zero is left with a rounding error of up to about `ε` times the largest squared offset, which is why
-# the variance is floored at `PUNCTUATED_VARIANCE_ROUNDING_FACTOR` times that.
+# `d_j^2 + 2 dot(x_j - c, x_i - c) / (n - 1) + d_i^2 / (n - 1)^2`. The dot products are the Gram matrix of the offsets
+# from `c`, computed a panel of columns at a time, so the whole group takes `O(n^2 * n_dims)`. This sum cancels: a
+# squared distance that should be zero is left with a rounding error of up to about `eps` times the largest squared
+# offset, which is why the variance is floored at `PUNCTUATED_VARIANCE_ROUNDING_FACTOR` times that.
 function compute_punctuated_distance_z_score_per_point!(
     z_score_per_point::AbstractVector{<:AbstractFloat},
     value_per_dim_per_column::AbstractMatrix{<:AbstractFloat},
