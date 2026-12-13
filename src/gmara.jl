@@ -109,7 +109,7 @@ for serialized Julia set objects, `.jl_dict.gz` for serialized Julia dictionary 
 files for coordinating between parallel processes.
 """
 CACHE_DIR::AbstractString = get(ENV, "METACELLS_GMARA_CACHE") do
-    return ENV["HOME"] * "/.cache/gmara"
+    return ENV["HOME"] * "/.cache/gmara"  # NOT COMPILED
 end
 
 """

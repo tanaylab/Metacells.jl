@@ -707,9 +707,9 @@ prefix can never be mistaken for a metacells prefix.
     )
 end
 
-Base.IteratorSize(::Type{SharpeningRounds}) = Base.IsInfinite()
+Base.IteratorSize(::Type{SharpeningRounds}) = Base.IsInfinite()  # NOT COMPILED
 
-Base.eltype(::Type{SharpeningRounds}) = SharpeningRound
+Base.eltype(::Type{SharpeningRounds}) = SharpeningRound  # NOT COMPILED
 
 function Base.iterate(rounds::SharpeningRounds, index::Int = 1)::Tuple{SharpeningRound, Int}
     @assert rounds.n_run_rounds == index - 1 "the sharpening round: $(index - 1) was not run"
