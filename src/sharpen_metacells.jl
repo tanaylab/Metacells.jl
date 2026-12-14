@@ -1765,7 +1765,7 @@ end
     actual_UMIs_per_cell::Vector{UInt32}
     UMIs_per_gene_per_worker::Vector{Vector{UInt32}}
     touched_genes_per_worker::Vector{Vector{Int32}}
-    module_total_UMIs_per_total_found_module_per_worker::Vector{Vector{UInt64}}
+    module_total_UMIs_per_total_found_module_per_worker::Vector{Vector{UInt32}}
     touched_total_found_modules_per_worker::Vector{Vector{Int32}}
     actual_UMIs_per_chunk_instance_per_worker::Vector{Vector{UInt32}}
 end
@@ -1814,8 +1814,8 @@ function new_outlier_certificates_context(;
         actual_UMIs_per_cell = zeros(UInt32, n_cells),
         UMIs_per_gene_per_worker = Vector{UInt32}[zeros(UInt32, n_genes) for _ in 1:n_workers],
         touched_genes_per_worker = Vector{Int32}[Vector{Int32}(undef, n_genes) for _ in 1:n_workers],
-        module_total_UMIs_per_total_found_module_per_worker = Vector{UInt64}[
-            zeros(UInt64, n_total_found_modules) for _ in 1:n_workers
+        module_total_UMIs_per_total_found_module_per_worker = Vector{UInt32}[
+            zeros(UInt32, n_total_found_modules) for _ in 1:n_workers
         ],
         touched_total_found_modules_per_worker = Vector{Int32}[
             Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers
@@ -1945,8 +1945,11 @@ function compute_outlier_certificates!(
             end
         end
 
-        # Sum each module instance's UMIs over the metacell's cells, recording each instance once.
+        # Sum each module instance's UMIs over the metacell's cells, recording each instance once. A module is at most
+        # 20% of a cell's UMIs, so its sum over a metacell fits `UInt32`. An unsigned sum that wraps becomes smaller,
+        # which is checked for each addition.
         n_touched_total_found_modules = 0
+        did_overflow = false
         @inbounds for touched_gene_position in 1:n_touched_genes
             gene_index = touched_genes[touched_gene_position]
             gene_UMIs = UMIs_per_gene[gene_index]
@@ -1957,13 +1960,19 @@ function compute_outlier_certificates!(
                 last_entry = first_entry_per_chunk_per_gene[chunk_index + 1, gene_index] - 1
                 for entry_position in first_entry:last_entry
                     total_found_module_index = instance_before_chunk + offset_in_chunk_per_entry[entry_position] + 1
-                    if module_total_UMIs_per_total_found_module[total_found_module_index] == 0
+                    module_total_UMIs = module_total_UMIs_per_total_found_module[total_found_module_index]
+                    if module_total_UMIs == 0
                         n_touched_total_found_modules += 1
                         touched_total_found_modules[n_touched_total_found_modules] = total_found_module_index
                     end
-                    module_total_UMIs_per_total_found_module[total_found_module_index] += gene_UMIs
+                    new_module_total_UMIs = module_total_UMIs + gene_UMIs
+                    did_overflow |= new_module_total_UMIs < module_total_UMIs
+                    module_total_UMIs_per_total_found_module[total_found_module_index] = new_module_total_UMIs
                 end
             end
+        end
+        if did_overflow
+            error("the UMIs of a found module overflow UInt32\nin the sharp metacell: $(sharp_metacell_index)")
         end
 
         @inbounds for cell_index in cell_indices
@@ -3196,17 +3205,27 @@ function populate_candidate_scratches!(
 
     # Per K-candidate cluster: total UMIs of the block's cells in the cluster + per-pertinent-marker UMI sums (only over
     # the walkable block's pertinent-marker subspace, not the full relevant gene set), walking each cell's non-zero
-    # pertinent markers.
+    # pertinent markers. A cluster may hold the whole block, so a marker's `UInt32` sum may overflow. An unsigned sum
+    # that wraps becomes smaller, which is checked for each addition.
+    did_overflow = false
     @inbounds for block_cell_position in 1:n_block_cells
         cluster_index = candidate.assignments[block_cell_position]
         cell_index = delta_context.block_cell_indices[block_cell_position]
         total_UMIs_per_max_cluster[cluster_index] += delta_context.total_UMIs_per_cell[cell_index]
         for stored_index in nzrange(UMI_per_pertinent_marker_per_block_cell, block_cell_position)
-            UMIs_per_pertinent_marker_per_max_cluster[
-                pertinent_marker_position_per_stored[stored_index],
-                cluster_index,
-            ] += UMIs_per_stored[stored_index]
+            pertinent_marker_position = pertinent_marker_position_per_stored[stored_index]
+            cluster_marker_UMIs = UMIs_per_pertinent_marker_per_max_cluster[pertinent_marker_position, cluster_index]
+            new_cluster_marker_UMIs = cluster_marker_UMIs + UInt32(UMIs_per_stored[stored_index])
+            did_overflow |= new_cluster_marker_UMIs < cluster_marker_UMIs
+            UMIs_per_pertinent_marker_per_max_cluster[pertinent_marker_position, cluster_index] =
+                new_cluster_marker_UMIs
         end
+    end
+    if did_overflow
+        error(
+            "the UMIs of a pertinent marker in a K-candidate cluster overflow UInt32\n" *
+            "in the walkable block: $(delta_context.walkable_block_index)",
+        )
     end
 
     # Pre-pass per block cell: is_active + a safe `punctuated_total` (=1 when inactive, so the inner @turbo loop can

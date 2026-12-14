@@ -1023,7 +1023,7 @@ $(CONTRACT)
 
             n_neighborhood_blocks = 0
             n_neighborhood_metacells = 0
-            neighborhood_total_UMIs = 0
+            neighborhood_total_UMIs = UInt64(0)
 
             while n_neighborhood_blocks < n_blocks
                 next_block_index = ordered_block_indices[n_neighborhood_blocks + 1]

@@ -3,6 +3,7 @@ import Metacells.SharpenMetacells.ChunkedGeneInstances
 import Metacells.SharpenMetacells.collect_outlier_certificates
 import Metacells.SharpenMetacells.compute_baseline_metacell_aggregates
 import Metacells.SharpenMetacells.compute_outlier_certificates!
+import Metacells.SharpenMetacells.DeltaCorrelationContext
 import Metacells.SharpenMetacells.DispersionContext
 import Metacells.SharpenMetacells.DispersionScratches
 import Metacells.SharpenMetacells.forget_dissolved_metacells!
@@ -15,6 +16,7 @@ import Metacells.SharpenMetacells.outlier_fold
 import Metacells.SharpenMetacells.OutlierCertificatesContext
 import Metacells.SharpenMetacells.penalty
 import Metacells.SharpenMetacells.pick_dissolved_metacells
+import Metacells.SharpenMetacells.populate_candidate_scratches!
 import Metacells.SharpenMetacells.relocate_dissolved_metacell_cells!
 import Metacells.SharpenMetacells.relocate_dissolved_points!
 import Metacells.SharpenMetacells.rerun_kmeans!
@@ -227,6 +229,63 @@ nested_test("sharpen_metacells") do
                 ) == certificate
             end
         end
+    end
+
+    nested_test("compute_outlier_certificates of a module past 32 bits") do
+        # Each gene's UMIs over the metacell fit `UInt32`, but the module of both genes doesn't.
+        context = new_outlier_certificates_context(;
+            is_found_per_module_per_block = trues(1, 1),
+            module_index_per_gene_per_block = reshape([1, 1], 2, 1),
+            name_per_block = ["B1"],
+            name_per_module = ["M1"],
+            n_sharp_metacells = 1,
+            n_cells = 2,
+            n_genes = 2,
+            max_chunk_instances = 3,
+        )
+        @test_throws "the UMIs of a found module overflow UInt32" compute_outlier_certificates!(
+            context;
+            cells_of_sharp_metacells = [[1, 2]],
+            block_index_per_sharp_metacell = [1],
+            sharp_metacell_indices = 1:1,
+            UMIs_per_gene_per_cell = sparse(UInt32[2_500_000_000 0; 0 2_500_000_000]),
+            total_UMIs_per_cell = UInt32[2_500_000_000, 2_500_000_000],
+            min_outlier_fold = 0.5,
+            min_foreign_outlier_fold = 1.0,
+            outlier_UMIs_regularization = 1.0,
+            outlier_min_significant_UMIs = 1,
+        )
+    end
+
+    nested_test("populate_candidate_scratches of a marker past 32 bits") do
+        # One K-candidate cluster holds both cells, whose UMIs of the one marker sum past `UInt32`.
+        delta_context = DeltaCorrelationContext(;
+            grouped_per_prev_block = GroupedSeriesCorrelations[],
+            baseline_mean_correlation_per_prev_block = Float64[],
+            group_index_per_block_per_prev_block = zeros(Int, 0, 0),
+            total_UMIs_per_cell = UInt32[3_000_000_000, 3_000_000_000],
+            gene_fraction_regularization = 1.0f-5,
+            walkable_block_index = 1,
+            block_cell_indices = [1, 2],
+            affected_prev_block_indices = Int[],
+            gene_index_per_pertinent_marker = [1],
+            pertinent_marker_position_per_series_per_prev_block = Dict{Int, Vector{Int}}(),
+            block_cell_position_per_point_per_prev_block = Dict{Int, Vector{Int}}(),
+            fixed_per_block_cell_per_pertinent_marker = Matrix{Float32}(undef, 0, 0),
+            total_UMIs_per_max_cluster = Vector{UInt64}(undef, 1),
+            UMIs_per_pertinent_marker_per_max_cluster = Matrix{UInt32}(undef, 1, 1),
+            variable_per_block_cell_per_pertinent_marker = Matrix{Float32}(undef, 2, 1),
+            is_active_per_block_cell = Vector{Bool}(undef, 2),
+            punctuated_total_per_block_cell = Vector{Float32}(undef, 2),
+        )
+        @test_throws "in a K-candidate cluster overflow UInt32" populate_candidate_scratches!(
+            SolutionCandidate(1, [2], [1.0], [1, 1]),
+            2,
+            delta_context,
+            sparse(UInt32[3_000_000_000 3_000_000_000]),
+            delta_context.variable_per_block_cell_per_pertinent_marker,
+            delta_context.is_active_per_block_cell,
+        )
     end
 
     nested_test("ChunkedGeneInstances") do
