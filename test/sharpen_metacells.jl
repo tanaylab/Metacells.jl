@@ -257,6 +257,106 @@ nested_test("sharpen_metacells") do
         )
     end
 
+    nested_test("compute_outlier_certificates with stored zeros") do
+        # The first gene has a stored zero in three of the metacell's four cells. The certificates are those of the
+        # same UMIs without the stored zeros.
+        UMIs_with_stored_zeros =
+            SparseMatrixCSC(2, 4, [1, 3, 5, 7, 9], [1, 2, 1, 2, 1, 2, 1, 2], UInt32[0, 3, 0, 4, 0, 5, 90, 2])
+        certificates_per_UMIs =
+            map((UMIs_with_stored_zeros, dropzeros(UMIs_with_stored_zeros))) do UMIs_per_gene_per_cell
+                context = new_outlier_certificates_context(;
+                    is_found_per_module_per_block = trues(1, 1),
+                    module_index_per_gene_per_block = reshape([1, 0], 2, 1),
+                    name_per_block = ["B1"],
+                    name_per_module = ["M1"],
+                    n_sharp_metacells = 1,
+                    n_cells = 4,
+                    n_genes = 2,
+                    max_chunk_instances = 3,
+                )
+                compute_outlier_certificates!(
+                    context;
+                    cells_of_sharp_metacells = [[1, 2, 3, 4]],
+                    block_index_per_sharp_metacell = [1],
+                    sharp_metacell_indices = 1:1,
+                    UMIs_per_gene_per_cell,
+                    total_UMIs_per_cell = UInt32[103, 104, 105, 192],
+                    min_outlier_fold = 0.5,
+                    min_foreign_outlier_fold = 1.0,
+                    outlier_UMIs_regularization = 1.0,
+                    outlier_min_significant_UMIs = 1,
+                )
+                return collect_outlier_certificates(
+                    context;
+                    cells_of_sharp_metacells = [[1, 2, 3, 4]],
+                    is_modules_z_score_outlier_per_cell = falses(4),
+                    n_cells = 4,
+                )
+            end
+        with_stored_zeros, without_stored_zeros = certificates_per_UMIs
+        @test with_stored_zeros.by_prev_module_name_per_cell[4] == "M1"
+        for field_name in fieldnames(typeof(without_stored_zeros))
+            @test getfield(with_stored_zeros, field_name) == getfield(without_stored_zeros, field_name)
+        end
+    end
+
+    nested_test("compute_outlier_certificates after an overflow") do
+        # The first metacell's module overflows. The second metacell, computed by the same context afterwards, gets the
+        # certificates of a new context.
+        UMIs_per_gene_per_cell = sparse(UInt32[
+            2_500_000_000 0 50 0 0
+            0 2_500_000_000 0 0 0
+            0 0 50 100 100
+        ])
+        parameters = (;
+            cells_of_sharp_metacells = [[1, 2], [3, 4, 5]],
+            block_index_per_sharp_metacell = [1, 1],
+            sharp_metacell_indices = [2],
+            UMIs_per_gene_per_cell,
+            total_UMIs_per_cell = UInt32[2_500_000_000, 2_500_000_000, 100, 100, 100],
+            min_outlier_fold = 0.5,
+            min_foreign_outlier_fold = 1.0,
+            outlier_UMIs_regularization = 1.0,
+            outlier_min_significant_UMIs = 1,
+        )
+
+        function new_context()::OutlierCertificatesContext
+            return new_outlier_certificates_context(;
+                is_found_per_module_per_block = trues(1, 1),
+                module_index_per_gene_per_block = reshape([1, 1, 0], 3, 1),
+                name_per_block = ["B1"],
+                name_per_module = ["M1"],
+                n_sharp_metacells = 2,
+                n_cells = 5,
+                n_genes = 3,
+                max_chunk_instances = 3,
+            )
+        end
+
+        function second_certificates(context::OutlierCertificatesContext)::Any
+            compute_outlier_certificates!(context; parameters...)
+            return collect_outlier_certificates(
+                context;
+                cells_of_sharp_metacells = parameters.cells_of_sharp_metacells,
+                is_modules_z_score_outlier_per_cell = falses(5),
+                n_cells = 5,
+            )
+        end
+
+        reused_context = new_context()
+        @test_throws "the UMIs of a found module overflow UInt32" compute_outlier_certificates!(
+            reused_context;
+            parameters...,
+            sharp_metacell_indices = [1],
+        )
+        reused_certificates = second_certificates(reused_context)
+        new_certificates = second_certificates(new_context())
+        @test new_certificates.by_prev_module_name_per_cell[3] == "M1"
+        for field_name in fieldnames(typeof(new_certificates))
+            @test getfield(reused_certificates, field_name)[3:5] == getfield(new_certificates, field_name)[3:5]
+        end
+    end
+
     nested_test("populate_candidate_scratches of a marker past 32 bits") do
         # One K-candidate cluster holds both cells, whose UMIs of the one marker sum past `UInt32`.
         delta_context = DeltaCorrelationContext(;

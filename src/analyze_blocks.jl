@@ -645,6 +645,9 @@ function closest_block_index_per_cell(;
     n_cells = length(cell_indices)
     n_blocks, n_pertinent_markers = size(shifted_log_linear_fraction_per_block_per_pertinent_marker)
     @assert length(squared_norm_per_block) == n_blocks
+    if n_cells > 0 && n_blocks == 0
+        error("no blocks to pick the closest block from\nfor the cells: $(n_cells)")
+    end
     n_tiles = cld(n_cells, CLOSEST_BLOCK_TILE_CELLS)
 
     canonical_UMIs_per_gene_per_cell = canonical_array(UMIs_per_gene_per_cell)

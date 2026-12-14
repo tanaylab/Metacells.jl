@@ -330,6 +330,21 @@ nested_test("analyze_blocks") do
         @test get_vector(daf, "cell", "block.closest_by_pertinent_markers").array == expected_closest_block_per_cell
     end
 
+    nested_test("closest block with no blocks") do
+        daf = MemoryDaf(; name = "no_blocks!")
+        add_axis!(daf, "gene", ["G1", "G2"])
+        add_axis!(daf, "cell", ["C1", "C2"])
+        add_axis!(daf, "block", String[])
+        set_vector!(daf, "gene", "is_marker", [true, true])
+        set_vector!(daf, "gene", "is_lateral", [false, false])
+        set_matrix!(daf, "gene", "block", "linear_fraction", zeros(Float32, 2, 0))
+        set_matrix!(daf, "gene", "cell", "UMIs", sparse(UInt32[1 0; 0 2]))
+        set_vector!(daf, "cell", "total_UMIs", UInt32[10, 20])
+        @test_throws "no blocks to pick the closest block from" begin
+            compute_vector_of_block_closest_by_pertinent_markers_per_cell!(daf)
+        end
+    end
+
     nested_test("excluded genes are never markers") do
         # With no thresholds, every gene which is not excluded is a marker.
         daf = markers_daf(; is_sparse = true)

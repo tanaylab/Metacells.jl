@@ -1754,8 +1754,9 @@ end
 
 # The state of the outlier detection that `eject_outliers!` keeps between its passes. The found module instances of the
 # previous round, the instances of each gene, and the buffers of each worker don't change while metacells are dissolved.
-# Each metacell keeps its total UMIs. Each cell keeps the certificate of its metacell's fold test: the module instance
-# (0 for none), and the expected and actual UMIs of the instance's genes.
+# A worker's module instance sums are those of its last metacell, until it clears them for its next one. Each metacell
+# keeps its total UMIs. Each cell keeps the certificate of its metacell's fold test: the module instance (0 for none),
+# and the expected and actual UMIs of the instance's genes.
 @kwdef struct OutlierCertificatesContext
     prev_total_modules::TotalFoundModules
     chunked_gene_instances::ChunkedGeneInstances
@@ -1767,6 +1768,7 @@ end
     touched_genes_per_worker::Vector{Vector{Int32}}
     module_total_UMIs_per_total_found_module_per_worker::Vector{Vector{UInt32}}
     touched_total_found_modules_per_worker::Vector{Vector{Int32}}
+    n_touched_total_found_modules_per_worker::Vector{Int}
     actual_UMIs_per_chunk_instance_per_worker::Vector{Vector{UInt32}}
 end
 
@@ -1820,6 +1822,7 @@ function new_outlier_certificates_context(;
         touched_total_found_modules_per_worker = Vector{Int32}[
             Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers
         ],
+        n_touched_total_found_modules_per_worker = zeros(Int, n_workers),
         actual_UMIs_per_chunk_instance_per_worker = Vector{UInt32}[
             zeros(UInt32, chunked_gene_instances.n_chunk_instances) for _ in 1:n_workers
         ],
@@ -1904,6 +1907,7 @@ function compute_outlier_certificates!(
     touched_genes_per_worker = context.touched_genes_per_worker
     module_total_UMIs_per_total_found_module_per_worker = context.module_total_UMIs_per_total_found_module_per_worker
     touched_total_found_modules_per_worker = context.touched_total_found_modules_per_worker
+    n_touched_total_found_modules_per_worker = context.n_touched_total_found_modules_per_worker
     actual_UMIs_per_chunk_instance_per_worker = context.actual_UMIs_per_chunk_instance_per_worker
 
     regularization = Float64(outlier_UMIs_regularization)
@@ -1932,22 +1936,31 @@ function compute_outlier_certificates!(
         metacell_total_UMIs = total_UMIs_per_sharp_metacell[sharp_metacell_index]
         metacell_block_index = block_index_per_sharp_metacell[sharp_metacell_index]
 
-        # Sum each gene's UMIs over the metacell's cells, recording each gene once.
+        # Clear the module instances of this worker's previous metacell.
+        @inbounds for touched_position in 1:n_touched_total_found_modules_per_worker[worker_id]
+            module_total_UMIs_per_total_found_module[touched_total_found_modules[touched_position]] = 0
+        end
+
+        # Sum each gene's UMIs over the metacell's cells, recording each gene once. Stored zeros are skipped, so a
+        # recorded gene's sum is never zero.
         n_touched_genes = 0
         @inbounds for cell_index in cell_indices
             for stored_index in nzrange(UMIs_per_gene_per_cell, cell_index)
-                gene_index = gene_index_per_stored[stored_index]
-                if UMIs_per_gene[gene_index] == 0
-                    n_touched_genes += 1
-                    touched_genes[n_touched_genes] = gene_index
+                stored_UMIs = UMIs_per_stored[stored_index]
+                if stored_UMIs > 0
+                    gene_index = gene_index_per_stored[stored_index]
+                    if UMIs_per_gene[gene_index] == 0
+                        n_touched_genes += 1
+                        touched_genes[n_touched_genes] = gene_index
+                    end
+                    UMIs_per_gene[gene_index] += stored_UMIs
                 end
-                UMIs_per_gene[gene_index] += UMIs_per_stored[stored_index]
             end
         end
 
         # Sum each module instance's UMIs over the metacell's cells, recording each instance once. A module is at most
         # 20% of a cell's UMIs, so its sum over a metacell fits `UInt32`. An unsigned sum that wraps becomes smaller,
-        # which is checked for each addition.
+        # which is checked for each addition. Such a sum saturates, so it never returns to zero.
         n_touched_total_found_modules = 0
         did_overflow = false
         @inbounds for touched_gene_position in 1:n_touched_genes
@@ -1966,11 +1979,14 @@ function compute_outlier_certificates!(
                         touched_total_found_modules[n_touched_total_found_modules] = total_found_module_index
                     end
                     new_module_total_UMIs = module_total_UMIs + gene_UMIs
-                    did_overflow |= new_module_total_UMIs < module_total_UMIs
-                    module_total_UMIs_per_total_found_module[total_found_module_index] = new_module_total_UMIs
+                    is_overflow = new_module_total_UMIs < module_total_UMIs
+                    did_overflow |= is_overflow
+                    module_total_UMIs_per_total_found_module[total_found_module_index] =
+                        ifelse(is_overflow, typemax(UInt32), new_module_total_UMIs)
                 end
             end
         end
+        n_touched_total_found_modules_per_worker[worker_id] = n_touched_total_found_modules
         if did_overflow
             error("the UMIs of a found module overflow UInt32\nin the sharp metacell: $(sharp_metacell_index)")
         end
@@ -2036,10 +2052,6 @@ function compute_outlier_certificates!(
             total_found_module_index_per_cell[cell_index] = certificate_total_found_module_index
             expected_UMIs_per_cell[cell_index] = certificate_expected_UMIs
             actual_UMIs_per_cell[cell_index] = certificate_actual_UMIs
-        end
-
-        @inbounds for touched_position in 1:n_touched_total_found_modules
-            module_total_UMIs_per_total_found_module[touched_total_found_modules[touched_position]] = 0
         end
         return nothing
     end
