@@ -46,7 +46,7 @@ nested_test("analyze_modules") do
             2 2 2 1 1 1
         ]
         set_matrix!(daf, "gene", "cell", "UMIs", sparse(UMIs_per_gene_per_cell))
-        total_UMIs_per_cell = vec(sum(UMIs_per_gene_per_cell; dims = 1)) .+ UInt32(3)
+        total_UMIs_per_cell = UInt32.(vec(sum(UMIs_per_gene_per_cell; dims = 1))) .+ UInt32(3)
         set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell)
         cell_indices_per_group = [[1, 2, 3], [4, 5, 6]]
         # B1's region is the first group, B2's is both.
@@ -97,7 +97,7 @@ nested_test("analyze_modules") do
             5 6 4 7 2 1 3 3
         ]
         set_matrix!(daf, "gene", "cell", "UMIs", sparse(UMIs_per_gene_per_cell))
-        total_UMIs_per_cell = vec(sum(UMIs_per_gene_per_cell; dims = 1)) .+ UInt32(5)
+        total_UMIs_per_cell = UInt32.(vec(sum(UMIs_per_gene_per_cell; dims = 1))) .+ UInt32(5)
         set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell)
         compute_matrix_of_cells_dispersion_per_metacell_per_module!(daf)
         cells_dispersion_per_module_per_metacell = get_matrix(daf, "module", "metacell", "cells_dispersion")
@@ -153,11 +153,11 @@ nested_test("analyze_modules") do
         rng = MersenneTwister(123)
         n_cells = 250
         UMIs_per_gene_per_cell = sparse(UInt32.(rand(rng, 0:5, 6, n_cells)))
-        total_UMIs_per_cell = vec(sum(UMIs_per_gene_per_cell; dims = 1)) .+ UInt32(10)
+        total_UMIs_per_cell = UInt32.(vec(sum(UMIs_per_gene_per_cell; dims = 1))) .+ UInt32(10)
         # Of the three modules, the second isn't found. The fifth gene is in no found module.
         is_found_per_module = BitVector([true, false, true])
         found_position_per_gene = [1, 1, 2, 2, 0, 1]
-        indices_of_region_cells = collect(2:2:n_cells)
+        indices_of_region_cells = collect(UInt32, 2:2:n_cells)
         z_score_per_found_module_per_region_cell_per_index_type = Matrix{Float32}[]
         for indices in (indices_of_region_cells, UInt8.(indices_of_region_cells))
             z_score_per_found_module_per_region_cell = Matrix{Float32}(undef, 2, length(indices))

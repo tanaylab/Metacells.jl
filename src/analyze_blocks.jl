@@ -45,7 +45,6 @@ export compute_vector_of_type_per_metacell_by_blocks!
 using Base.Threads
 using DataAxesFormats
 using LinearAlgebra
-using LoopVectorization
 using SparseArrays
 using StatsBase
 using TanayLabUtilities
@@ -320,8 +319,7 @@ $(CONTRACT)
             ) do _, block_index, fraction_per_gene
                 fill_column!(log_fraction_per_gene_per_block, block_index) do log_fraction_per_gene
                     fill_dense_column!(log_fraction_per_gene, fraction_per_gene)
-                    @check_turbo_vector(log_fraction_per_gene)
-                    @turbo for gene_index in eachindex(log_fraction_per_gene)
+                    @checked_turbo for gene_index in eachindex(log_fraction_per_gene)
                         log_fraction_per_gene[gene_index] =
                             log2(log_fraction_per_gene[gene_index] + gene_fraction_regularization)
                     end
@@ -381,14 +379,6 @@ $(CONTRACT)
         n_workers = max_worker_id(n_blocks)
         centroid_per_skeleton_per_worker = undef_vectors_per_worker(Float64, n_skeletons, n_workers)
         squared_distance_per_metacell_per_worker = undef_vectors_per_worker(Float64, n_metacells, n_workers)
-        @check_turbo_matrix(log_linear_fraction_per_skeleton_per_metacell)
-        @check_turbo_matrix(rms_distance_per_metacell_per_block)
-        for (centroid_per_skeleton, squared_distance_per_metacell) in
-            zip(centroid_per_skeleton_per_worker, squared_distance_per_metacell_per_worker)
-            @check_turbo_vector(centroid_per_skeleton)
-            @check_turbo_vector(squared_distance_per_metacell)
-        end
-
         parallel_loop_wo_rng(
             1:n_blocks;
             name = "rms_euclidean_skeleton_fold_distance_per_metacell_per_block",
@@ -408,7 +398,7 @@ $(CONTRACT)
                 block_metacell_indices,
             )
 
-            @turbo for metacell_index in 1:n_metacells
+            @checked_turbo for metacell_index in 1:n_metacells
                 squared_distance = 0.0
                 for skeleton_index in 1:n_skeletons
                     difference =
@@ -427,7 +417,7 @@ $(CONTRACT)
             end
             block_variance /= length(block_metacell_indices)
 
-            @turbo for metacell_index in 1:n_metacells
+            @checked_turbo for metacell_index in 1:n_metacells
                 rms_distance_per_metacell_per_block[metacell_index, block_index] =
                     Float32(sqrt(squared_distance_per_metacell[metacell_index] + block_variance))
             end
@@ -667,11 +657,6 @@ function closest_block_index_per_cell(;
     buffers_per_worker = ClosestBlockTileBuffers[
         ClosestBlockTileBuffers(; n_pertinent_markers, max_n_entries) for _ in 1:max_worker_id(n_tiles)
     ]
-    @check_turbo_matrix(shifted_log_linear_fraction_per_block_per_pertinent_marker)
-    for buffers in buffers_per_worker
-        @check_turbo_matrix(buffers.score_per_chunk_block_per_cell)
-    end
-
     closest_block_index_per_position = Vector{Int32}(undef, n_cells)
     parallel_loop_wo_rng(
         1:n_tiles;
@@ -785,7 +770,7 @@ function score_closest_block_tile!(
             for entry_index in first_entry_per_marker[marker_position]:(first_entry_per_marker[marker_position + 1] - 1)
                 cell_position = sorted_cell_position_per_entry[entry_index]
                 weight = sorted_weight_per_entry[entry_index]
-                @turbo for chunk_block_index in 1:n_chunk_blocks
+                @checked_turbo for chunk_block_index in 1:n_chunk_blocks
                     score_per_chunk_block_per_cell[chunk_block_index, cell_position] -=
                         weight * Float64(
                             shifted_log_linear_fraction_per_block_per_pertinent_marker[

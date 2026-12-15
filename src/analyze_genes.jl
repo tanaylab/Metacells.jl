@@ -17,7 +17,6 @@ using Base.Threads
 using DataAxesFormats
 using DataFrames
 using LinearAlgebra
-using LoopVectorization
 using TanayLabUtilities
 using StatsBase
 using Random
@@ -575,18 +574,12 @@ $(CONTRACT)
 
         min_significant_UMIs = Float32(min_significant_gene_UMIs)
         abs_fold_per_metacell_per_marker = Matrix{Float32}(undef, size(log_fraction_per_metacell_per_marker))
-        @check_turbo_matrix(abs_fold_per_metacell_per_marker)
-        @check_turbo_matrix(log_fraction_per_metacell_per_marker)
-        @check_turbo_matrix(UMIs_per_metacell_per_marker)
-        @check_turbo_vector(total_UMIs_per_metacell)
-        @check_turbo_vector(median_log_fraction_per_marker)
-        @check_turbo_vector(median_fraction_per_marker)
         parallel_loop_wo_rng(
             1:n_markers;
             name = "abs_fold_per_metacell_per_marker",
             progress = DebugProgress(n_markers; group = :mcs_loops, desc = "abs_fold_per_metacell_per_marker"),
         ) do marker_index
-            @turbo for metacell_index in 1:n_metacells
+            @checked_turbo for metacell_index in 1:n_metacells
                 abs_fold_per_metacell_per_marker[metacell_index, marker_index] = abs(
                     significant_fold(
                         log_fraction_per_metacell_per_marker[metacell_index, marker_index],

@@ -10,7 +10,6 @@ export compute_matrix_of_correlation_between_neighborhood_cells_and_projected_me
 using Base.Threads
 using DataAxesFormats
 using LinearAlgebra
-using LoopVectorization
 using ProgressMeter
 using SparseArrays
 using StatsBase
@@ -879,10 +878,7 @@ function projected_metacell_of_query_cell(
         n_candidate_metacells = length(indices_of_candidate_metacells)
         @views squared_distance_per_block_candidate_metacell =
             squared_distance_per_candidate_metacell[1:n_candidate_metacells]
-        @check_turbo_vector(block_z_score_per_found_module)
-        @check_turbo_matrix(mean_cells_z_score_per_found_module_per_candidate_metacell)
-        @check_turbo_vector(squared_distance_per_block_candidate_metacell)
-        @turbo for candidate_position in 1:n_candidate_metacells
+        @checked_turbo for candidate_position in 1:n_candidate_metacells
             squared_distance = 0.0
             for found_module_position in 1:n_found_modules
                 delta =
@@ -1014,10 +1010,7 @@ function is_any_module_fold_deviant(;
         @views actual_UMIs_per_instance = actual_UMIs_per_chunk_instance[1:length(total_found_module_indices)]
         @views module_UMIs_per_instance = module_UMIs_per_total_found_module[total_found_module_indices]
         @views block_index_per_instance = block_index_per_total_found_module[total_found_module_indices]
-        @check_turbo_vector(actual_UMIs_per_instance)
-        @check_turbo_vector(module_UMIs_per_instance)
-        @check_turbo_vector(block_index_per_instance)
-        @turbo for instance_position in eachindex(actual_UMIs_per_instance)
+        @checked_turbo for instance_position in eachindex(actual_UMIs_per_instance)
             actual_UMIs = Float64(actual_UMIs_per_instance[instance_position])
             actual_UMIs_per_instance[instance_position] = UInt32(0)
             expected_UMIs = (Float64(module_UMIs_per_instance[instance_position]) - own_factor * actual_UMIs) * scale

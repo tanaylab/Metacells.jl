@@ -11,7 +11,6 @@ export own_block_reference_correlation_per_gene_per_block!
 
 using Base.Threads
 using DataAxesFormats
-using LoopVectorization
 using SparseArrays
 using StatsBase
 using TanayLabUtilities
@@ -966,7 +965,7 @@ function compute_shifted_log_fractions!(
 )::Nothing
     cell_value_per_item = items.cell_value_per_item
     metacell_value_per_item = items.metacell_value_per_item
-    @turbo for item in 1:n_items
+    @checked_turbo for item in 1:n_items
         cell_value_per_item[item] =
             shifted_log_fraction(cell_value_per_item[item], cell_total, regularization, background)
         metacell_value_per_item[item] =

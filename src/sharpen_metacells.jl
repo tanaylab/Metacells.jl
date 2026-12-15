@@ -12,7 +12,6 @@ export sharpen_metacells!
 using Base.Threads
 using Clustering
 using DataAxesFormats
-using LoopVectorization
 using Random
 using SparseArrays
 using StatsBase
@@ -2293,14 +2292,12 @@ function compute_z_score_per_found_module_per_block_cell_per_block(;
     n_genes::Integer,
     n_modules::Integer,
     n_blocks::Integer,
-)::Tuple{Vector{Vector{Int}}, Vector{Int}, Vector{Matrix{Float32}}}
-    block_cell_indices_per_block = Vector{Int}[Int[] for _ in 1:n_blocks]
+)::Tuple{Vector{Vector{UInt32}}, Vector{Int}, Vector{Matrix{Float32}}}
+    block_cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
     block_position_per_cell = zeros(Int, n_cells)
-    for cell_index in 1:n_cells
-        block_index = block_index_per_cell[cell_index]
-        if block_index > 0
-            push!(block_cell_indices_per_block[block_index], cell_index)
-            block_position_per_cell[cell_index] = length(block_cell_indices_per_block[block_index])
+    for block_cell_indices in block_cell_indices_per_block
+        for (block_cell_position, cell_index) in enumerate(block_cell_indices)
+            block_position_per_cell[cell_index] = block_cell_position
         end
     end
     n_block_cells_per_block = length.(block_cell_indices_per_block)
@@ -3209,9 +3206,6 @@ function populate_candidate_scratches!(
     @views fill!(total_UMIs_per_max_cluster[1:k], 0)
     @views fill!(UMIs_per_pertinent_marker_per_max_cluster[1:n_pertinent_markers, 1:k], 0)
 
-    @check_turbo_matrix(UMIs_per_pertinent_marker_per_max_cluster)
-    @check_turbo_matrix(variable_per_block_cell_per_pertinent_marker)
-
     pertinent_marker_position_per_stored = rowvals(UMI_per_pertinent_marker_per_block_cell)
     UMIs_per_stored = nonzeros(UMI_per_pertinent_marker_per_block_cell)
 
@@ -3262,7 +3256,7 @@ function populate_candidate_scratches!(
         cluster_index = candidate.assignments[block_cell_position]
         is_active = is_active_per_block_cell[block_cell_position]
         punctuated_total = punctuated_total_per_block_cell[block_cell_position]
-        @turbo for pertinent_marker_position in 1:n_pertinent_markers
+        @checked_turbo for pertinent_marker_position in 1:n_pertinent_markers
             cluster_pertinent_marker_UMIs =
                 UMIs_per_pertinent_marker_per_max_cluster[pertinent_marker_position, cluster_index]
             result = regularized_log_fraction(cluster_pertinent_marker_UMIs, punctuated_total, regularization)

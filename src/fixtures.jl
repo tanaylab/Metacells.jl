@@ -105,7 +105,7 @@ function add_cells!(daf::DafWriter)::Nothing
     is_excluded_per_gene = sparse_mask(N_GENES, [EXCLUDED_GENE])
     is_lateral_per_gene = sparse_mask(N_GENES, [LATERAL_GENE])
     set_matrix!(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)  # NOJET
-    set_vector!(daf, "cell", "total_UMIs", vec(sum(UMIs_per_gene_per_cell; dims = 1)))
+    set_vector!(daf, "cell", "total_UMIs", UInt32.(vec(sum(UMIs_per_gene_per_cell; dims = 1))))
     set_vector!(daf, "cell", "is_excluded", is_excluded_per_cell)  # NOJET
     set_vector!(daf, "gene", "is_excluded", is_excluded_per_gene)
     set_vector!(daf, "gene", "is_lateral", is_lateral_per_gene)

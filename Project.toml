@@ -25,7 +25,6 @@ Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 GZip = "92fee26a-97fe-5a0c-ad85-20a5f3185b63"
 HTTP = "cd3eb016-35fb-5094-929b-558a96fad6f3"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
-LoopVectorization = "bdcacae8-1622-11e9-2a5c-532679323890"
 MultipleTesting = "f8716d33-7c4a-5097-896f-ce0ecbd3ef6b"
 MultivariateStats = "6f286f6a-111f-5878-ab1e-185364afe411"
 Muon = "446846d7-b4ce-489d-bf74-72da18fe3629"
@@ -46,7 +45,6 @@ TanayLabUtilities = {path = "../TanayLabUtilities.jl"}
 
 [compat]
 DataAxesFormats = "0.3.0"
-LoopVectorization = "0.12.173"
 MultipleTesting = "0.6.0"
 NearestNeighbors = "0.4.27"
 PrecompileTools = "1"

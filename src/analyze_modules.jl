@@ -15,7 +15,6 @@ using Base.Threads
 using DataAxesFormats
 using Distances
 using LinearAlgebra
-using LoopVectorization
 using Random
 using SparseArrays
 using StatsBase
@@ -331,9 +330,7 @@ $(CONTRACT)
                 n_metacell_cells = last_position - first_position + 1
                 @views mean_cells_z_score_per_found_module =
                     mean_cells_z_score_per_found_module_per_region_metacell[1:n_block_modules, n_region_metacells]
-                @check_turbo_matrix(z_score_per_found_module_per_region_cell)
-                @check_turbo_vector(mean_cells_z_score_per_found_module)
-                @turbo for found_module_position in 1:n_block_modules
+                @checked_turbo for found_module_position in 1:n_block_modules
                     sum_of_z_scores = 0.0
                     for position in first_position:last_position
                         sum_of_z_scores +=
@@ -891,8 +888,7 @@ $(CONTRACT)
                 @assert n_metacell_cells > 1
                 sum_distances = 0.0
                 sum_squared_distances = 0.0
-                @check_turbo_vector(squared_distance_per_metacell_cell)
-                @turbo for metacell_cell_position in 1:n_metacell_cells
+                @checked_turbo for metacell_cell_position in 1:n_metacell_cells
                     squared_distance = squared_distance_per_metacell_cell[metacell_cell_position]
                     sum_distances += sqrt(squared_distance)
                     sum_squared_distances += squared_distance
@@ -1336,15 +1332,11 @@ function compute_z_score_per_found_module_per_region_cell!(;
         n_found_modules,
     )
 
-    @check_turbo_matrix(module_UMIs_per_found_module_per_region_cell)
-    @check_turbo_vector(indices_of_region_cells)
-    @check_turbo_vector(total_UMIs_per_cell)
-    @check_turbo_matrix(z_score_per_found_module_per_region_cell)
     for (found_module_position, module_index) in enumerate(found_module_indices)
         mean_linear_fraction = mean_linear_fraction_in_environment_cells_per_module[module_index]
         std_linear_fraction = std_linear_fraction_in_environment_cells_per_module[module_index]
         @assert std_linear_fraction > 0
-        @turbo for region_cell_position in 1:n_region_cells
+        @checked_turbo for region_cell_position in 1:n_region_cells
             # `@turbo` would sign extend a narrow unsigned index.
             cell_index = Int(indices_of_region_cells[region_cell_position])
             z_score_per_found_module_per_region_cell[found_module_position, region_cell_position] =
@@ -1404,15 +1396,10 @@ function compute_punctuated_distance_z_score_per_point!(
     @views center_per_dim = buffers.center_per_dim[1:n_dims]
     offset_per_dim_per_point = reshape(view(buffers.offset_per_dim_per_point, 1:(n_dims * n_points)), n_dims, n_points)
     @views squared_offset_per_point = buffers.squared_offset_per_point[1:n_points]
-    @check_turbo_matrix(value_per_dim_per_column)
-    @check_turbo_vector(center_per_dim)
-    @check_turbo_matrix(offset_per_dim_per_point)
-    @check_turbo_vector(squared_offset_per_point)
-
     fill!(center_per_dim, 0.0)
     for point_index in 1:n_points
         column_index = column_per_point[point_index]
-        @turbo for dim_index in 1:n_dims
+        @checked_turbo for dim_index in 1:n_dims
             value = Float64(value_per_dim_per_column[dim_index, column_index])
             offset_per_dim_per_point[dim_index, point_index] = value
             center_per_dim[dim_index] += value
@@ -1420,7 +1407,7 @@ function compute_punctuated_distance_z_score_per_point!(
     end
     center_per_dim ./= n_points
 
-    @turbo for point_index in 1:n_points
+    @checked_turbo for point_index in 1:n_points
         squared_offset = 0.0
         for dim_index in 1:n_dims
             offset = offset_per_dim_per_point[dim_index, point_index] - center_per_dim[dim_index]
@@ -1470,9 +1457,7 @@ function punctuated_distance_z_score(
     own_squared_distance = squared_offset_per_point[point_index]
     sum_distances = 0.0
     sum_squared_distances = 0.0
-    @check_turbo_vector(squared_offset_per_point)
-    @check_turbo_vector(dot_per_point)
-    @turbo for other_point_index in 1:n_points
+    @checked_turbo for other_point_index in 1:n_points
         squared_distance =
             squared_offset_per_point[other_point_index] +
             2 * shift_scale * dot_per_point[other_point_index] +

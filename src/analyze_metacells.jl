@@ -22,7 +22,6 @@ using Base.Threads
 using DataAxesFormats
 using Distances
 using Distributions
-using LoopVectorization
 using MultipleTesting
 using NearestNeighbors
 using TanayLabUtilities
@@ -254,8 +253,7 @@ function fill_log_linear_fraction_per_metacell_per_gene!(;
     ) do _, gene_index, fraction_per_metacell
         fill_column!(log_fraction_per_metacell_per_gene, gene_index) do log_fraction_per_metacell
             fill_dense_column!(log_fraction_per_metacell, fraction_per_metacell)
-            @check_turbo_vector(log_fraction_per_metacell)
-            @turbo for metacell_index in eachindex(log_fraction_per_metacell)
+            @checked_turbo for metacell_index in eachindex(log_fraction_per_metacell)
                 log_fraction_per_metacell[metacell_index] =
                     log2(log_fraction_per_metacell[metacell_index] + gene_fraction_regularization)
             end

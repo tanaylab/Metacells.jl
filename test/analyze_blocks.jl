@@ -285,7 +285,7 @@ nested_test("analyze_blocks") do
         is_excluded_per_cell = [cell_index % 7 == 0 for cell_index in 1:n_cells]
         linear_fraction_per_gene_per_block = rand(rng, Float32, n_genes, n_blocks) .* 0.05f0
         UMIs_per_gene_per_cell = UInt32.(rand(rng, 0:20, n_genes, n_cells) .* (rand(rng, n_genes, n_cells) .< 0.3))
-        total_UMIs_per_cell = vec(sum(UMIs_per_gene_per_cell; dims = 1)) .+ UInt32(100)
+        total_UMIs_per_cell = UInt32.(vec(sum(UMIs_per_gene_per_cell; dims = 1))) .+ UInt32(100)
         set_vector!(daf, "gene", "is_marker", is_marker_per_gene)
         set_vector!(daf, "gene", "is_lateral", is_lateral_per_gene)
         set_vector!(daf, "cell", "is_excluded", is_excluded_per_cell)

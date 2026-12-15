@@ -123,7 +123,7 @@ nested_test("sharpen_metacells") do
         UMIs_per_gene_per_cell[5, 8] = 30
         UMIs_per_gene_per_cell[1:2, 10] .= 0
         UMIs_per_gene_per_cell = sparse(UMIs_per_gene_per_cell)
-        total_UMIs_per_cell = vec(sum(UMIs_per_gene_per_cell; dims = 1))
+        total_UMIs_per_cell = UInt32.(vec(sum(UMIs_per_gene_per_cell; dims = 1)))
         module_index_per_gene_per_block = [1 1; 1 1; 1 0; 2 0; 2 2; 2 2]
         parameters = (;
             UMIs_per_gene_per_cell,

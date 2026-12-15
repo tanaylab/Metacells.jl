@@ -115,7 +115,7 @@ function random_cells_in_metacells(;
         [own_block == target_block || rand(rng) < 0.3 for own_block in 1:n_blocks, target_block in 1:n_blocks]
     return (
         UMIs_per_gene_per_cell = UMIs_per_gene_per_cell,
-        total_UMIs_per_cell = vec(sum(UMIs_per_gene_per_cell; dims = 1)),
+        total_UMIs_per_cell = UInt32.(vec(sum(UMIs_per_gene_per_cell; dims = 1))),
         metacell_index_per_cell = metacell_index_per_cell,
         UMIs_per_gene_per_metacell = UMIs_per_gene_per_metacell,
         total_UMIs_per_metacell = vec(sum(UMIs_per_gene_per_metacell; dims = 1)),

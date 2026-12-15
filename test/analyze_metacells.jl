@@ -34,7 +34,7 @@ function correlations_daf(; is_sparse::Bool)::MemoryDaf
     UMIs_per_cell_per_gene[n_cells, 4] = 7
     UMIs_per_cell_per_gene[5, 5] = 7
     set_matrix!(daf, "cell", "gene", "UMIs", sparse(UMIs_per_cell_per_gene))
-    total_UMIs_per_cell = vec(sum(UMIs_per_cell_per_gene; dims = 2)) .+ UInt32(10)
+    total_UMIs_per_cell = UInt32.(vec(sum(UMIs_per_cell_per_gene; dims = 2))) .+ UInt32(10)
     set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell)
 
     UMIs_per_metacell_per_gene = zeros(UInt32, n_metacells, n_genes)

@@ -10,7 +10,6 @@ using Clustering
 using DataAxesFormats
 using Distributions
 using LinearAlgebra
-using LoopVectorization
 using MultivariateStats
 using Random
 using StatsBase
@@ -172,11 +171,9 @@ function fill_centroid_per_skeleton!(
     log_linear_fraction_per_skeleton_per_metacell::AbstractMatrix{<:AbstractFloat},
     metacell_indices::AbstractVector{<:Integer},
 )::Nothing
-    @check_turbo_vector(centroid_per_skeleton)
-    @check_turbo_matrix(log_linear_fraction_per_skeleton_per_metacell)
     fill!(centroid_per_skeleton, 0.0)
     for metacell_index in metacell_indices
-        @turbo for skeleton_index in eachindex(centroid_per_skeleton)
+        @checked_turbo for skeleton_index in eachindex(centroid_per_skeleton)
             centroid_per_skeleton[skeleton_index] +=
                 Float64(log_linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index])
         end
@@ -286,9 +283,6 @@ function compute_confidence_intervals(;
     n_skeletons, n_metacells = size(linear_fraction_per_skeleton_per_metacell)
     low_log_linear_fraction_per_skeleton_per_metacell = Matrix{Float32}(undef, n_skeletons, n_metacells)
     high_log_linear_fraction_per_skeleton_per_metacell = Matrix{Float32}(undef, n_skeletons, n_metacells)
-    @check_turbo_matrix(linear_fraction_per_skeleton_per_metacell)
-    @check_turbo_matrix(low_log_linear_fraction_per_skeleton_per_metacell)
-    @check_turbo_matrix(high_log_linear_fraction_per_skeleton_per_metacell)
     parallel_loop_wo_rng(
         1:n_metacells;
         name = "confidence_intervals_per_skeleton_per_metacell",
@@ -298,9 +292,8 @@ function compute_confidence_intervals(;
             desc = "confidence_intervals_per_skeleton_per_metacell",
         ),
     ) do metacell_index
-        # Converted here, since `@turbo` converts a 64-bit integer to `Float32` wrongly from 2^32.
         total_UMIs = Float32(total_UMIs_per_metacell[metacell_index])
-        @turbo for skeleton_index in 1:n_skeletons
+        @checked_turbo for skeleton_index in 1:n_skeletons
             linear_fraction = linear_fraction_per_skeleton_per_metacell[skeleton_index, metacell_index]
             confidence_linear_fraction =
                 confidence_stds * max(sqrt(linear_fraction * total_UMIs), confidence_UMIs_floor) / total_UMIs

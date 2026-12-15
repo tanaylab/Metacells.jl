@@ -9,7 +9,6 @@ export compute_blocks_modules!
 using Base.Threads
 using Clustering
 using DataAxesFormats
-using LoopVectorization
 using TanayLabUtilities
 using Random
 using SparseArrays
@@ -743,13 +742,9 @@ function fill_z_score_per_metacell_per_gene!(
 )::Nothing
     n_metacells = length(metacell_indices)
     @assert size(z_score_per_metacell_per_gene) == (n_metacells, length(gene_indices))
-    @check_turbo_matrix(z_score_per_metacell_per_gene)
-    @check_turbo_matrix(log_fraction_per_metacell_per_gene)
-    @check_turbo_vector(metacell_indices)
-
     for (gene_position, gene_index) in enumerate(gene_indices)
         sum_log_fractions = 0.0
-        @turbo for metacell_position in 1:n_metacells
+        @checked_turbo for metacell_position in 1:n_metacells
             # `@turbo` would sign extend a narrow unsigned index.
             log_fraction = log_fraction_per_metacell_per_gene[Int(metacell_indices[metacell_position]), gene_index]
             z_score_per_metacell_per_gene[metacell_position, gene_position] = Float32(log_fraction)
@@ -758,13 +753,13 @@ function fill_z_score_per_metacell_per_gene!(
         mean_log_fraction = sum_log_fractions / n_metacells
 
         sum_squared_deviations = 0.0
-        @turbo for metacell_position in 1:n_metacells
+        @checked_turbo for metacell_position in 1:n_metacells
             deviation = Float64(z_score_per_metacell_per_gene[metacell_position, gene_position]) - mean_log_fraction
             sum_squared_deviations += deviation * deviation
         end
         std_log_fraction = sqrt(sum_squared_deviations / (n_metacells - 1))
 
-        @turbo for metacell_position in 1:n_metacells
+        @checked_turbo for metacell_position in 1:n_metacells
             z_score_per_metacell_per_gene[metacell_position, gene_position] = Float32(
                 (Float64(z_score_per_metacell_per_gene[metacell_position, gene_position]) - mean_log_fraction) /
                 std_log_fraction,
@@ -782,13 +777,11 @@ function closest_column_position(
     value_per_row_per_column::AbstractMatrix{<:AbstractFloat},
     column_indices::AbstractVector{<:Integer},
 )::Int
-    @check_turbo_vector(value_per_row)
-    @check_turbo_matrix(value_per_row_per_column)
     closest_position = 0
     closest_squared_distance = Inf  # Only seeds the minimum (approved); the assert below checks a column was found.
     for (position, column_index) in enumerate(column_indices)
         squared_distance = 0.0
-        @turbo for row_index in eachindex(value_per_row)
+        @checked_turbo for row_index in eachindex(value_per_row)
             difference = Float64(value_per_row_per_column[row_index, column_index]) - Float64(value_per_row[row_index])
             squared_distance += difference * difference
         end
