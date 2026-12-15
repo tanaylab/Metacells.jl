@@ -2984,7 +2984,9 @@ $(CONTRACT2)
         correlation_per_base_block_per_worker = undef_vectors_per_worker(Float32, n_base_blocks, n_workers)
         n_base_blocks_per_side_per_worker = undef_vectors_per_worker(Int, 2, n_workers)
         n_modular_base_blocks_per_side_per_worker = undef_vectors_per_worker(Int, 2, n_workers)
-        no_module_fraction_sum_per_side_per_worker = undef_vectors_per_worker(Float32, 2, n_workers)
+        no_module_fraction_sum_per_side_per_worker = undef_vectors_per_worker(Float64, 2, n_workers)
+        shared_fraction_sum_per_regulator_per_side_per_worker =
+            Matrix{Float64}[Matrix{Float64}(undef, n_regulators, 2) for _ in 1:n_workers]
 
         parallel_loop_wo_rng(
             1:n_genes;
@@ -2993,6 +2995,8 @@ $(CONTRACT2)
             worker_id = current_worker_id(gene_index, n_genes)
             base_correlation_per_base_block = base_correlation_per_base_block_per_worker[worker_id]
             correlation_per_base_block = correlation_per_base_block_per_worker[worker_id]
+            shared_fraction_sum_per_regulator_per_side =
+                shared_fraction_sum_per_regulator_per_side_per_worker[worker_id]
             fill_dense_column!(
                 base_correlation_per_base_block,
                 read_column(base_correlation_reader_per_worker[worker_id], gene_index),
@@ -3010,6 +3014,7 @@ $(CONTRACT2)
                 n_base_blocks_per_side = n_base_blocks_per_side_per_worker[worker_id],
                 n_modular_base_blocks_per_side = n_modular_base_blocks_per_side_per_worker[worker_id],
                 no_module_fraction_sum_per_side = no_module_fraction_sum_per_side_per_worker[worker_id],
+                shared_fraction_sum_per_regulator_per_side,
                 min_changed_correlation,
                 cells_of_base_blocks,
                 module_index_per_block_per_gene,
@@ -3048,7 +3053,7 @@ end
 
 # Everything one gene takes from the base blocks it changed in. Each iteration writes only this gene's column of each
 # result, so the loop over the genes is the one which parallelizes.
-function collect_gene_module_sharing!(;  # NOT COMPILED
+function collect_gene_module_sharing!(;
     gene_index::Integer,
     mean_no_module_fraction_per_side_per_gene::Matrix{Float32},
     mean_shared_fraction_per_regulator_per_gene_per_side::Vector{Matrix{Float32}},
@@ -3056,7 +3061,8 @@ function collect_gene_module_sharing!(;  # NOT COMPILED
     correlation_per_base_block::AbstractVector{<:AbstractFloat},
     n_base_blocks_per_side::AbstractVector{<:Integer},
     n_modular_base_blocks_per_side::AbstractVector{<:Integer},
-    no_module_fraction_sum_per_side::AbstractVector{<:AbstractFloat},
+    no_module_fraction_sum_per_side::AbstractVector{Float64},
+    shared_fraction_sum_per_regulator_per_side::AbstractMatrix{Float64},
     min_changed_correlation::AbstractFloat,
     cells_of_base_blocks::BaseNeighborhoodCells,
     module_index_per_block_per_gene::Matrix{Int32},
@@ -3066,6 +3072,7 @@ function collect_gene_module_sharing!(;  # NOT COMPILED
     fill!(n_base_blocks_per_side, 0)
     fill!(n_modular_base_blocks_per_side, 0)
     fill!(no_module_fraction_sum_per_side, 0)
+    fill!(shared_fraction_sum_per_regulator_per_side, 0)
 
     @views module_index_per_block = module_index_per_block_per_gene[:, gene_index]
 
@@ -3105,13 +3112,12 @@ function collect_gene_module_sharing!(;  # NOT COMPILED
         end
         n_modular_base_blocks_per_side[side_index] += 1
 
-        @views mean_shared_fraction_per_regulator =
-            mean_shared_fraction_per_regulator_per_gene_per_side[side_index][:, gene_index]
+        @views shared_fraction_sum_per_regulator = shared_fraction_sum_per_regulator_per_side[:, side_index]
         for (block_index, n_cells) in zip(block_indices, n_cells_per_block_position)
             module_index = module_index_per_block[block_index]
             if module_index > 0
                 regulator_positions = regulator_positions_per_module_per_block[block_index][module_index]
-                mean_shared_fraction_per_regulator[regulator_positions] .+= Float32(n_cells / modular_cells)
+                shared_fraction_sum_per_regulator[regulator_positions] .+= n_cells / modular_cells
             end
         end
     end
@@ -3122,8 +3128,8 @@ function collect_gene_module_sharing!(;  # NOT COMPILED
                 no_module_fraction_sum_per_side[side_index] / n_base_blocks_per_side[side_index]
         end
         if n_modular_base_blocks_per_side[side_index] > 0
-            @views mean_shared_fraction_per_regulator_per_gene_per_side[side_index][:, gene_index] ./=
-                n_modular_base_blocks_per_side[side_index]
+            @views mean_shared_fraction_per_regulator_per_gene_per_side[side_index][:, gene_index] .=
+                shared_fraction_sum_per_regulator_per_side[:, side_index] ./ n_modular_base_blocks_per_side[side_index]
         end
     end
 

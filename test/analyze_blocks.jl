@@ -1,3 +1,6 @@
+import Metacells.AnalyzeBlocks.BaseNeighborhoodCells
+import Metacells.AnalyzeBlocks.collect_gene_module_sharing!
+
 # Six metacells in two blocks, with their linear fractions stored as a dense `Float32` metacell by gene matrix, so the
 # query of the skeletons' fractions is a plain matrix, which `densify` returns itself.
 function dense_skeleton_fractions_daf()::MemoryDaf
@@ -343,6 +346,37 @@ nested_test("analyze_blocks") do
         @test_throws "no blocks to pick the closest block from" begin
             compute_vector_of_block_closest_by_pertinent_markers_per_cell!(daf)
         end
+    end
+
+    # Many improved base blocks with the same cells, so each mean is the fraction of a single base block. Of each base
+    # block's 5 cells, 1 is in B1 and 2 are in B2, where the gene is in a module, and 2 are in B3, where it isn't. After
+    # them, a base block with no base correlation and one whose correlation barely changed are skipped. Of the degraded
+    # base blocks, one has the same cells, one has no cells, and one has only cells of B3.
+    nested_test("module sharing sums in float64") do
+        n_improved_base_blocks = 10_000
+        mean_no_module_fraction_per_side_per_gene = ones(Float32, 2, 1)
+        mean_shared_fraction_per_regulator_per_gene_per_side = [zeros(Float32, 2, 1), zeros(Float32, 2, 1)]
+        collect_gene_module_sharing!(;
+            gene_index = 1,
+            mean_no_module_fraction_per_side_per_gene,
+            mean_shared_fraction_per_regulator_per_gene_per_side,
+            base_correlation_per_base_block = [fill(0.5f0, n_improved_base_blocks); Float32[0, 0.5, 0.5, 0.5, 0.5]],
+            correlation_per_base_block = [fill(0.9f0, n_improved_base_blocks); Float32[0.9, 0.55, 0.1, 0.1, 0.1]],
+            n_base_blocks_per_side = Vector{Int}(undef, 2),
+            n_modular_base_blocks_per_side = Vector{Int}(undef, 2),
+            no_module_fraction_sum_per_side = Vector{Float64}(undef, 2),
+            shared_fraction_sum_per_regulator_per_side = Matrix{Float64}(undef, 2, 2),
+            min_changed_correlation = 0.1,
+            cells_of_base_blocks = BaseNeighborhoodCells(
+                [[Int32[1, 2, 3] for _ in 1:(n_improved_base_blocks + 3)]; [Int32[1, 2, 3], Int32[3]]],
+                [[Int32[1, 2, 2] for _ in 1:(n_improved_base_blocks + 3)]; [Int32[0, 0, 0], Int32[2]]],
+            ),
+            module_index_per_block_per_gene = reshape(Int32[1, 1, 0], 3, 1),
+            regulator_positions_per_module_per_block = [[Int32[1]], [Int32[2]], Vector{Int32}[]],
+        )
+        @test mean_no_module_fraction_per_side_per_gene == reshape(Float32[0.4, 0.7], 2, 1)
+        @test mean_shared_fraction_per_regulator_per_gene_per_side[1] == reshape(Float32[1 / 3, 2 / 3], 2, 1)
+        @test mean_shared_fraction_per_regulator_per_gene_per_side[2] == reshape(Float32[1 / 3, 2 / 3], 2, 1)
     end
 
     nested_test("excluded genes are never markers") do
