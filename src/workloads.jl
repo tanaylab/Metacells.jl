@@ -4,7 +4,6 @@ module Workloads
 
 using DataAxesFormats
 using PrecompileTools
-using Random
 
 using ..AnalyzeBlocks
 using ..AnalyzeGenes
@@ -15,6 +14,8 @@ using ..ComputeModules
 using ..Pipeline
 using ..ProjectCells
 using ..SharpenMetacells
+
+import Random.default_rng
 
 include("fixtures.jl")
 using .Fixtures
@@ -28,17 +29,29 @@ struct CompileCase
     workload_storages::Vector{String}
 end
 
-# The storages of real repositories: flat files, and packed (chunked and compressed) files. A memory data set gives the
-# same array types as flat files, so the tests use it as the reference.
-const WORKLOAD_STORAGES = ["files", "packed"]
+# The storages of real repositories: flat files, packed (chunked and compressed) files, and a chain of flat files opened
+# to be written to, as each step of a metacells pipeline writes through such a chain. A memory data set gives the same
+# array types as flat files, so the tests use it as the reference.
+const WORKLOAD_STORAGES = ["files", "packed", "write_chain"]
 
 # Each case calls the computation through `Core.invokelatest`, as a user's call is a dynamic call. A small function
 # called directly is inlined into its caller. Then its code isn't cached, so a user's first call compiles it.
 
 # A case of a `computation` of a single data set with the `fixtures`, given the `keywords` that suit the small data.
 function single_case(fixtures::Vector{Function}, computation::Function; keywords...)::CompileCase  # NOT COMPILED
+    return named_case(string(nameof(computation)), fixtures, computation; keywords...)
+end
+
+# A case of a `computation` of a single data set, like `single_case`, under the case `name`. This tells apart the cases
+# of one computation that differ in their `keywords`.
+function named_case(  # NOT COMPILED
+    name::AbstractString,
+    fixtures::Vector{Function},
+    computation::Function;
+    keywords...,
+)::CompileCase
     return CompileCase(
-        string(nameof(computation)),
+        name,
         ["daf" => fixtures],
         daf_per_name -> Core.invokelatest(computation, daf_per_name["daf"]; overwrite = true, keywords...),
         WORKLOAD_STORAGES,
@@ -75,9 +88,9 @@ const PROJECTED = Function[MODULES; add_projection!]
 const TYPED = Function[METACELLS; add_blocks!; add_projection!; add_types!]
 const CELLS_PROJECTED = Function[CELLS; add_projection!]
 
-# The cases, by the module of their computation. To cover a new computation (e.g. one a user's compile report shows),
-# add its case.
-const COMPILE_CASES = CompileCase[
+# The cases, by the module of their computation, with the metacells' UMIs stored dense. To cover a new computation (e.g.
+# one a user's compile report shows), add its case.
+const DENSE_UMIS_CASES = CompileCase[
     # analyze_metacells.jl
     single_case(METACELLS, compute_matrix_of_UMIs_per_gene_per_metacell!),
     single_case(METACELLS, compute_vector_of_n_cells_per_metacell!),
@@ -96,7 +109,7 @@ const COMPILE_CASES = CompileCase[
     single_case(MARKERS, compute_vector_of_is_correlated_with_skeleton_per_gene!),
 
     # compute_blocks.jl
-    single_case(MARKERS, compute_metacells_blocks!; rng = MersenneTwister(1)),
+    single_case(MARKERS, compute_metacells_blocks!),
 
     # analyze_blocks.jl
     single_case(BLOCKS, compute_matrix_of_UMIs_per_gene_per_block!),
@@ -126,13 +139,15 @@ const COMPILE_CASES = CompileCase[
     single_case(TYPED, compute_vector_of_type_per_block_by_metacells!),
 
     # compute_modules.jl
-    single_case(
+    single_case(NEIGHBORHOODS, compute_blocks_modules!; max_clusters = 2, min_strong_cells = 2, min_strong_UMIs = 1),
+    named_case(
+        "compute_blocks_modules!.module_status",
         NEIGHBORHOODS,
         compute_blocks_modules!;
         max_clusters = 2,
         min_strong_cells = 2,
         min_strong_UMIs = 1,
-        rng = MersenneTwister(1),
+        module_status = true,
     ),
 
     # analyze_modules.jl
@@ -172,7 +187,6 @@ const COMPILE_CASES = CompileCase[
         sharpening_round = 1,
         min_cells_in_metacell = 4,
         min_metacell_total_UMIs = 1,
-        rng = MersenneTwister(1),
     ),
 
     # pipeline.jl
@@ -180,7 +194,6 @@ const COMPILE_CASES = CompileCase[
         ["sharp_daf" => CELLS, "prev_daf" => PROJECTED, "score_daf" => PROJECTED],
         sharpen_round!;
         sharpening_round = 1,
-        rng = MersenneTwister(1),
     ),
     multi_case(["full_daf" => Function[PROJECTED; add_types!], "focus_daf" => METACELLS], absorb_cells!),
     CompileCase(
@@ -191,10 +204,33 @@ const COMPILE_CASES = CompileCase[
     ),
 ]
 
+# The same case, with the metacells' UMIs of each data set that has them stored sparse.
+function sparse_UMIs_case(compile_case::CompileCase)::CompileCase  # NOT COMPILED
+    return CompileCase(
+        "$(compile_case.name).sparse_UMIs",
+        Pair{String, Vector{Function}}[
+            daf_name => (add_metacells! in fixtures ? Function[fixtures; sparsify_metacells_UMIs!] : fixtures) for
+            (daf_name, fixtures) in compile_case.fixtures_per_daf
+        ],
+        compile_case.call,
+        compile_case.workload_storages,
+    )
+end
+
+# Every case: each of `DENSE_UMIS_CASES`, and again with sparse UMIs if it has metacells.
+const COMPILE_CASES = CompileCase[
+    DENSE_UMIS_CASES;
+    CompileCase[
+        sparse_UMIs_case(compile_case) for compile_case in DENSE_UMIS_CASES if
+        any(add_metacells! in fixtures for (_, fixtures) in compile_case.fixtures_per_daf)
+    ]
+]
+
 # The first of the `sharpening_rounds` of the `daf` (as the initial, base and score data), in a temporary directory.
 function first_sharpening_round(daf::DafReader)::Any
     return mktempdir() do directory
-        rng = MersenneTwister(1)
+        # The pipeline's scripts use the default random generator.
+        rng = default_rng()  # NOFLOSS
         rounds =
             Core.invokelatest(sharpening_rounds; initial_daf = daf, base_daf = daf, score_daf = daf, directory, rng)
         return iterate(rounds)
@@ -222,10 +258,22 @@ function open_dafs(
             files = Core.invokelatest(FilesDaf, path, "w"; name = daf_name)
             is_packed = storage == "packed"
             Core.invokelatest(copy_all!; destination = files, source = memory, relayout = false, packed = is_packed)
-            daf_per_name[daf_name] = Core.invokelatest(FilesDaf, path, "r+"; name = daf_name)
+            if storage == "write_chain"
+                daf_per_name[daf_name] = open_write_chain(path, daf_name)
+            else
+                daf_per_name[daf_name] = Core.invokelatest(FilesDaf, path, "r+"; name = daf_name)
+            end
         end
     end
     return daf_per_name
+end
+
+# Open the data in the `path` as a pipeline step does: read it through `complete_daf`, and chain a new files repository
+# above it, to be written to.
+function open_write_chain(path::AbstractString, daf_name::AbstractString)::DafWriter
+    base_daf = Core.invokelatest(complete_daf, path; name = daf_name)
+    new_daf = Core.invokelatest(FilesDaf, "$(path).new", "w"; name = "$(daf_name).new")
+    return Core.invokelatest(complete_chain!; base_daf, new_daf, name = "$(daf_name).chain")
 end
 
 # Run the case on the `storage`, in a temporary directory, and return what its call returned.

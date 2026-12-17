@@ -17,6 +17,7 @@ export add_modules!
 export add_neighborhoods!
 export add_projection!
 export add_types!
+export sparsify_metacells_UMIs!
 
 # The genes of each program, by index. G11 is lateral, and G12 is excluded.
 const RISING_GENES = 1:5
@@ -81,9 +82,14 @@ function cells_UMIs()::SparseMatrixCSC{UInt32, Int32}
     return SparseMatrixCSC{UInt32, Int32}(sparse(round.(UInt32, 20 .* level_per_gene_per_cell())))
 end
 
-# A mask of `n_entries` which is set at the `indices`, sparse with `UInt16` indices, as real repositories store masks.
-function sparse_mask(n_entries::Integer, indices::AbstractVector{<:Integer})::SparseVector{Bool, UInt16}
-    return SparseVector(n_entries, UInt16.(indices), fill(true, length(indices)))
+# A mask of `n_entries` which is set at the `indices`, sparse with `I` indices, as real repositories store masks. A real
+# gene mask has `UInt16` indices. A real cell mask has `UInt32` indices once there are more than 65,535 cells.
+function sparse_mask(
+    n_entries::Integer,
+    indices::AbstractVector{<:Integer},
+    ::Type{I},
+)::SparseVector{Bool, I} where {I <: Unsigned}
+    return SparseVector(n_entries, I.(indices), fill(true, length(indices)))
 end
 
 # A mask of the genes whose indices satisfy the `predicate`.
@@ -101,13 +107,13 @@ function add_cells!(daf::DafWriter)::Nothing
     add_axis!(daf, "gene", GENE_NAMES)
     add_axis!(daf, "cell", CELL_NAMES)
     UMIs_per_gene_per_cell = cells_UMIs()
-    is_excluded_per_cell = sparse_mask(N_CELLS, Int[])
-    is_excluded_per_gene = sparse_mask(N_GENES, [EXCLUDED_GENE])
-    is_lateral_per_gene = sparse_mask(N_GENES, [LATERAL_GENE])
+    is_excluded_per_cell = sparse_mask(N_CELLS, Int[], UInt32)
+    is_excluded_per_gene = sparse_mask(N_GENES, [EXCLUDED_GENE], UInt16)
+    is_lateral_per_gene = sparse_mask(N_GENES, [LATERAL_GENE], UInt16)
     set_matrix!(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)  # NOJET
     set_vector!(daf, "cell", "total_UMIs", UInt32.(vec(sum(UMIs_per_gene_per_cell; dims = 1))))
     set_vector!(daf, "cell", "is_excluded", is_excluded_per_cell)  # NOJET
-    set_vector!(daf, "gene", "is_excluded", is_excluded_per_gene)
+    set_vector!(daf, "gene", "is_excluded", is_excluded_per_gene)  # NOJET
     set_vector!(daf, "gene", "is_lateral", is_lateral_per_gene)
     set_vector!(daf, "gene", "is_forbidden", gene_mask(gene_index -> gene_index == LATERAL_GENE))
     set_vector!(daf, "gene", "is_regulator", gene_mask(gene_index -> gene_index in (1, 6)))
@@ -128,6 +134,15 @@ function add_metacells!(daf::DafWriter)::Nothing
     set_matrix!(daf, "gene", "metacell", "UMIs", UMIs_per_gene_per_metacell)
     set_matrix!(daf, "gene", "metacell", "linear_fraction", linear_fraction_per_gene_per_metacell)
     set_matrix!(daf, "gene", "metacell", "log_linear_fraction", log2.(linear_fraction_per_gene_per_metacell .+ 1.0f-5))
+    return nothing
+end
+
+# Store the metacells' UMIs sparse, with `UInt32` indices. `bestify` stores them this way when they are sparse enough
+# (e.g. in hspc), and dense otherwise (e.g. in cd34), so the workload covers both.
+function sparsify_metacells_UMIs!(daf::DafWriter)::Nothing
+    UMIs_per_gene_per_metacell = Fixtures.UMIs_per_gene_per_metacell(cells_UMIs())
+    sparse_UMIs_per_gene_per_metacell = SparseMatrixCSC{UInt32, UInt32}(sparse(UMIs_per_gene_per_metacell))
+    set_matrix!(daf, "gene", "metacell", "UMIs", sparse_UMIs_per_gene_per_metacell; overwrite = true)  # NOJET
     return nothing
 end
 
@@ -267,7 +282,7 @@ end
 # Add each cell's projection (to its own metacell and block), and the cells' outlier masks.
 function add_projection!(daf::DafWriter)::Nothing
     block_name_per_cell = BLOCK_NAMES[BLOCK_INDEX_PER_METACELL[METACELL_INDEX_PER_CELL]]
-    is_base_outlier_per_cell = sparse_mask(N_CELLS, Int[])
+    is_base_outlier_per_cell = sparse_mask(N_CELLS, Int[], UInt32)
     set_vector!(daf, "cell", "projected_metacell", METACELL_NAMES[METACELL_INDEX_PER_CELL])
     set_vector!(daf, "cell", "projected_block", block_name_per_cell)
     set_vector!(daf, "cell", "block.closest_by_pertinent_markers", block_name_per_cell)

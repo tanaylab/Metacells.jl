@@ -12,6 +12,7 @@ const KNOWN_COMPILE_GAPS = Set{String}([
     "compute_vector_of_correlation_between_cells_and_punctuated_metacells_per_gene!.packed",
     "compute_vector_of_total_UMIs_per_block!.files",
     "compute_vector_of_total_UMIs_per_metacell!.files",
+    "compute_vector_of_total_UMIs_per_metacell!.sparse_UMIs.files",
     "compute_vector_of_type_per_metacell_by_cells!.files",
     "compute_vector_of_type_per_metacell_by_cells!.packed",
     "sharpen_metacells!.files",
