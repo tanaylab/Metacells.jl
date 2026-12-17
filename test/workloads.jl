@@ -5,7 +5,6 @@ const KNOWN_COMPILE_GAPS = Set{String}([
     "compute_blocks_modules!.files",
     "compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block!.files",
     "compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block!.packed",
-    "compute_matrix_of_linear_fraction_per_gene_per_metacell!.files",
     "compute_matrix_of_UMIs_per_gene_per_block!.files",
     "compute_matrix_of_UMIs_per_gene_per_metacell!.files",
     "compute_metacells_blocks!.files",
