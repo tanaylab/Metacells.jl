@@ -444,7 +444,7 @@ function fill_vector_of_is_correlated_with_skeleton_per_gene!(;
     scratch_per_marker::AbstractVector{<:AbstractFloat},
     scratch_marker_window::AbstractVector{<:AbstractFloat},
 )::Nothing
-    zero_cor_between_matrices_columns(
+    zero_cor_between_matrices_columns(  # NOJET
         log_fraction_per_metacell_per_skeleton,
         log_fraction_per_metacell_per_marker;
         result = correlation_per_skeleton_per_marker,
