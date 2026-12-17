@@ -489,7 +489,7 @@ function import_mask_matrix(
             mask_vector = plain_array(named_mask_vector)
             @assert eltype(mask_vector) == Bool
             if !(mask_vector isa SparseVector{Bool})
-                mask_vector = SparseVector{Bool}(mask_vector)
+                mask_vector = sparse_vector(mask_vector)
             end
             push!(mask_vectors, mask_vector)
         end
@@ -584,7 +584,7 @@ function import_scalars_data(;
     overwrite::Bool,
     insist::Bool,
 )::Nothing
-    for scalar_name in scalars_set(source)  # NOJET
+    for scalar_name in scalars_set(source)
         data = ("=", nothing)
 
         # `__name__` is the `AnnData` object's own name, which the destination has one of already.
