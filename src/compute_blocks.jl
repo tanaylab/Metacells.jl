@@ -36,8 +36,8 @@ import Metacells.Contracts.vector_of_total_UMIs_per_metacell
 
 # The low and high log of the confidence interval of the linear fraction of each skeleton gene in each metacell.
 @kwdef struct ConfidenceIntervals
-    low_log_linear_fraction_per_skeleton_per_metacell::AbstractMatrix{<:AbstractFloat}
-    high_log_linear_fraction_per_skeleton_per_metacell::AbstractMatrix{<:AbstractFloat}
+    low_log_linear_fraction_per_skeleton_per_metacell::Matrix{Float32}
+    high_log_linear_fraction_per_skeleton_per_metacell::Matrix{Float32}
 end
 
 """
@@ -156,8 +156,12 @@ $(CONTRACT)
     metacell_indices_per_block = collect_group_members(block_index_per_metacell)
     name_per_block = group_names(axis_vector(daf, "metacell"), metacell_indices_per_block; prefix)
 
+    block_name_per_metacell = (@barrier begin
+        name_per_block[block_index_per_metacell]
+    end)::Vector{String}
+
     add_axis!(daf, "block", name_per_block; overwrite)
-    set_vector!(daf, "metacell", "block", name_per_block[block_index_per_metacell]; overwrite)
+    set_vector!(daf, "metacell", "block", block_name_per_metacell; overwrite)
 
     @debug "Blocks: $(n_blocks)" _group = :mcs_results
 
@@ -252,9 +256,11 @@ function compute_max_skeleton_fold_distance_between_metacells(
             )
             @assert_matrix(significant_fold_per_skeleton_per_other_metacell, n_skeletons, n_other_metacells, Columns)
 
-            distances_between_base_and_other_metacells =
-                vec(maximum(significant_fold_per_skeleton_per_other_metacell; dims = 1))
-            @assert_vector(distances_between_base_and_other_metacells, n_other_metacells)
+            distances_between_base_and_other_metacells = Vector{Float32}(undef, n_other_metacells)
+            maximum!(
+                reshape(distances_between_base_and_other_metacells, 1, n_other_metacells),
+                significant_fold_per_skeleton_per_other_metacell,
+            )
 
             distances_between_metacells[index_per_other_metacell, base_metacell_index] .=
                 distances_between_base_and_other_metacells
