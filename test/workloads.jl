@@ -3,19 +3,10 @@
 # compiling, so it must then be removed.
 const KNOWN_COMPILE_GAPS = Set{String}([
     "compute_blocks_modules!.files",
-    "compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block!.files",
-    "compute_matrix_of_confusion_by_closest_by_pertinent_markers_per_block_per_block!.packed",
     "compute_matrix_of_UMIs_per_gene_per_metacell!.files",
     "compute_metacells_blocks!.files",
-    "compute_vector_of_correlation_between_cells_and_punctuated_metacells_per_gene!.packed",
-    "compute_vector_of_total_UMIs_per_block!.files",
-    "compute_vector_of_total_UMIs_per_metacell!.files",
-    "compute_vector_of_total_UMIs_per_metacell!.sparse_UMIs.files",
-    "compute_vector_of_type_per_metacell_by_cells!.files",
-    "compute_vector_of_type_per_metacell_by_cells!.packed",
     "sharpen_metacells!.files",
     "sharpen_round!.files",
-    "sharpen_round!.packed",
 ])
 
 nested_test("workloads") do
