@@ -406,7 +406,11 @@ function compute_block_modules!(;
             )
         end
 
-        lateral_cluster_per_gene[indices_of_lateral_environment_markers] .= kmeans_results.assignments
+        lateral_cluster_per_lateral_environment_marker = kmeans_results.assignments
+        @barrier begin
+            lateral_cluster_per_gene[indices_of_lateral_environment_markers] .=
+                lateral_cluster_per_lateral_environment_marker
+        end
 
         # The buffered k-means result aliases the reusable `kmeans_buffers`, which the local-gene k-means below
         # overwrites; copy the lateral cluster centers so they survive for the lateral-ish detection later.
