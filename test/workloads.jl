@@ -3,7 +3,6 @@
 # compiling, so it must then be removed.
 const KNOWN_COMPILE_GAPS = Set{String}([
     "compute_blocks_modules!.files",
-    "compute_matrix_of_UMIs_per_gene_per_metacell!.files",
     "compute_metacells_blocks!.files",
     "sharpen_metacells!.files",
     "sharpen_round!.files",
