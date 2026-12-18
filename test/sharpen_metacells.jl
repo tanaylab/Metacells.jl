@@ -366,7 +366,7 @@ nested_test("sharpen_metacells") do
             total_UMIs_per_cell = UInt32[3_000_000_000, 3_000_000_000],
             gene_fraction_regularization = 1.0f-5,
             walkable_block_index = 1,
-            block_cell_indices = [1, 2],
+            block_cell_indices = UInt32[1, 2],
             affected_prev_block_indices = Int[],
             gene_index_per_pertinent_marker = [1],
             pertinent_marker_position_per_series_per_prev_block = Dict{Int, Vector{Int}}(),
@@ -431,13 +431,13 @@ nested_test("sharpen_metacells") do
         max_k = 6
         dispersion_context = DispersionContext(;
             total_UMIs_per_cell = fill(UInt32(1000), n_points),
-            block_cell_indices = collect(1:n_points),
+            block_cell_indices = collect(UInt32(1):UInt32(n_points)),
             module_UMIs_per_found_module_per_block_cell,
             is_found_per_module = trues(2),
-            normalized_UMIs_quantile = 0.1,
+            normalized_UMIs_quantile = 0.1f0,
             min_module_UMIs = 1,
-            min_cells_dispersion = 0.0,
-            max_cells_dispersion = 2.0,
+            min_cells_dispersion = 0.0f0,
+            max_cells_dispersion = 2.0f0,
             min_cluster_size = 5,
         )
         sizes_buffers = KmeansSizesBuffers{Float32}(; n_dims = 2, max_k, n_points)

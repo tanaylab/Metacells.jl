@@ -160,34 +160,34 @@ end
 
 @kwdef struct LocalClusters
     n_clusters::Int
-    block_cell_indices::AbstractVector{<:Integer}
-    cluster_index_per_block_cell::AbstractVector{<:Integer}
+    block_cell_indices::Vector{UInt32}
+    cluster_index_per_block_cell::Vector{Int}
 end
 
-@kwdef struct DispersionContext
-    total_UMIs_per_cell::AbstractVector{<:Integer}
-    block_cell_indices::AbstractVector{<:Integer}
-    module_UMIs_per_found_module_per_block_cell::AbstractMatrix{UInt32}
+@kwdef struct DispersionContext{U <: AbstractVector{<:Integer}, M <: AbstractMatrix{UInt32}}
+    total_UMIs_per_cell::U
+    block_cell_indices::Vector{UInt32}
+    module_UMIs_per_found_module_per_block_cell::M
     is_found_per_module::BitVector
-    normalized_UMIs_quantile::AbstractFloat
-    min_module_UMIs::Integer
-    min_cells_dispersion::AbstractFloat
-    max_cells_dispersion::AbstractFloat
-    min_cluster_size::Integer
+    normalized_UMIs_quantile::Float32
+    min_module_UMIs::Int
+    min_cells_dispersion::Float32
+    max_cells_dispersion::Float32
+    min_cluster_size::Int
 end
 
-@kwdef mutable struct DeltaCorrelationContext
+@kwdef mutable struct DeltaCorrelationContext{U <: AbstractVector{<:Integer}}
     # Global baseline (shared across walkable blocks).
-    grouped_per_prev_block::AbstractVector{GroupedSeriesCorrelations}
-    baseline_mean_correlation_per_prev_block::AbstractVector{Float64}
-    group_index_per_block_per_prev_block::AbstractMatrix{<:Integer}
-    total_UMIs_per_cell::AbstractVector{<:Integer}
+    grouped_per_prev_block::Vector{GroupedSeriesCorrelations}
+    baseline_mean_correlation_per_prev_block::Vector{Float64}
+    group_index_per_block_per_prev_block::Matrix{Int}
+    total_UMIs_per_cell::U
     gene_fraction_regularization::Float32
     # Per-walkable-block (assigned per work item before the `compute_delta_correlation` call).
     walkable_block_index::Int
-    block_cell_indices::AbstractVector{<:Integer}
-    affected_prev_block_indices::AbstractVector{<:Integer}
-    gene_index_per_pertinent_marker::AbstractVector{<:Integer}
+    block_cell_indices::Vector{UInt32}
+    affected_prev_block_indices::Vector{Int}
+    gene_index_per_pertinent_marker::Vector{Int}
     pertinent_marker_position_per_series_per_prev_block::Dict{Int, Vector{Int}}
     block_cell_position_per_point_per_prev_block::Dict{Int, Vector{Int}}
     fixed_per_block_cell_per_pertinent_marker::Matrix{Float32}
@@ -784,14 +784,14 @@ function compute_preferred_block_index_per_cell_per_block(;
     std_fraction_regularization_per_block::AbstractVector{<:AbstractFloat},
     kmeans_buffer_pool::Channel{KMeansBuffers{Float32}},
     rng::AbstractRNG,
-)::Vector{Maybe{SparseVector{<:Integer}}}
+)::Vector{Maybe{SparseVector{Int, UInt32}}}
     n_cells = length(block_index_per_cell)
     n_blocks = length(name_per_block)
     max_n_block_modules = maximum(n_modules_per_block)
 
     max_n_neighborhood_cells = maximum(n_neighborhood_cells_per_block)
 
-    preferred_block_index_per_cell_per_block = Vector{Maybe{SparseVector{<:Integer}}}(undef, n_blocks)
+    preferred_block_index_per_cell_per_block = Vector{Maybe{SparseVector{Int, UInt32}}}(undef, n_blocks)
     preferred_block_index_per_cell_per_block .= nothing
 
     n_genes = size(module_index_per_gene_per_block, 1)
@@ -984,7 +984,7 @@ end
 
 function compute_preferred_block_index_of_cells(;
     block_index_per_cell::AbstractVector{<:Integer},
-    preferred_block_index_per_cell_per_block::Vector{Maybe{SparseVector{<:Integer}}},
+    preferred_block_index_per_cell_per_block::Vector{Maybe{SparseVector{Int, UInt32}}},
 )::Vector{<:Integer}
     n_cells = length(block_index_per_cell)
 
@@ -1053,7 +1053,7 @@ function compute_local_clusters(;
     n_modules::Integer,
     n_modules_per_block::AbstractVector{<:Integer},
     UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
-    total_UMIs_per_cell::AbstractVector{<:Integer},
+    total_UMIs_per_cell::U,
     min_cells_in_metacell::Integer,
     max_cells_in_metacell::Integer,
     min_metacell_total_UMIs::Integer,
@@ -1079,7 +1079,7 @@ function compute_local_clusters(;
     kmeans_sizes_max_buffers_per_worker::AbstractVector{<:KmeansSizesBuffers},
     kmeans_buffer_pool::Channel{KMeansBuffers{Float32}},
     rng::AbstractRNG,
-)::AbstractVector{Maybe{LocalClusters}}
+)::AbstractVector{Maybe{LocalClusters}} where {U <: AbstractVector{<:Integer}}
     n_cells = length(total_UMIs_per_cell)
     n_blocks = size(is_found_per_module_per_block, 2)
     n_genes = size(module_index_per_gene_per_block, 1)
@@ -1172,11 +1172,11 @@ function compute_local_clusters(;
             block_cell_indices,
             module_UMIs_per_found_module_per_block_cell,
             is_found_per_module,
-            normalized_UMIs_quantile,
-            min_module_UMIs,
-            min_cells_dispersion = min_cells_dispersion_in_metacell,
-            max_cells_dispersion = max_cells_dispersion_in_metacell,
-            min_cluster_size = min_cells_in_metacell,
+            normalized_UMIs_quantile = Float32(normalized_UMIs_quantile),
+            min_module_UMIs = Int(min_module_UMIs),
+            min_cells_dispersion = Float32(min_cells_dispersion_in_metacell),
+            max_cells_dispersion = Float32(max_cells_dispersion_in_metacell),
+            min_cluster_size = Int(min_cells_in_metacell),
         )
 
         # The block's single cluster is also its last one, so it is kept even if it is too small.
@@ -1276,7 +1276,7 @@ function compute_local_clusters(;
     n_work_items = length(walkable_position_per_work_item)
 
     # Shared by the loop over the work items and the loop over the walkable blocks.
-    delta_context_per_worker = DeltaCorrelationContext[
+    delta_context_per_worker = DeltaCorrelationContext{U}[
         DeltaCorrelationContext(;
             grouped_per_prev_block,
             baseline_mean_correlation_per_prev_block,
@@ -1285,7 +1285,7 @@ function compute_local_clusters(;
             gene_fraction_regularization = Float32(gene_fraction_regularization),
             # Per-walkable-block fields - re-assigned per work item.
             walkable_block_index = 0,
-            block_cell_indices = Int[],
+            block_cell_indices = UInt32[],
             affected_prev_block_indices = Int[],
             gene_index_per_pertinent_marker = Int[],
             pertinent_marker_position_per_series_per_prev_block = Dict{Int, Vector{Int}}(),
