@@ -512,7 +512,9 @@ function compute_block_modules!(;
         return nothing
     end
 
-    n_clusters = size(z_score_per_environment_metacell_per_cluster, 2)
+    n_clusters = (@barrier begin
+        size(z_score_per_environment_metacell_per_cluster, 2)
+    end)::Int
     @assert 0 < n_clusters <= max_clusters
     anchor_local_position_per_cluster = fill(UInt32(0), n_clusters)
     cluster_index_of_anchor_local_position = Dict{UInt32, UInt32}()

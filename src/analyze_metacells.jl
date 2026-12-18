@@ -714,7 +714,7 @@ end
 
 # An explicit initial embedding for `UMAP.fit`, instead of its spectral initialization.
 struct PriorInitialization <: UMAP.AbstractInitialization
-    position_per_point::AbstractVector{<:AbstractVector{<:AbstractFloat}}
+    position_per_point::Vector{Vector{Float32}}
 end
 
 # `UMAP.optimize_embedding!` mutates the embedding in place, so hand it a copy of the prior positions.
@@ -904,8 +904,10 @@ $(CONTRACT2)
             return UMAP.fit(knn_graph, 2; options..., init, n_epochs = 200)
         end
     end
-    set_vector!(daf, "metacell", "umap_x", Float32[point[1] for point in result.embedding]; overwrite)
-    set_vector!(daf, "metacell", "umap_y", Float32[point[2] for point in result.embedding]; overwrite)
+    @barrier begin
+        set_vector!(daf, "metacell", "umap_x", Float32[point[1] for point in result.embedding]; overwrite)
+        set_vector!(daf, "metacell", "umap_y", Float32[point[2] for point in result.embedding]; overwrite)
+    end
     return nothing
 end
 
@@ -944,9 +946,11 @@ $(CONTRACT)
     result = with_global_rng(rng) do
         return UMAP.fit(knn_graph, 3; metric = :precomputed, min_dist, n_neighbors)
     end
-    set_vector!(daf, "metacell", "umap_u", Float32[point[1] for point in result.embedding]; overwrite)
-    set_vector!(daf, "metacell", "umap_v", Float32[point[2] for point in result.embedding]; overwrite)
-    set_vector!(daf, "metacell", "umap_w", Float32[point[3] for point in result.embedding]; overwrite)
+    @barrier begin
+        set_vector!(daf, "metacell", "umap_u", Float32[point[1] for point in result.embedding]; overwrite)
+        set_vector!(daf, "metacell", "umap_v", Float32[point[2] for point in result.embedding]; overwrite)
+        set_vector!(daf, "metacell", "umap_w", Float32[point[3] for point in result.embedding]; overwrite)
+    end
     return nothing
 end
 
