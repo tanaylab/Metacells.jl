@@ -176,6 +176,39 @@ end
     min_cluster_size::Int
 end
 
+# The cells of a block whose prev block is known, ordered by their prev block. The cells of each prev block form a run.
+# The block's group in an affected prev block's grouped correlations holds the runs of the prev blocks in its
+# neighborhood.
+struct BlockRuns
+    block_cell_position_per_run_cell::Vector{Int}
+    first_run_cell_per_run::Vector{Int}
+    run_indices_per_prev_block::Dict{Int, Vector{Int}}
+end
+
+# Per-worker scratch for the sums of a block's runs per pertinent marker, and for the sums of one of its groups per
+# series. The series of a group are some of the block's pertinent markers.
+struct GroupSumsScratch
+    n_active_per_run::Vector{Int}
+    sum_fixed_per_pertinent_marker_per_run::Matrix{Float64}
+    sum_squared_fixed_per_pertinent_marker_per_run::Matrix{Float64}
+    sum_variable_per_pertinent_marker_per_run::Matrix{Float64}
+    sum_squared_variable_per_pertinent_marker_per_run::Matrix{Float64}
+    sum_product_per_pertinent_marker_per_run::Matrix{Float64}
+    sum_fixed_per_series::Vector{Float64}
+    sum_squared_fixed_per_series::Vector{Float64}
+    sum_variable_per_series::Vector{Float64}
+    sum_squared_variable_per_series::Vector{Float64}
+    sum_product_per_series::Vector{Float64}
+end
+
+function GroupSumsScratch(n_pertinent_markers::Integer, n_runs::Integer)::GroupSumsScratch
+    return GroupSumsScratch(
+        Vector{Int}(undef, n_runs),
+        ntuple(_ -> Matrix{Float64}(undef, n_pertinent_markers, n_runs), 5)...,
+        ntuple(_ -> Vector{Float64}(undef, n_pertinent_markers), 5)...,
+    )
+end
+
 @kwdef mutable struct DeltaCorrelationContext{U <: AbstractVector{<:Integer}}
     # Global baseline (shared across walkable blocks).
     grouped_per_prev_block::Vector{GroupedSeriesCorrelations}
@@ -189,7 +222,7 @@ end
     affected_prev_block_indices::Vector{Int}
     gene_index_per_pertinent_marker::Vector{Int}
     pertinent_marker_position_per_series_per_prev_block::Dict{Int, Vector{Int}}
-    block_cell_position_per_point_per_prev_block::Dict{Int, Vector{Int}}
+    block_runs::BlockRuns
     fixed_per_block_cell_per_pertinent_marker::Matrix{Float32}
     # Per-thread scratch (sized to the walkable blocks' maxima).
     total_UMIs_per_max_cluster::Vector{UInt64}
@@ -197,6 +230,7 @@ end
     variable_per_block_cell_per_pertinent_marker::Matrix{Float32}
     is_active_per_block_cell::Vector{Bool}
     punctuated_total_per_block_cell::Vector{Float32}
+    group_sums_scratch::GroupSumsScratch
 end
 
 struct SolutionCandidate
@@ -1235,7 +1269,7 @@ function compute_local_clusters(;
         affected_prev_block_indices_per_walkable_block,
         gene_index_per_pertinent_marker_per_walkable_block,
         pertinent_marker_position_per_series_per_prev_block_per_walkable_block,
-        block_cell_position_per_point_per_prev_block_per_walkable_block,
+        block_runs_per_walkable_block,
     ) = precompute_walkable_indirection(
         walkable_block_indices,
         block_cell_indices_per_block,
@@ -1247,6 +1281,8 @@ function compute_local_clusters(;
     )
 
     n_walkable_blocks = length(walkable_block_indices)
+    max_n_runs =
+        maximum(block_runs -> length(block_runs.first_run_cell_per_run) - 1, block_runs_per_walkable_block; init = 0)
 
     # Flatten (walkable_position, candidate_index) into a single work list covering *all* candidates - whichever index
     # is the current baseline for a walkable block is short-circuited inside the Phase 2 body to `delta = 0`. Going
@@ -1289,7 +1325,7 @@ function compute_local_clusters(;
             affected_prev_block_indices = Int[],
             gene_index_per_pertinent_marker = Int[],
             pertinent_marker_position_per_series_per_prev_block = Dict{Int, Vector{Int}}(),
-            block_cell_position_per_point_per_prev_block = Dict{Int, Vector{Int}}(),
+            block_runs = BlockRuns(Int[], [1], Dict{Int, Vector{Int}}()),
             fixed_per_block_cell_per_pertinent_marker = Matrix{Float32}(undef, 0, 0),
             # Per-worker scratch.
             total_UMIs_per_max_cluster = Vector{UInt64}(undef, max_n_kmeans_clusters),
@@ -1305,6 +1341,7 @@ function compute_local_clusters(;
             ),
             is_active_per_block_cell = Vector{Bool}(undef, max_n_walkable_block_cells),
             punctuated_total_per_block_cell = Vector{Float32}(undef, max_n_walkable_block_cells),
+            group_sums_scratch = GroupSumsScratch(max_n_pertinent_markers, max_n_runs),
         ) for _ in 1:max_worker_id(max(n_work_items, n_walkable_blocks))
     ]
     delta_per_work_item = Vector{Float32}(undef, n_work_items)
@@ -1368,7 +1405,7 @@ function compute_local_clusters(;
         walkable_block_indices,
         gene_index_per_pertinent_marker_per_walkable_block,
         pertinent_marker_position_per_series_per_prev_block_per_walkable_block,
-        block_cell_position_per_point_per_prev_block_per_walkable_block,
+        block_runs_per_walkable_block,
         baseline_metacell_index_per_cell,
         total_UMIs_per_baseline_metacell,
         first_baseline_metacell_per_block,
@@ -1427,8 +1464,7 @@ function compute_local_clusters(;
                     gene_index_per_pertinent_marker_per_walkable_block[walkable_position]
                 delta_context.pertinent_marker_position_per_series_per_prev_block =
                     pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position]
-                delta_context.block_cell_position_per_point_per_prev_block =
-                    block_cell_position_per_point_per_prev_block_per_walkable_block[walkable_position]
+                delta_context.block_runs = block_runs_per_walkable_block[walkable_position]
                 delta_context.fixed_per_block_cell_per_pertinent_marker =
                     fixed_per_block_cell_per_pertinent_marker_per_walkable_block[walkable_position]
                 delta_per_work_item[work_index] = compute_delta_correlation(
@@ -1495,8 +1531,7 @@ function compute_local_clusters(;
                 gene_index_per_pertinent_marker_per_walkable_block[walkable_position]
             delta_context.pertinent_marker_position_per_series_per_prev_block =
                 pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position]
-            delta_context.block_cell_position_per_point_per_prev_block =
-                block_cell_position_per_point_per_prev_block_per_walkable_block[walkable_position]
+            delta_context.block_runs = block_runs_per_walkable_block[walkable_position]
             delta_context.fixed_per_block_cell_per_pertinent_marker =
                 fixed_per_block_cell_per_pertinent_marker_per_walkable_block[walkable_position]
             populate_candidate_scratches!(
@@ -1510,24 +1545,19 @@ function compute_local_clusters(;
 
             # Apply the change to this block's group in each affected prev block's grouped correlations. No other
             # walkable block changes the same group, so no lock is needed; the totals are updated after the loop.
-            pertinent_marker_position_per_series_per_prev_block =
-                pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position]
-            for prev_block_index in affected_prev_block_indices_per_walkable_block[walkable_position]
+            fill_run_sums!(delta_context)
+            for prev_block_index in delta_context.affected_prev_block_indices
                 group_index_in_prev_block = group_index_per_block_per_prev_block[block_index, prev_block_index]
                 @assert group_index_in_prev_block > 0
-                grouped_for_prev_block = grouped_per_prev_block[prev_block_index]
-                block_cell_position_per_point =
-                    block_cell_position_per_point_per_prev_block_per_walkable_block[walkable_position][prev_block_index]
-                pertinent_marker_position_per_series =
-                    pertinent_marker_position_per_series_per_prev_block[prev_block_index]
                 replace_group!(
-                    grouped_for_prev_block,
-                    group_index_in_prev_block,
-                    delta_context.fixed_per_block_cell_per_pertinent_marker,
-                    delta_context.variable_per_block_cell_per_pertinent_marker,
-                    delta_context.is_active_per_block_cell,
-                    block_cell_position_per_point,
-                    pertinent_marker_position_per_series,
+                    grouped_per_prev_block[prev_block_index],
+                    group_index_in_prev_block;
+                    prev_block_group_sums!(
+                        delta_context.group_sums_scratch,
+                        delta_context.block_runs,
+                        prev_block_index,
+                        delta_context.pertinent_marker_position_per_series_per_prev_block[prev_block_index],
+                    )...,
                 )
             end
             return nothing
@@ -2586,7 +2616,7 @@ function fill_grouped_correlations!(;
     walkable_block_indices::AbstractVector{<:Integer},
     gene_index_per_pertinent_marker_per_walkable_block::AbstractVector{<:AbstractVector{<:Integer}},
     pertinent_marker_position_per_series_per_prev_block_per_walkable_block::AbstractVector{Dict{Int, Vector{Int}}},
-    block_cell_position_per_point_per_prev_block_per_walkable_block::AbstractVector{Dict{Int, Vector{Int}}},
+    block_runs_per_walkable_block::AbstractVector{BlockRuns},
     baseline_metacell_index_per_cell::AbstractVector{<:Integer},
     total_UMIs_per_baseline_metacell::AbstractVector{<:Integer},
     first_baseline_metacell_per_block::AbstractVector{<:Integer},
@@ -2621,16 +2651,15 @@ function fill_grouped_correlations!(;
 
     fill!(group_index_per_block_per_prev_block, 0)
     for prev_block_index in 1:n_prev_blocks
-        n_points_per_group = Int[]
+        n_groups = 0
         for block_index in 1:n_blocks
-            n_points = n_points_per_block_per_prev_block[block_index, prev_block_index]
-            if n_points > 0
-                push!(n_points_per_group, n_points)
-                group_index_per_block_per_prev_block[block_index, prev_block_index] = length(n_points_per_group)
+            if n_points_per_block_per_prev_block[block_index, prev_block_index] > 0
+                n_groups += 1
+                group_index_per_block_per_prev_block[block_index, prev_block_index] = n_groups
             end
         end
         grouped_per_prev_block[prev_block_index] = GroupedSeriesCorrelations(
-            n_points_per_group,
+            n_groups,
             length(pertinent_neighborhood_marker_gene_indices_per_prev_block[prev_block_index]),
         )
     end
@@ -2660,6 +2689,7 @@ function fill_grouped_correlations!(;
         Matrix{Float32}[Matrix{Float32}(undef, 0, 0) for _ in 1:n_workers]
     variable_per_block_cell_per_pertinent_marker_per_worker =
         Matrix{Float32}[Matrix{Float32}(undef, 0, 0) for _ in 1:n_workers]
+    group_sums_scratch_per_worker = GroupSumsScratch[GroupSumsScratch(0, 0) for _ in 1:n_workers]
 
     regularization = Float32(gene_fraction_regularization)
 
@@ -2680,26 +2710,21 @@ function fill_grouped_correlations!(;
             gene_index_per_pertinent_marker = gene_index_per_pertinent_marker_per_walkable_block[walkable_position]
             pertinent_marker_position_per_series_per_prev_block =
                 pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position]
-            block_cell_position_per_point_per_prev_block =
-                block_cell_position_per_point_per_prev_block_per_walkable_block[walkable_position]
+            block_runs = block_runs_per_walkable_block[walkable_position]
             pertinent_marker_position_per_gene[gene_index_per_pertinent_marker] .=
                 1:length(gene_index_per_pertinent_marker)
         else
-            (
-                _,
-                gene_index_per_pertinent_marker,
-                pertinent_marker_position_per_series_per_prev_block,
-                block_cell_position_per_point_per_prev_block,
-            ) = compute_block_indirection(;
-                block_cell_indices,
-                prev_block_index_per_cell,
-                is_in_prev_neighborhood_per_other_prev_block_per_prev_block,
-                pertinent_neighborhood_marker_gene_indices_per_prev_block,
-                is_prev_block_of_block = is_prev_block_of_block_per_worker[worker_id],
-                is_affected_prev_block = is_affected_prev_block_per_worker[worker_id],
-                is_pertinent_marker_for_block = is_pertinent_marker_for_block_per_worker[worker_id],
-                pertinent_marker_position_per_gene,
-            )
+            (_, gene_index_per_pertinent_marker, pertinent_marker_position_per_series_per_prev_block, block_runs) =
+                compute_block_indirection(;
+                    block_cell_indices,
+                    prev_block_index_per_cell,
+                    is_in_prev_neighborhood_per_other_prev_block_per_prev_block,
+                    pertinent_neighborhood_marker_gene_indices_per_prev_block,
+                    is_prev_block_of_block = is_prev_block_of_block_per_worker[worker_id],
+                    is_affected_prev_block = is_affected_prev_block_per_worker[worker_id],
+                    is_pertinent_marker_for_block = is_pertinent_marker_for_block_per_worker[worker_id],
+                    pertinent_marker_position_per_gene,
+                )
         end
         n_pertinent_markers = length(gene_index_per_pertinent_marker)
 
@@ -2792,19 +2817,38 @@ function fill_grouped_correlations!(;
         end
         pertinent_marker_position_per_gene[gene_index_per_pertinent_marker] .= 0
 
-        for (prev_block_index, block_cell_position_per_point) in block_cell_position_per_point_per_prev_block
+        group_sums_scratch = grown_group_sums_scratch!(
+            group_sums_scratch_per_worker,
+            worker_id,
+            n_pertinent_markers,
+            length(block_runs.first_run_cell_per_run) - 1,
+        )
+        fill_run_sums!(;
+            group_sums_scratch,
+            block_runs,
+            n_pertinent_markers,
+            fixed_per_block_cell_per_pertinent_marker,
+            variable_per_block_cell_per_pertinent_marker,
+            is_active_per_block_cell,
+        )
+        for (prev_block_index, run_indices) in block_runs.run_indices_per_prev_block
             group_index = group_index_per_block_per_prev_block[block_index, prev_block_index]
             @assert group_index > 0
-            @assert length(block_cell_position_per_point) ==
-                    n_points_per_block_per_prev_block[block_index, prev_block_index]
+            n_group_cells = 0
+            for run_index in run_indices
+                n_group_cells +=
+                    block_runs.first_run_cell_per_run[run_index + 1] - block_runs.first_run_cell_per_run[run_index]
+            end
+            @assert n_group_cells == n_points_per_block_per_prev_block[block_index, prev_block_index]
             replace_group!(
                 grouped_per_prev_block[prev_block_index],
-                group_index,
-                fixed_per_block_cell_per_pertinent_marker,
-                variable_per_block_cell_per_pertinent_marker,
-                is_active_per_block_cell,
-                block_cell_position_per_point,
-                pertinent_marker_position_per_series_per_prev_block[prev_block_index],
+                group_index;
+                prev_block_group_sums!(
+                    group_sums_scratch,
+                    block_runs,
+                    prev_block_index,
+                    pertinent_marker_position_per_series_per_prev_block[prev_block_index],
+                )...,
             )
         end
         return nothing
@@ -2889,18 +2933,16 @@ end
 
 # Per walkable block, precompute the indirection vectors the delta-correlation scoring will need: which prev blocks'
 # correlations the block can affect, the block's pertinent-marker subspace (column axis for the per-(block,
-# K-candidate) log-fill cache), and per (block, affected prev block) the (column position in the block's
-# pertinent-marker subspace, the block's `block_cell_position` per point) maps.
+# K-candidate) log-fill cache), per (block, affected prev block) the column position in the block's pertinent-marker
+# subspace of each series, and the runs of the block's cells by their prev block.
 #   * `affected_prev_block_indices_per_walkable_block[walkable_position]`: list of prev blocks whose neighborhoods
 #     overlap any of the block's cells.
 #   * `gene_index_per_pertinent_marker_per_walkable_block[walkable_position]`: the block's pertinent-marker subspace
 #     (global gene index per column). It is the union of the pertinent neighborhood markers of the affected prev blocks.
 #   * `pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position][prev_block_index]`:
 #     per (block, prev block), the block's pertinent-marker column for each of the prev block's series genes.
-#   * `block_cell_position_per_point_per_prev_block_per_walkable_block[walkable_position][prev_block_index]`:
-#     per (block, prev block), the block's `block_cell_position`s of the cells in the prev block's neighborhood, in
-#     the block's canonical block-cell order.
-#     Row indirection for the indirect-gather query.
+#   * `block_runs_per_walkable_block[walkable_position]`: the runs of the block's cells by their prev block, and the
+#     runs of the group of each affected prev block.
 function precompute_walkable_indirection(
     walkable_block_indices::AbstractVector{<:Integer},
     block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
@@ -2909,15 +2951,14 @@ function precompute_walkable_indirection(
     pertinent_neighborhood_marker_gene_indices_per_prev_block::AbstractVector{<:AbstractVector{<:Integer}},
     n_prev_blocks::Integer,
     n_genes::Integer,
-)::Tuple{Vector{Vector{Int}}, Vector{Vector{Int}}, Vector{Dict{Int, Vector{Int}}}, Vector{Dict{Int, Vector{Int}}}}
+)::Tuple{Vector{Vector{Int}}, Vector{Vector{Int}}, Vector{Dict{Int, Vector{Int}}}, Vector{BlockRuns}}
     n_walkable_blocks = length(walkable_block_indices)
 
     affected_prev_block_indices_per_walkable_block = Vector{Vector{Int}}(undef, n_walkable_blocks)
     gene_index_per_pertinent_marker_per_walkable_block = Vector{Vector{Int}}(undef, n_walkable_blocks)
     pertinent_marker_position_per_series_per_prev_block_per_walkable_block =
         Vector{Dict{Int, Vector{Int}}}(undef, n_walkable_blocks)
-    block_cell_position_per_point_per_prev_block_per_walkable_block =
-        Vector{Dict{Int, Vector{Int}}}(undef, n_walkable_blocks)
+    block_runs_per_walkable_block = Vector{BlockRuns}(undef, n_walkable_blocks)
 
     n_workers = max_worker_id(n_walkable_blocks)
     is_prev_block_of_block_per_worker = BitVector[BitVector(undef, n_prev_blocks) for _ in 1:n_workers]
@@ -2944,7 +2985,7 @@ function precompute_walkable_indirection(
             affected_prev_block_indices_per_walkable_block[walkable_position],
             gene_index_per_pertinent_marker_per_walkable_block[walkable_position],
             pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position],
-            block_cell_position_per_point_per_prev_block_per_walkable_block[walkable_position],
+            block_runs_per_walkable_block[walkable_position],
         ) = compute_block_indirection(;
             block_cell_indices = block_cell_indices_per_block[block_index],
             prev_block_index_per_cell,
@@ -2962,14 +3003,14 @@ function precompute_walkable_indirection(
         affected_prev_block_indices_per_walkable_block,
         gene_index_per_pertinent_marker_per_walkable_block,
         pertinent_marker_position_per_series_per_prev_block_per_walkable_block,
-        block_cell_position_per_point_per_prev_block_per_walkable_block,
+        block_runs_per_walkable_block,
     )
 end
 
 # The indirection of one block into the grouped correlations of the prev blocks: the prev blocks whose neighborhoods
 # hold some of the block's cells (the affected prev blocks), the block's pertinent markers (the union of the affected
-# prev blocks' series genes), and per affected prev block, the pertinent marker position of each of its series genes and
-# the block cell positions of the block's cells in its neighborhood. The bit vectors are scratch. The
+# prev blocks' series genes), per affected prev block the pertinent marker position of each of its series genes, and the
+# runs of the block's cells by their prev block. The bit vectors are scratch. The
 # `pertinent_marker_position_per_gene` is left holding the block's pertinent marker positions (zero for other genes).
 function compute_block_indirection(;
     block_cell_indices::AbstractVector{<:Integer},
@@ -2980,7 +3021,7 @@ function compute_block_indirection(;
     is_affected_prev_block::BitVector,
     is_pertinent_marker_for_block::BitVector,
     pertinent_marker_position_per_gene::AbstractVector{<:Integer},
-)::Tuple{Vector{Int}, Vector{Int}, Dict{Int, Vector{Int}}, Dict{Int, Vector{Int}}}
+)::Tuple{Vector{Int}, Vector{Int}, Dict{Int, Vector{Int}}, BlockRuns}
     n_block_cells = length(block_cell_indices)
 
     fill!(is_prev_block_of_block, false)
@@ -3008,29 +3049,46 @@ function compute_block_indirection(;
     pertinent_marker_position_per_gene[gene_index_per_pertinent_marker] .= 1:length(gene_index_per_pertinent_marker)
 
     pertinent_marker_position_per_series_per_prev_block = Dict{Int, Vector{Int}}()
-    block_cell_position_per_point_per_prev_block = Dict{Int, Vector{Int}}()
     for prev_block_index in affected_prev_block_indices
         pertinent_marker_position_per_series_per_prev_block[prev_block_index] = Int[
             pertinent_marker_position_per_gene[pertinent_marker_gene_index] for pertinent_marker_gene_index in
             pertinent_neighborhood_marker_gene_indices_per_prev_block[prev_block_index]
         ]
-        @views is_in_prev_neighborhood_for_prev_block =
-            is_in_prev_neighborhood_per_other_prev_block_per_prev_block[:, prev_block_index]
-        block_cell_position_per_point = Int[]
-        for block_cell_position in 1:n_block_cells
-            prev_block_of_cell = prev_block_index_per_cell[block_cell_indices[block_cell_position]]
-            if prev_block_of_cell > 0 && is_in_prev_neighborhood_for_prev_block[prev_block_of_cell]
-                push!(block_cell_position_per_point, block_cell_position)
-            end
-        end
-        block_cell_position_per_point_per_prev_block[prev_block_index] = block_cell_position_per_point
     end
+
+    block_cell_position_per_run_cell = Int[
+        block_cell_position for block_cell_position in 1:n_block_cells if
+        prev_block_index_per_cell[block_cell_indices[block_cell_position]] > 0
+    ]
+    sort!(
+        block_cell_position_per_run_cell;
+        by = block_cell_position ->
+            (prev_block_index_per_cell[block_cell_indices[block_cell_position]], block_cell_position),
+    )
+    first_run_cell_per_run = Int[]
+    prev_block_index_per_run = Int[]
+    for (run_cell, block_cell_position) in enumerate(block_cell_position_per_run_cell)
+        prev_block_of_cell = prev_block_index_per_cell[block_cell_indices[block_cell_position]]
+        if isempty(prev_block_index_per_run) || prev_block_index_per_run[end] != prev_block_of_cell
+            push!(first_run_cell_per_run, run_cell)
+            push!(prev_block_index_per_run, prev_block_of_cell)
+        end
+    end
+    push!(first_run_cell_per_run, length(block_cell_position_per_run_cell) + 1)
+    run_indices_per_prev_block = Dict{Int, Vector{Int}}()
+    for prev_block_index in affected_prev_block_indices
+        run_indices_per_prev_block[prev_block_index] = Int[
+            run_index for (run_index, prev_block_of_run) in enumerate(prev_block_index_per_run) if
+            is_in_prev_neighborhood_per_other_prev_block_per_prev_block[prev_block_of_run, prev_block_index]
+        ]
+    end
+    block_runs = BlockRuns(block_cell_position_per_run_cell, first_run_cell_per_run, run_indices_per_prev_block)
 
     return (
         affected_prev_block_indices,
         gene_index_per_pertinent_marker,
         pertinent_marker_position_per_series_per_prev_block,
-        block_cell_position_per_point_per_prev_block,
+        block_runs,
     )
 end
 
@@ -3305,11 +3363,10 @@ end
 # already populated for some candidate via `populate_candidate_scratches!`) plus the per-walkable indirections, sums
 # the per-affected-prev-block delta against the cached baseline mean correlations. Allocation-free.
 function query_delta_correlation_from_scratches(delta_context::DeltaCorrelationContext)::Float64
-    variable_per_block_cell_per_pertinent_marker = delta_context.variable_per_block_cell_per_pertinent_marker
-    is_active_per_block_cell = delta_context.is_active_per_block_cell
+    fill_run_sums!(delta_context)
 
-    # Sum per-prev-block delta: query each affected prev block's grouped correlations with the block's candidate
-    # values via the 6-arg indirect-gather form, subtract the cached baseline mean.
+    # Sum per-prev-block delta: query each affected prev block's grouped correlations with the sums of the block's group
+    # under the candidate, subtract the cached baseline mean.
     delta = 0.0
     walkable_block_index = delta_context.walkable_block_index
     for prev_block_index in delta_context.affected_prev_block_indices
@@ -3318,25 +3375,158 @@ function query_delta_correlation_from_scratches(delta_context::DeltaCorrelationC
         if group_index_in_prev_block == 0
             continue  # UNTESTED
         end
-        grouped_for_prev_block = delta_context.grouped_per_prev_block[prev_block_index]
-        block_cell_position_per_point = delta_context.block_cell_position_per_point_per_prev_block[prev_block_index]
-        pertinent_marker_position_per_series =
-            delta_context.pertinent_marker_position_per_series_per_prev_block[prev_block_index]
-
         new_mean_correlation = mean_correlation_if_group_replaced(
-            grouped_for_prev_block,
-            group_index_in_prev_block,
-            delta_context.fixed_per_block_cell_per_pertinent_marker,
-            variable_per_block_cell_per_pertinent_marker,
-            is_active_per_block_cell,
-            block_cell_position_per_point,
-            pertinent_marker_position_per_series,
+            delta_context.grouped_per_prev_block[prev_block_index],
+            group_index_in_prev_block;
+            prev_block_group_sums!(
+                delta_context.group_sums_scratch,
+                delta_context.block_runs,
+                prev_block_index,
+                delta_context.pertinent_marker_position_per_series_per_prev_block[prev_block_index],
+            )...,
         )
         delta +=
             Float64(new_mean_correlation) - delta_context.baseline_mean_correlation_per_prev_block[prev_block_index]
     end
 
     return delta
+end
+
+# Fill the `group_sums_scratch` with the sums of each of the block's runs per pertinent marker, from the fixed and
+# variable values and the mask per block cell.
+function fill_run_sums!(;
+    group_sums_scratch::GroupSumsScratch,
+    block_runs::BlockRuns,
+    n_pertinent_markers::Integer,
+    fixed_per_block_cell_per_pertinent_marker::AbstractMatrix{Float32},
+    variable_per_block_cell_per_pertinent_marker::AbstractMatrix{Float32},
+    is_active_per_block_cell::AbstractVector{Bool},
+)::Nothing
+    first_run_cell_per_run = block_runs.first_run_cell_per_run
+    for run_index in 1:(length(first_run_cell_per_run) - 1)
+        first_run_cell = first_run_cell_per_run[run_index]
+        last_run_cell = first_run_cell_per_run[run_index + 1] - 1
+        n_active = @views fill_group_sums!(;
+            sum_fixed_per_series = group_sums_scratch.sum_fixed_per_pertinent_marker_per_run[
+                1:n_pertinent_markers,
+                run_index,
+            ],
+            sum_squared_fixed_per_series = group_sums_scratch.sum_squared_fixed_per_pertinent_marker_per_run[
+                1:n_pertinent_markers,
+                run_index,
+            ],
+            sum_variable_per_series = group_sums_scratch.sum_variable_per_pertinent_marker_per_run[
+                1:n_pertinent_markers,
+                run_index,
+            ],
+            sum_squared_variable_per_series = group_sums_scratch.sum_squared_variable_per_pertinent_marker_per_run[
+                1:n_pertinent_markers,
+                run_index,
+            ],
+            sum_product_per_series = group_sums_scratch.sum_product_per_pertinent_marker_per_run[
+                1:n_pertinent_markers,
+                run_index,
+            ],
+            fixed_per_source_per_series_position = fixed_per_block_cell_per_pertinent_marker,
+            variable_per_source_per_series_position = variable_per_block_cell_per_pertinent_marker,
+            is_active_per_source = is_active_per_block_cell,
+            source_index_per_point = block_runs.block_cell_position_per_run_cell[first_run_cell:last_run_cell],
+            series_position_per_series = 1:n_pertinent_markers,
+        )
+        group_sums_scratch.n_active_per_run[run_index] = n_active
+    end
+    return nothing
+end
+
+# Fill the `delta_context`'s `group_sums_scratch` with the sums of each of the block's runs per pertinent marker, from
+# its fixed and variable values and mask per block cell.
+function fill_run_sums!(delta_context::DeltaCorrelationContext)::Nothing
+    fill_run_sums!(;
+        delta_context.group_sums_scratch,
+        delta_context.block_runs,
+        n_pertinent_markers = length(delta_context.gene_index_per_pertinent_marker),
+        delta_context.fixed_per_block_cell_per_pertinent_marker,
+        delta_context.variable_per_block_cell_per_pertinent_marker,
+        delta_context.is_active_per_block_cell,
+    )
+    return nothing
+end
+
+# The sums per series of the block's group in the grouped correlations of `prev_block_index`, and its number of active
+# points, as the keyword arguments of `replace_group!` and `mean_correlation_if_group_replaced`. They add up the sums of
+# the group's runs, which `fill_run_sums!` put in the `group_sums_scratch`. The sums are views of the
+# `group_sums_scratch`.
+function prev_block_group_sums!(
+    group_sums_scratch::GroupSumsScratch,
+    block_runs::BlockRuns,
+    prev_block_index::Integer,
+    pertinent_marker_position_per_series::AbstractVector{<:Integer},
+)::NamedTuple
+    run_indices = block_runs.run_indices_per_prev_block[prev_block_index]
+    n_active_per_run = group_sums_scratch.n_active_per_run
+    sum_fixed_per_pertinent_marker_per_run = group_sums_scratch.sum_fixed_per_pertinent_marker_per_run
+    sum_squared_fixed_per_pertinent_marker_per_run = group_sums_scratch.sum_squared_fixed_per_pertinent_marker_per_run
+    sum_variable_per_pertinent_marker_per_run = group_sums_scratch.sum_variable_per_pertinent_marker_per_run
+    sum_squared_variable_per_pertinent_marker_per_run =
+        group_sums_scratch.sum_squared_variable_per_pertinent_marker_per_run
+    sum_product_per_pertinent_marker_per_run = group_sums_scratch.sum_product_per_pertinent_marker_per_run
+    sum_fixed_per_series = group_sums_scratch.sum_fixed_per_series
+    sum_squared_fixed_per_series = group_sums_scratch.sum_squared_fixed_per_series
+    sum_variable_per_series = group_sums_scratch.sum_variable_per_series
+    sum_squared_variable_per_series = group_sums_scratch.sum_squared_variable_per_series
+    sum_product_per_series = group_sums_scratch.sum_product_per_series
+
+    n_active = 0
+    for run_index in run_indices
+        n_active += n_active_per_run[run_index]
+    end
+    n_series = length(pertinent_marker_position_per_series)
+    @inbounds for series_index in 1:n_series
+        pertinent_marker_position = pertinent_marker_position_per_series[series_index]
+        sum_fixed = 0.0
+        sum_squared_fixed = 0.0
+        sum_variable = 0.0
+        sum_squared_variable = 0.0
+        sum_product = 0.0
+        for run_index in run_indices
+            sum_fixed += sum_fixed_per_pertinent_marker_per_run[pertinent_marker_position, run_index]
+            sum_squared_fixed += sum_squared_fixed_per_pertinent_marker_per_run[pertinent_marker_position, run_index]
+            sum_variable += sum_variable_per_pertinent_marker_per_run[pertinent_marker_position, run_index]
+            sum_squared_variable +=
+                sum_squared_variable_per_pertinent_marker_per_run[pertinent_marker_position, run_index]
+            sum_product += sum_product_per_pertinent_marker_per_run[pertinent_marker_position, run_index]
+        end
+        sum_fixed_per_series[series_index] = sum_fixed
+        sum_squared_fixed_per_series[series_index] = sum_squared_fixed
+        sum_variable_per_series[series_index] = sum_variable
+        sum_squared_variable_per_series[series_index] = sum_squared_variable
+        sum_product_per_series[series_index] = sum_product
+    end
+
+    return @views (;
+        sum_fixed_per_series = sum_fixed_per_series[1:n_series],
+        sum_squared_fixed_per_series = sum_squared_fixed_per_series[1:n_series],
+        sum_variable_per_series = sum_variable_per_series[1:n_series],
+        sum_squared_variable_per_series = sum_squared_variable_per_series[1:n_series],
+        sum_product_per_series = sum_product_per_series[1:n_series],
+        n_active,
+    )
+end
+
+# The `group_sums_scratch` of the `worker_id`, grown to fit a block's `n_pertinent_markers` and `n_runs`.
+function grown_group_sums_scratch!(
+    group_sums_scratch_per_worker::AbstractVector{GroupSumsScratch},
+    worker_id::Integer,
+    n_pertinent_markers::Integer,
+    n_runs::Integer,
+)::GroupSumsScratch
+    group_sums_scratch = group_sums_scratch_per_worker[worker_id]
+    (n_rows, n_columns) = size(group_sums_scratch.sum_fixed_per_pertinent_marker_per_run)
+    if n_rows < n_pertinent_markers || n_columns < n_runs
+        group_sums_scratch = GroupSumsScratch(max(n_rows, n_pertinent_markers), max(n_columns, n_runs))
+        group_sums_scratch_per_worker[worker_id] = group_sums_scratch
+    end
+    return group_sums_scratch
 end
 
 function update_size_statistics!(

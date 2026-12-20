@@ -1,3 +1,4 @@
+import Metacells.SharpenMetacells.BlockRuns
 import Metacells.SharpenMetacells.chunk_instances
 import Metacells.SharpenMetacells.ChunkedGeneInstances
 import Metacells.SharpenMetacells.collect_outlier_certificates
@@ -7,6 +8,7 @@ import Metacells.SharpenMetacells.DeltaCorrelationContext
 import Metacells.SharpenMetacells.DispersionContext
 import Metacells.SharpenMetacells.DispersionScratches
 import Metacells.SharpenMetacells.forget_dissolved_metacells!
+import Metacells.SharpenMetacells.GroupSumsScratch
 import Metacells.SharpenMetacells.is_outlier_fold
 import Metacells.SharpenMetacells.KmeansSizesBuffers
 import Metacells.SharpenMetacells.KmeansSolution
@@ -370,13 +372,14 @@ nested_test("sharpen_metacells") do
             affected_prev_block_indices = Int[],
             gene_index_per_pertinent_marker = [1],
             pertinent_marker_position_per_series_per_prev_block = Dict{Int, Vector{Int}}(),
-            block_cell_position_per_point_per_prev_block = Dict{Int, Vector{Int}}(),
+            block_runs = BlockRuns(Int[], [1], Dict{Int, Vector{Int}}()),
             fixed_per_block_cell_per_pertinent_marker = Matrix{Float32}(undef, 0, 0),
             total_UMIs_per_max_cluster = Vector{UInt64}(undef, 1),
             UMIs_per_pertinent_marker_per_max_cluster = Matrix{UInt32}(undef, 1, 1),
             variable_per_block_cell_per_pertinent_marker = Matrix{Float32}(undef, 2, 1),
             is_active_per_block_cell = Vector{Bool}(undef, 2),
             punctuated_total_per_block_cell = Vector{Float32}(undef, 2),
+            group_sums_scratch = GroupSumsScratch(1, 0),
         )
         @test_throws "in a K-candidate cluster overflow UInt32" populate_candidate_scratches!(
             SolutionCandidate(1, [2], [1.0], [1, 1]),
