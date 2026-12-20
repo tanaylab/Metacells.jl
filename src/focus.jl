@@ -312,7 +312,7 @@ $(CONTRACT2)
     stored_name_per_metacell = axis_vector(full_daf, "metacell")
     stored_name_per_cell = axis_vector(full_daf, "cell")
     stored_metacell_index_per_cell = get_query(full_daf, "@ cell : metacell ?? 0 : index")
-    @barrier begin
+    @barrier focus_daf::DafWriter begin
         is_focus_per_cell = Bool[
             metacell_index > 0 && is_focus_per_metacell[metacell_index] for
             metacell_index in stored_metacell_index_per_cell.array

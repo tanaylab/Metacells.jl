@@ -453,7 +453,7 @@ $(CONTRACT2)
     stored_is_neighborhood_marker_per_gene_per_prev_block =
         get_matrix(prev_daf, "gene", "block", "is_neighborhood_marker")
 
-    @barrier begin
+    @barrier sharp_daf::DafWriter begin
         name_per_block = stored_name_per_block
         total_UMIs_per_cell = plain_array(densify(stored_total_UMIs_per_cell))
         mean_linear_fraction_in_environment_cells_per_module_per_block =
@@ -4627,7 +4627,7 @@ $(CONTRACT2)
     data = [vector_of_global_flow_order_per_type(CreatedOutput)],
 ) function compute_vector_of_global_flow_order_per_type!(;  # NOT COMPILED
     final_daf::DafReader,
-    daf_per_round::AbstractVector{<:DafReader},
+    @nospecialize(daf_per_round::AbstractVector{<:DafReader}),
     output_daf::DafWriter,
     restarts::Integer = 20,
     rng::AbstractRNG = default_rng(),
@@ -4653,7 +4653,10 @@ $(CONTRACT2)
     # neither needs to be weighted against the other.
     n_cells_per_prev_type_per_type_per_transition = AbstractMatrix{<:Integer}[]
 
-    function push_type_flow!(daf::DafReader, name::AbstractString)::Nothing  # NOT COMPILED
+    Base.@nospecializeinfer function push_type_flow!(  # NOT COMPILED
+        @nospecialize(daf::DafReader),
+        name::AbstractString,
+    )::Nothing
         @assert has_matrix(daf, "type", "type", name) "missing the $(name) matrix"
         stored_n_cells_per_prev_type_per_type = get_matrix(daf, "type", "type", name)
         @barrier begin

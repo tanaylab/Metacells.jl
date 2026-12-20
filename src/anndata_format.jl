@@ -205,7 +205,7 @@ Per-cell:
     collected from a set of batches and some properties are actually per-batch).
 """
 @logged :mcs_ops @documented function import_cells_h5ad!(
-    daf::DafWriter;
+    @nospecialize(daf::DafWriter);
     cells_h5ad::AbstractString,
     copy_data::Maybe{CopyAnnData} = nothing,
     ensembl_property::Maybe{AbstractString} = nothing,
@@ -349,7 +349,7 @@ Per-metacell-per-metacell:
     It is common to manually call `reconstruct_type!` on the result to create a type axis.
 """
 @logged :mcs_ops @documented function import_metacells_h5ad!(
-    daf::DafWriter;
+    @nospecialize(daf::DafWriter);
     cells_h5ad::AbstractString,
     metacells_h5ad::AbstractString,
     copy_data::Maybe{CopyAnnData} = nothing,
@@ -452,7 +452,7 @@ The `type_axis` must exist, since it says which types there are; a type with no 
 it. In practice these masks come in a metacells `h5ad` rather than a cells one.
 """
 @logged :mcs_ops @documented function import_gene_masks_per_type!(
-    daf::DafWriter;
+    @nospecialize(daf::DafWriter);
     type_axis::AbstractString = "type",
 )::Nothing
     stored_type_names = axis_vector(daf, type_axis)
@@ -465,7 +465,7 @@ it. In practice these masks come in a metacells `h5ad` rather than a cells one.
         end
     end
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         for prefix in prefixes
             import_mask_matrix(daf, type_axis, stored_type_names, prefix)
         end
@@ -474,8 +474,8 @@ it. In practice these masks come in a metacells `h5ad` rather than a cells one.
     return nothing
 end
 
-function import_mask_matrix(
-    daf::DafWriter,
+Base.@nospecializeinfer function import_mask_matrix(
+    @nospecialize(daf::DafWriter),
     type_axis::AbstractString,
     type_names::AbstractVector{<:AbstractString},
     prefix::AbstractString,
@@ -497,7 +497,7 @@ function import_mask_matrix(
 
     mask_matrix::SparseMatrixCSC{Bool} = hcat(mask_vectors...)  # NOJET
     @debug "reconstruct gene-$(type_axis) matrix: is_$(prefix)" _group = :mcs_details
-    set_matrix!(daf, "gene", type_axis, "is_$(prefix)", bestify(mask_matrix); relayout = true, overwrite = true)  # NOJET
+    set_matrix!(daf, "gene", type_axis, "is_$(prefix)", bestify(mask_matrix); relayout = true, overwrite = true)
 
     return nothing
 end
@@ -527,7 +527,7 @@ Data spelling that some other way - `Outliers`, `Doublet`, and the like - should
 Nothing is written until all of the above has been verified, so a rejected file leaves the data as it was.
 """
 @logged :mcs_ops @documented function import_type_colors_csv!(
-    daf::DafWriter;
+    @nospecialize(daf::DafWriter);
     type_colors_csv::AbstractString,
     axis::AbstractString = "cell",
     property::AbstractString = "type",
@@ -577,9 +577,9 @@ Nothing is written until all of the above has been verified, so a rejected file 
     return nothing
 end
 
-function import_scalars_data(;
-    destination::DafWriter,
-    source::DafReader,
+Base.@nospecializeinfer function import_scalars_data(;
+    @nospecialize(destination::DafWriter),
+    @nospecialize(source::DafReader),
     copy_data::Maybe{CopyAnnData},
     overwrite::Bool,
     insist::Bool,
@@ -605,14 +605,14 @@ function import_scalars_data(;
         end
 
         @debug "copy scalar: $(scalar_name) to: $(rename)" _group = :mcs_details
-        copy_scalar!(; destination, source, name = scalar_name, rename, overwrite, insist)  # NOJET
+        copy_scalar!(; destination, source, name = scalar_name, rename, overwrite, insist)
     end
     return nothing
 end
 
-function import_vectors_data(;
-    destination::DafWriter,
-    source::DafReader,
+Base.@nospecializeinfer function import_vectors_data(;
+    @nospecialize(destination::DafWriter),
+    @nospecialize(source::DafReader),
     axis::AbstractString,
     base_copy_data::BaseCopyAnnData,
     copy_data::Maybe{CopyAnnData},
@@ -694,7 +694,7 @@ function import_vectors_data(;
             @debug "copy $(axis) vector: $(vector_name) to: $(rename)" _group = :mcs_details
         end
 
-        copy_vector!(;  # NOJET
+        copy_vector!(;
             destination,
             source,
             axis,
@@ -713,9 +713,9 @@ function import_vectors_data(;
     return nothing
 end
 
-function import_matrices_data(;
-    destination::DafWriter,
-    source::DafReader,
+Base.@nospecializeinfer function import_matrices_data(;
+    @nospecialize(destination::DafWriter),
+    @nospecialize(source::DafReader),
     rows_axis::AbstractString,
     columns_axis::AbstractString,
     base_copy_data::BaseCopyAnnData,
@@ -782,7 +782,7 @@ function import_matrices_data(;
             ) _group = :mcs_details
         end
 
-        copy_matrix!(;  # NOJET
+        copy_matrix!(;
             destination,
             source,
             rows_axis,
@@ -809,8 +809,8 @@ function imported_eltype(metadata::PropertyMetadata)::Maybe{Type}
     return metadata.eltype == Float64 ? Float32 : nothing
 end
 
-function copy_metacells_of_cells(
-    daf::DafWriter,
+Base.@nospecializeinfer function copy_metacells_of_cells(
+    @nospecialize(daf::DafWriter),
     cells_h5ad::AbstractString;
     bestify::Bool,
     overwrite::Bool,
@@ -830,7 +830,7 @@ function copy_metacells_of_cells(
     stored_index_per_metacell = axis_dict(daf, "metacell")
     # `@barrier` reads the function `bestify` rather than pass a variable of that name.
     should_bestify = bestify
-    @barrier begin
+    @barrier daf::DafWriter begin
         cell_indices = stored_cell_indices
         index_per_metacell = stored_index_per_metacell
         name_per_cell = cells_adata.obs_names

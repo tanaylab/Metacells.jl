@@ -1,12 +1,14 @@
-# Run the compile test's cases (the workload's `COMPILE_CASES` on their workload storages, then the canary) in a fresh
-# process, as `julia --project=<package> --trace-compile=<trace> test/compile_executor.jl <trace>`. Each case writes its
-# data sets, then makes its call. When anything compiles during a call (the `trace` grows), this prints
+# Run the compile test's cases (the workload's `COMPILE_CASES` on each of the `WORKLOAD_STORAGES`, then the canary) in a
+# fresh process, as `julia --project=<package> --trace-compile=<trace> test/compile_executor.jl <trace>`. Each case
+# writes its data sets, then makes its call. When anything compiles during a call (the `trace` grows), this prints
 # `RAISED <case>.<storage>`, then the new lines of the trace. It first prints `CACHE <path>`, the compiled cache of the
 # package it loaded.
 
 using Metacells
 
 import Metacells.Workloads.COMPILE_CASES
+import Metacells.Workloads.WORKLOAD_STORAGES
+import Metacells.Workloads.call_case
 import Metacells.Workloads.open_dafs
 
 # A matrix type which only this test defines, so no workload can cover it.
@@ -57,13 +59,13 @@ function main(trace::AbstractString)::Nothing
     report_compiles(identity, (nothing,), trace, "warmup")
 
     for compile_case in COMPILE_CASES
-        for storage in compile_case.workload_storages
+        for storage in WORKLOAD_STORAGES
             case_name = "$(compile_case.name).$(storage)"
             println("CASE $(case_name)")
             mktempdir() do directory
                 # Writing the data isn't what a user does here, so what it compiles is ignored. The call is.
                 daf_per_name = open_dafs(compile_case, storage, directory)
-                report_compiles(compile_case.call, (daf_per_name,), trace, case_name)
+                report_compiles(call_case, (compile_case, daf_per_name), trace, case_name)
                 return nothing
             end
         end

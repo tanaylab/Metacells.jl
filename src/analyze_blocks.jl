@@ -150,7 +150,7 @@ $(CONTRACT)
     data = [vector_of_block_per_metacell(RequiredInput), vector_of_n_metacells_per_block(CreatedOutput)],
 ) function compute_vector_of_n_metacells_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_n_metacells_per_block = daf["@ metacell / block =@ >> Count || 0"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         n_metacells_per_block = stored_n_metacells_per_block.array
         set_vector!(daf, "block", "n_metacells", n_metacells_per_block; overwrite)
         @debug "Mean metacells in block: $(mean(n_metacells_per_block))" _group = :mcs_results
@@ -177,7 +177,7 @@ $(CONTRACT)
     ],
 ) function compute_vector_of_n_cells_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_n_cells_per_block = daf["@ metacell : n_cells / block =@ >> Sum type UInt32 || 0"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         n_cells_per_block = stored_n_cells_per_block.array
         set_vector!(daf, "block", "n_cells", n_cells_per_block; overwrite)
         @debug "Mean cells in block: $(mean(n_cells_per_block))" _group = :mcs_results
@@ -204,7 +204,7 @@ $(CONTRACT)
     ],
 ) function compute_matrix_of_UMIs_per_gene_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_UMIs_per_gene_per_block = daf["@ gene @ metacell :: UMIs |/ block =@ >| Sum type UInt64 || 0"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         set_matrix!(daf, "gene", "block", "UMIs", bestify(stored_UMIs_per_gene_per_block.array); overwrite)
     end
     return nothing
@@ -229,7 +229,7 @@ $(CONTRACT)
     ],
 ) function compute_vector_of_total_UMIs_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_total_UMIs_per_block = daf["@ block @ gene [ ! is_excluded ] :: UMIs >| Sum"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         total_UMIs_per_block = stored_total_UMIs_per_block.array
         set_vector!(daf, "block", "total_UMIs", total_UMIs_per_block; overwrite)
         @debug "Mean total UMIs in block: $(mean(total_UMIs_per_block))" _group = :mcs_results
@@ -263,7 +263,7 @@ $(CONTRACT)
     n_blocks = axis_length(daf, "block")
     n_genes = axis_length(daf, "gene")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         UMIs_per_block_per_included_gene = plain_array(stored_UMIs_per_block_per_included_gene)
         total_included_UMIs_per_block = plain_array(stored_total_included_UMIs_per_block)
         linear_fraction_per_block_per_gene = zeros(Float32, n_blocks, n_genes)
@@ -303,7 +303,7 @@ $(CONTRACT)
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     fraction_per_gene_per_block = get_matrix(daf, "gene", "block", "linear_fraction")
     n_blocks = axis_length(daf, "block")
-    @barrier begin
+    @barrier daf::DafWriter begin
         empty_dense_matrix!(
             daf,
             "gene",
@@ -372,7 +372,7 @@ $(CONTRACT)
     stored_block_index_per_metacell = get_query(daf, "@ metacell : block : index")
     n_blocks = axis_length(daf, "block")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         n_skeletons, n_metacells = size(log_linear_fraction_per_skeleton_per_metacell)
         metacell_indices_per_block = collect_group_members(stored_block_index_per_metacell.array; n_groups = n_blocks)
         rms_distance_per_metacell_per_block = Matrix{Float32}(undef, n_metacells, n_blocks)
@@ -465,7 +465,7 @@ $(CONTRACT)
     stored_block_index_per_metacell = get_query(daf, "@ metacell : block : index")
     n_blocks = axis_length(daf, "block")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         rms_distance_per_metacell_per_block = plain_array(stored_rms_distance_per_metacell_per_block)
         metacell_indices_per_block = collect_group_members(stored_block_index_per_metacell.array; n_groups = n_blocks)
         rms_distance_per_block_per_block = Matrix{Float32}(undef, n_blocks, n_blocks)
@@ -540,7 +540,7 @@ $(CONTRACT)
         daf["@ block @ gene [ is_marker & ! is_lateral ] :: linear_fraction"]
     name_per_block = axis_vector(daf, "block")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         indices_of_included_cells = findall(.!plain_array(stored_is_excluded_per_cell))
 
         total_UMIs_per_cell = plain_array(densify(stored_total_UMIs_per_cell))
@@ -826,7 +826,7 @@ $(CONTRACT)
         get_query(daf, "@ cell [ metacell ] : block.closest_by_pertinent_markers : index")
     stored_original_block_index_per_grouped_cell = get_query(daf, "@ cell : metacell ?? : block : index")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         closest_block_index_per_grouped_cell = stored_closest_block_index_per_grouped_cell.array
         original_block_index_per_grouped_cell = stored_original_block_index_per_grouped_cell.array
         n_grouped_cells = length(closest_block_index_per_grouped_cell)
@@ -1077,7 +1077,7 @@ $(CONTRACT)
     ],
 ) function compute_vector_of_n_neighborhood_blocks_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_n_neighborhood_blocks_per_block = daf["@ block @ block :: is_in_neighborhood >- Sum type UInt32"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         n_neighborhood_blocks_per_block = stored_n_neighborhood_blocks_per_block.array
         set_vector!(daf, "block", "n_neighborhood_blocks", n_neighborhood_blocks_per_block; overwrite)
         @debug "Mean blocks in neighborhood: $(mean(n_neighborhood_blocks_per_block))" _group = :mcs_results
@@ -1172,8 +1172,8 @@ $(CONTRACT)
     return nothing
 end
 
-function compute_vector_of_neighborhood_something_per_block(
-    daf::DafWriter;
+Base.@nospecializeinfer function compute_vector_of_neighborhood_something_per_block(
+    @nospecialize(daf::DafWriter);
     overwrite::Bool = false,
     vector_property::AbstractString,
     matrix_property::AbstractString,
@@ -1238,7 +1238,7 @@ $(CONTRACT)
     ],
 ) function compute_vector_of_n_environment_metacells_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_n_environment_metacells_per_block = daf["@ metacell @ block :: is_in_environment >- Sum type UInt32"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         n_environment_metacells_per_block = stored_n_environment_metacells_per_block.array
         set_vector!(daf, "block", "n_environment_metacells", n_environment_metacells_per_block; overwrite)
         @debug "Mean metacells in environment: $(mean(n_environment_metacells_per_block))" _group = :mcs_results
@@ -1304,8 +1304,8 @@ $(CONTRACT)
     return nothing
 end
 
-function compute_vector_of_environment_something_per_block(
-    daf::DafWriter;
+Base.@nospecializeinfer function compute_vector_of_environment_something_per_block(
+    @nospecialize(daf::DafWriter);
     overwrite::Bool = false,
     vector_property::AbstractString,
     result_property::AbstractString,
@@ -1380,7 +1380,7 @@ We only consider genes which are markers in the overall population. We then appl
     stored_is_in_neighborhood_per_other_block_per_base_block = get_matrix(daf, "block", "block", "is_in_neighborhood")
     stored_block_index_per_metacell = get_query(daf, "@ metacell : block : index")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         is_in_neighborhood_per_other_block_per_base_block =
             plain_array(stored_is_in_neighborhood_per_other_block_per_base_block)
         block_index_per_metacell = stored_block_index_per_metacell.array
@@ -1454,7 +1454,7 @@ We only consider genes which are markers in the overall population. We then appl
 
     stored_is_in_environment_per_metacell_per_block = get_matrix(daf, "metacell", "block", "is_in_environment")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         is_in_environment_per_metacell_per_block = plain_array(stored_is_in_environment_per_metacell_per_block)
         indices_of_environment_metacells_per_block =
             Vector{Int}[findall(is_in_environment_per_metacell_per_block[:, block_index]) for block_index in 1:n_blocks]
@@ -1486,8 +1486,8 @@ end
 # Whether each gene is a marker in the region (neighborhood or environment) of each block. This applies the criteria of
 # `compute_vector_of_is_marker_per_gene!` to the metacells of each region, considering only the genes which are markers
 # in the overall population.
-function compute_is_region_marker_per_gene_per_block(
-    daf::DafReader;
+Base.@nospecializeinfer function compute_is_region_marker_per_gene_per_block(
+    @nospecialize(daf::DafReader);
     indices_of_region_metacells_per_block::AbstractVector{<:AbstractVector{<:Integer}},
     progress_desc::AbstractString,
     min_marker_gene_max_fraction::AbstractFloat,
@@ -1498,7 +1498,7 @@ function compute_is_region_marker_per_gene_per_block(
 )::Matrix{Bool}
     stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
     is_region_marker_per_gene_per_block = zeros(Bool, axis_length(daf, "gene"), axis_length(daf, "block"))
-    @barrier begin
+    @barrier daf::DafReader begin
         indices_of_markers = findall(plain_array(stored_is_marker_per_gene))
         is_marker_per_block_per_marker = compute_is_marker_per_region_per_gene(
             daf;
@@ -1923,7 +1923,7 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_neighborhood_per_gene
     stored_block_index_per_metacell = get_query(daf, "@ metacell : block : index")
     stored_n_neighborhood_metacells_per_block = get_vector(daf, "block", "n_neighborhood_metacells")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         indices_of_markers = findall(plain_array(stored_is_marker_per_gene))
         n_markers = length(indices_of_markers)
 
@@ -2096,7 +2096,7 @@ Compute and set [`matrix_of_is_correlated_with_skeleton_in_environment_per_gene_
     stored_is_in_environment_per_metacell_per_block = get_matrix(daf, "metacell", "block", "is_in_environment")
     stored_n_environment_metacells_per_block = get_vector(daf, "block", "n_environment_metacells")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         indices_of_markers = findall(plain_array(stored_is_marker_per_gene))
         n_markers = length(indices_of_markers)
 
@@ -2261,7 +2261,7 @@ $(CONTRACT)
     stored_block_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : block : index")
     stored_is_in_neighborhood_per_other_block_per_base_block = get_matrix(daf, "block", "block", "is_in_neighborhood")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         is_lateral_per_gene = plain_array(stored_is_lateral_per_gene)
         is_neighborhood_marker_per_gene_per_block = plain_array(stored_is_neighborhood_marker_per_gene_per_block)
         indices_of_included_genes = stored_indices_of_included_genes.array
@@ -2333,7 +2333,10 @@ end
 # repositories share the cell axis (the kernel then reads the base blocks positionally, which is cheaper); otherwise
 # maps each of the other repository's cells to its base block by name (the other cells being a subset of the base
 # cells).
-function base_block_index_per_other_cell(; base_daf::DafReader, other_daf::DafReader)::Maybe{Vector{<:Integer}}
+Base.@nospecializeinfer function base_block_index_per_other_cell(;
+    @nospecialize(base_daf::DafReader),
+    @nospecialize(other_daf::DafReader),
+)::Maybe{Vector{<:Integer}}
     if is_same_axis(; first_daf = base_daf, second_daf = other_daf, first_axis = "cell")
         return nothing
     end
@@ -2365,8 +2368,8 @@ end
 # two uses); the blocks, neighborhoods and gene axis come from `base_daf`. Returns the per-gene-per-base-block
 # correlation matrix and the number of participating neighborhood cells per base block (for the caller to discard blocks
 # with too few cells to correlate).
-function correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_base_block(;
-    base_daf::DafReader,
+Base.@nospecializeinfer function correlation_between_base_neighborhood_cells_and_metacells_per_gene_per_base_block(;
+    @nospecialize(base_daf::DafReader),
     metacell_index_per_cell::AbstractVector{<:Integer},
     total_UMIs_per_cell::AbstractVector{<:Integer},
     UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
@@ -2466,8 +2469,8 @@ end
 # logs a single mean; otherwise it logs the in-bin and out-of-bin means separately (the cross-validation split). The
 # `metacells_qualifier` ("punctuated" or "projected") distinguishes the two correlation kinds in the log text, which the
 # summary scripts grep.
-function log_base_neighborhood_correlation_means(;
-    base_daf::DafReader,
+Base.@nospecializeinfer function log_base_neighborhood_correlation_means(;
+    @nospecialize(base_daf::DafReader),
     correlation_per_gene_per_base_block::AbstractMatrix{<:AbstractFloat},
     n_participating_cells_per_base_block::AbstractVector{<:Integer},
     is_in_bin_per_gene::Maybe{Union{AbstractVector{Bool}, BitVector}},
@@ -2649,7 +2652,7 @@ $(CONTRACT2)
         stored_bin_per_gene = get_vector(daf, "gene", "bin")  # UNTESTED
     end
 
-    @barrier begin
+    @barrier (base_daf::DafReader, other_daf::DafWriter) begin
         UMIs_per_gene_per_cell = stored_UMIs_per_gene_per_cell.array
         require_sparse_matrix(other_daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
 
@@ -2955,7 +2958,7 @@ $(CONTRACT2)
         "correlation_between_base_neighborhood_cells_and_punctuated_metacells",
     )
 
-    @barrier begin
+    @barrier (base_daf::DafReader, other_daf::DafWriter) begin
         indices_of_regulator_genes = stored_indices_of_regulator_genes.array
         n_regulators = length(indices_of_regulator_genes)
         regulator_position_per_gene = zeros(Int32, n_genes)
@@ -3139,9 +3142,9 @@ end
 # A cell counts when it has a metacell in both repositories, and it counts for every base block whose neighborhood
 # holds the base block the cell is in - so the neighborhoods overlapping means a cell counts for several of them, as it
 # does for the correlation these numbers accompany.
-function base_neighborhood_cells_of_base_blocks(;  # NOT COMPILED
-    base_daf::DafReader,
-    other_daf::DafReader,
+Base.@nospecializeinfer function base_neighborhood_cells_of_base_blocks(;  # NOT COMPILED
+    @nospecialize(base_daf::DafReader),
+    @nospecialize(other_daf::DafReader),
 )::BaseNeighborhoodCells
     n_blocks = axis_length(other_daf, "block")
     n_base_blocks = axis_length(base_daf, "block")
@@ -3180,8 +3183,8 @@ end
 
 # The module each gene is in in each block, as an index into that block's modules (zero for a gene in no module), and
 # the regulators of each of those modules, by their position among the regulator genes.
-function block_module_members(  # NOT COMPILED
-    other_daf::DafReader,
+Base.@nospecializeinfer function block_module_members(  # NOT COMPILED
+    @nospecialize(other_daf::DafReader),
     regulator_position_per_gene::AbstractVector{<:Integer},
 )::Tuple{Matrix{Int32}, Vector{Vector{Vector{Int32}}}}
     stored_module_per_gene_per_block = get_matrix(other_daf, "gene", "block", "module")
@@ -3373,7 +3376,7 @@ $(CONTRACT2)
         stored_bin_per_gene = get_vector(daf, "gene", "bin")  # UNTESTED
     end
 
-    @barrier begin
+    @barrier (base_daf::DafReader, other_daf::DafWriter) begin
         UMIs_per_gene_per_cell = stored_UMIs_per_gene_per_cell.array
         require_sparse_matrix(other_daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
 
@@ -3537,7 +3540,7 @@ $(CONTRACT2)
         stored_bin_per_gene = get_vector(daf, "gene", "bin")  # UNTESTED
     end
 
-    @barrier begin
+    @barrier (base_daf::DafReader, other_daf::DafWriter) begin
         own_metacell_index_per_cell = stored_own_metacell_index_per_cell.array
         is_punctuated_per_cell =
             (own_metacell_index_per_cell .> 0) .& (own_metacell_index_per_cell .== stored_metacell_index_per_cell)
@@ -3624,7 +3627,7 @@ $(CONTRACT)
     ],
 ) function compute_vector_of_type_per_block_by_metacells!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_type_per_block = daf["@ metacell : type / block =@ >> Mode"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         set_vector!(daf, "block", "type", stored_type_per_block.array; overwrite)
     end
     return nothing
@@ -3652,7 +3655,7 @@ $(CONTRACT)
     ],
 ) function compute_vector_of_type_per_block_by_cells!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_type_per_block = daf["@ cell [ metacell != '' ] : metacell : type / metacell : block =@ >> Mode"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         set_vector!(daf, "block", "type", stored_type_per_block.array; overwrite)
     end
     return nothing
@@ -3679,7 +3682,7 @@ $(CONTRACT)
     ],
 ) function compute_vector_of_type_per_cell_by_blocks!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_type_per_cell = daf["@ cell : metacell ?? '' : block : type"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         set_vector!(daf, "cell", "type", stored_type_per_cell.array; overwrite)
     end
     return nothing
@@ -3708,7 +3711,7 @@ $(CONTRACT)
     overwrite::Bool = false,
 )::Nothing
     stored_type_per_metacell = daf["@ metacell : block : type"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         set_vector!(daf, "metacell", "type", stored_type_per_metacell.array; overwrite)
     end
     return nothing
@@ -3740,7 +3743,7 @@ $(CONTRACT)
 )::Nothing
     stored_umap_x_per_block = daf["@ metacell : umap_x / block =@ >> Mean"]
     stored_umap_y_per_block = daf["@ metacell : umap_y / block =@ >> Mean"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         set_vector!(daf, "block", "umap_x", stored_umap_x_per_block.array; overwrite)
         set_vector!(daf, "block", "umap_y", stored_umap_y_per_block.array; overwrite)
     end
@@ -3776,7 +3779,7 @@ $(CONTRACT)
     stored_umap_u_per_block = daf["@ metacell : umap_u / block =@ >> Mean"]
     stored_umap_v_per_block = daf["@ metacell : umap_v / block =@ >> Mean"]
     stored_umap_w_per_block = daf["@ metacell : umap_w / block =@ >> Mean"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         set_vector!(daf, "block", "umap_u", stored_umap_u_per_block.array; overwrite)
         set_vector!(daf, "block", "umap_v", stored_umap_v_per_block.array; overwrite)
         set_vector!(daf, "block", "umap_w", stored_umap_w_per_block.array; overwrite)
@@ -3826,7 +3829,7 @@ $(CONTRACT)
 
     n_blocks = axis_length(daf, "block")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         is_in_neighborhood_per_other_block_per_base_block =
             plain_array(stored_is_in_neighborhood_per_other_block_per_base_block)
         rms_distance_per_metacell_per_block = plain_array(stored_rms_distance_per_metacell_per_block)

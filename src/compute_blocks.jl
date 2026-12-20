@@ -188,8 +188,8 @@ end
 
 # The maximal confident fold distance of any significant skeleton gene between each pair of metacells. See
 # `compute_metacells_blocks!` for the meaning of the parameters.
-function compute_max_skeleton_fold_distance_between_metacells(
-    daf::DafReader;
+Base.@nospecializeinfer function compute_max_skeleton_fold_distance_between_metacells(
+    @nospecialize(daf::DafReader);
     gene_fraction_regularization::AbstractFloat,
     min_significant_gene_UMIs::Integer,
     fold_confidence::AbstractFloat,

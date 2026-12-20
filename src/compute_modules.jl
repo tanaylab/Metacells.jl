@@ -151,7 +151,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     cell_indices_per_metacell = collect_group_members(metacell_index_per_cell; n_groups = axis_length(daf, "metacell"))
     stored_log_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "log_linear_fraction")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         name_per_block = stored_name_per_block
         name_per_gene = stored_name_per_gene
         is_lateral_per_gene = plain_array(densify(stored_is_lateral_per_gene))

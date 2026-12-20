@@ -232,7 +232,7 @@ $(CONTRACT2)
     own_metacell_index_and_modules_z_score_per_query_cell =
         own_metacells_of_query_cells(; query_daf, atlas_daf, n_query_cells)
 
-    @barrier begin
+    @barrier query_daf::DafWriter begin
         is_excluded_per_query_cell = plain_array(stored_is_excluded_per_query_cell)
         total_UMIs_per_query_cell = plain_array(stored_total_UMIs_per_query_cell)
         indices_of_included_query_cells = findall(.!is_excluded_per_query_cell)
@@ -340,13 +340,16 @@ $(CONTRACT2)
     return nothing
 end
 
-function map_query_atlas_genes(; query_daf::DafReader, atlas_daf::DafReader)::Tuple{Vector{UInt32}, Vector{UInt32}}
+Base.@nospecializeinfer function map_query_atlas_genes(;
+    @nospecialize(query_daf::DafReader),
+    @nospecialize(atlas_daf::DafReader),
+)::Tuple{Vector{UInt32}, Vector{UInt32}}
     stored_atlas_genes = axis_vector(atlas_daf, "gene")
     stored_is_in_module_per_atlas_gene = atlas_daf["@ block @ gene :: module != '' >- Max"]
     stored_is_marker_per_atlas_gene = get_vector(atlas_daf, "gene", "is_marker")
     stored_is_lateral_per_atlas_gene = get_vector(atlas_daf, "gene", "is_lateral")
 
-    return (@barrier begin
+    return (@barrier query_daf::DafReader begin
         atlas_genes = stored_atlas_genes
 
         is_in_module_per_atlas_gene = stored_is_in_module_per_atlas_gene.array
@@ -373,9 +376,9 @@ end
 
 # The index of the metacell each query cell belongs to (0 if none), and its modules z-score in it. In a
 # self-projection, each grouped cell is tested punctuated against its own metacell. Otherwise, no cell has one.
-function own_metacells_of_query_cells(;
-    query_daf::DafReader,
-    atlas_daf::DafReader,
+Base.@nospecializeinfer function own_metacells_of_query_cells(;
+    @nospecialize(query_daf::DafReader),
+    @nospecialize(atlas_daf::DafReader),
     n_query_cells::Integer,
 )::Tuple{AbstractVector{<:Integer}, AbstractVector{<:AbstractFloat}}
     query_base_daf = query_daf
@@ -441,9 +444,9 @@ struct ProjectionAtlas
     total_UMIs_per_metacell::Vector{UInt64}
 end
 
-function load_projection_atlas(;
-    query_daf::DafReader,
-    atlas_daf::DafReader,
+Base.@nospecializeinfer function load_projection_atlas(;
+    @nospecialize(query_daf::DafReader),
+    @nospecialize(atlas_daf::DafReader),
     query_gene_index_per_atlas_pertinent_marker::AbstractVector{<:Integer},
     query_gene_index_per_atlas_gene::AbstractVector{<:Integer},
     gene_fraction_regularization::AbstractFloat,
@@ -472,7 +475,7 @@ function load_projection_atlas(;
         get_vector(atlas_daf, "metacell", "std_euclidean_modules_cells_distance")
     stored_total_UMIs_per_metacell = get_vector(atlas_daf, "metacell", "total_UMIs")
 
-    return @barrier begin
+    return @barrier atlas_daf::DafReader begin
         name_per_block = stored_name_per_block
 
         pertinent_marker_position_per_query_gene = zeros(Int32, n_query_genes)
@@ -1094,7 +1097,7 @@ $(CONTRACT2)
     stored_UMIs_per_atlas_gene_per_atlas_metacell = get_matrix(atlas_daf, "gene", "metacell", "UMIs")
     stored_total_UMIs_per_atlas_metacell = get_vector(atlas_daf, "metacell", "total_UMIs")
 
-    @barrier begin
+    @barrier (atlas_daf::DafReader, query_daf::DafWriter) begin
         # Only the atlas marker genes are correlated (the consumed mean uses a subset); zero for non-marker genes.
         common_included_genes = intersect(stored_query_included_genes, stored_atlas_included_genes)
         n_common_included_genes = length(common_included_genes)
@@ -1289,7 +1292,7 @@ $(CONTRACT2)
         stored_bin_per_atlas_gene = get_vector(atlas_base_daf, "gene", "bin")  # UNTESTED
     end
 
-    @barrier begin
+    @barrier (atlas_base_daf::DafReader, atlas_daf::DafReader, query_base_daf::DafReader, query_daf::DafWriter) begin
         name_per_atlas_block = stored_name_per_atlas_block
         # Only the atlas marker genes are correlated (the consumed mean uses a subset); zero for non-marker genes.
         common_included_genes = intersect(stored_query_included_genes, stored_atlas_included_genes)

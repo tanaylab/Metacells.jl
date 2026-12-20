@@ -99,7 +99,7 @@ $(CONTRACT)
     n_genes = axis_length(daf, "gene")
     n_metacells = axis_length(daf, "metacell")
     stored_is_excluded_per_gene = get_vector(daf, "gene", "is_excluded")
-    @barrier begin
+    @barrier daf::DafWriter begin
         indices_of_included_genes = findall(.!plain_array(stored_is_excluded_per_gene))
         is_marker_per_region_per_included_gene = compute_is_marker_per_region_per_gene(
             daf;
@@ -124,8 +124,8 @@ end
 
 # Whether each of the genes (given by their indices) is a marker in each region of metacells, by the criteria of
 # `compute_vector_of_is_marker_per_gene!`. The result has a row per region and a column per gene.
-function compute_is_marker_per_region_per_gene(
-    daf::DafReader;
+Base.@nospecializeinfer function compute_is_marker_per_region_per_gene(
+    @nospecialize(daf::DafReader);
     indices_of_genes::AbstractVector{<:Integer},
     indices_of_metacells_per_region::AbstractVector{<:AbstractVector{<:Integer}},
     progress_desc::AbstractString,
@@ -396,7 +396,7 @@ $(CONTRACT)
     stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
     stored_correlation_per_gene_per_gene = get_matrix(daf, "gene", "gene", "correlation_between_markers")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         indices_of_skeletons = findall(plain_array(stored_is_skeleton_per_gene))
         indices_of_markers = findall(plain_array(stored_is_marker_per_gene))
         n_markers = length(indices_of_markers)
@@ -556,7 +556,7 @@ $(CONTRACT)
     stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
     stored_median_log_fraction_per_marker = daf["@ metacell @ gene [ is_marker ] :: log_linear_fraction >- Median"]
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         is_marker_per_gene = plain_array(stored_is_marker_per_gene)
         n_markers = sum(is_marker_per_gene)
 
@@ -815,7 +815,7 @@ $(CONTRACT)
     stored_is_forbidden_per_gene = get_vector(daf, "gene", "is_forbidden")
     name_per_gene = axis_vector(daf, "gene")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         is_skeleton_per_gene = plain_array(stored_is_regulator_per_gene) .& plain_array(stored_is_marker_per_gene)
         is_skeleton_per_gene .&= .!plain_array(stored_is_excluded_per_gene)
         is_skeleton_per_gene .&= .!plain_array(stored_is_lateral_per_gene)
@@ -928,7 +928,7 @@ $(CONTRACT2)
     stored_marker_rank_per_gene = get_vector(daf, "gene", "marker_rank")
     stored_correlation_per_gene_per_gene = get_matrix(daf, "gene", "gene", "correlation_between_markers")
 
-    return @barrier begin
+    return @barrier (base_daf::Maybe{DafReader}, daf::DafReader) begin
         is_marker_per_gene = plain_array(stored_is_marker_per_gene)
         indices_of_markers = findall(is_marker_per_gene)
 
@@ -1014,9 +1014,9 @@ end
 
 # Add to the report, for one of the two sides, how often each marker gene is in no module there and which regulators it
 # most often shares one with. A repository which was never asked for the module sharing has no such columns.
-function collect_module_sharing_columns!(  # NOT COMPILED
+Base.@nospecializeinfer function collect_module_sharing_columns!(  # NOT COMPILED
     data_frame::DataFrame,
-    daf::DafReader,
+    @nospecialize(daf::DafReader),
     gene_name_per_gene::AbstractVector{<:AbstractString},
     indices_of_markers::AbstractVector{<:Integer},
     regulators_count::Integer,
@@ -1133,9 +1133,9 @@ end
 # For a base-neighborhood correlation matrix (gene X base_block), the per-marker mean change from the round-0 `base_daf`
 # and the fraction of the base blocks in which the gene significantly improved (by at least `0.05`) or degraded, over
 # the base blocks where the gene is scored (has a non-zero correlation) at round 0.
-function correlation_change_per_marker(;
-    daf::DafReader,
-    base_daf::DafReader,
+Base.@nospecializeinfer function correlation_change_per_marker(;
+    @nospecialize(daf::DafReader),
+    @nospecialize(base_daf::DafReader),
     property_name::AbstractString,
     indices_of_markers::AbstractVector{<:Integer},
 )::Tuple{Vector{Float32}, Vector{Float32}, Vector{Float32}}
@@ -1245,7 +1245,7 @@ $(CONTRACT2)
     gene_name_per_gene = axis_vector(daf, "gene")
     stored_correlation_per_gene_per_gene = get_matrix(daf, "gene", "gene", "correlation_between_markers")
 
-    return @barrier begin
+    return @barrier (base_daf::Maybe{DafReader}, daf::DafReader) begin
         indices_of_markers = findall(plain_array(stored_is_marker_per_gene))
         n_markers = length(indices_of_markers)
 

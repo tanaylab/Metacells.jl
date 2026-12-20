@@ -106,7 +106,7 @@ $(CONTRACT)
     data = [matrix_of_is_found_per_module_per_block(RequiredInput), vector_of_n_modules_per_block(CreatedOutput)],
 ) function compute_vector_of_n_modules_per_block!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_n_modules_per_block = daf["@ module @ block :: is_found >- Sum type UInt32"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         n_modules_per_block = stored_n_modules_per_block.array
         set_vector!(daf, "block", "n_modules", n_modules_per_block; overwrite)
         @debug "Mean found modules per block: $(mean(n_modules_per_block))" _group = :mcs_results
@@ -221,7 +221,7 @@ $(CONTRACT)
     stored_total_UMIs_per_cell = get_vector(daf, "cell", "total_UMIs")
     std_fraction_regularization_per_block = compute_std_fraction_regularization_per_block(daf; std_UMIs_regularization)
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         block_index_per_metacell = stored_block_index_per_metacell.array
         metacell_index_per_cell = stored_metacell_index_per_cell.array
         module_index_per_gene_per_block = stored_module_index_per_gene_per_block.array
@@ -476,7 +476,7 @@ $(CONTRACT)
     stored_block_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : block : index")
     n_blocks = axis_length(daf, "block")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         cell_indices_per_block = collect_group_members(stored_block_index_per_cell.array; n_groups = n_blocks)
 
         mean_linear_fraction_per_module_per_block, std_linear_fraction_per_module_per_block =
@@ -547,7 +547,7 @@ $(CONTRACT)
     stored_metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index")
     n_metacells = axis_length(daf, "metacell")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         cell_indices_per_metacell = collect_group_members(stored_metacell_index_per_cell.array; n_groups = n_metacells)
 
         mean_linear_fraction_per_module_per_block, std_linear_fraction_per_module_per_block =
@@ -582,8 +582,8 @@ end
 # Compute the mean and standard deviation of the linear fraction of each module of each block in the cells of a region
 # of the block. The region of a block is the cells of the groups (e.g. blocks or metacells) that are
 # `is_in_region_per_group_per_block`. Both are zero for a module that has no genes in the block.
-function compute_stats_of_linear_fraction_in_region_cells_per_module_per_block(
-    daf::DafReader;
+Base.@nospecializeinfer function compute_stats_of_linear_fraction_in_region_cells_per_module_per_block(
+    @nospecialize(daf::DafReader);
     cell_indices_per_group::AbstractVector{<:AbstractVector{<:Integer}},
     is_in_region_per_group_per_block::AbstractMatrix{Bool},
     loop_name::AbstractString,
@@ -778,7 +778,7 @@ $(CONTRACT)
     stored_total_UMIs_per_cell = get_vector(daf, "cell", "total_UMIs")
     std_fraction_regularization_per_block = compute_std_fraction_regularization_per_block(daf; std_UMIs_regularization)
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         block_index_per_metacell = stored_block_index_per_metacell.array
         metacell_index_per_cell = stored_metacell_index_per_cell.array
         module_index_per_gene_per_block = stored_module_index_per_gene_per_block.array
@@ -1085,7 +1085,7 @@ $(CONTRACT)
     stored_total_UMIs_per_cell = get_vector(daf, "cell", "total_UMIs")
     stored_n_cells_per_metacell = get_vector(daf, "metacell", "n_cells")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         block_index_per_metacell = stored_block_index_per_metacell.array
         metacell_index_per_cell = stored_metacell_index_per_cell.array
         module_index_per_gene_per_block = stored_module_index_per_gene_per_block.array
@@ -1233,8 +1233,8 @@ end
 
 # The z-score regularization of each block. It is specified in UMIs; convert it to a linear fraction using the mean
 # total UMIs of a cell in each block's neighborhood.
-function compute_std_fraction_regularization_per_block(
-    daf::DafReader;
+Base.@nospecializeinfer function compute_std_fraction_regularization_per_block(
+    @nospecialize(daf::DafReader);
     std_UMIs_regularization::AbstractFloat,
 )::Vector{Float32}
     stored_total_neighborhood_UMIs_per_block = get_vector(daf, "block", "total_neighborhood_UMIs")

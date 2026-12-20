@@ -54,7 +54,7 @@ $(CONTRACT)
 )::Nothing
     stored_total_UMIs_per_cell = daf["@ gene [ ! is_excluded ] @ cell :: UMIs >- Sum type UInt32"]
     stored_is_excluded_per_cell = get_vector(daf, "cell", "is_excluded"; default = false)
-    @barrier begin
+    @barrier daf::DafWriter begin
         total_UMIs_per_cell = stored_total_UMIs_per_cell.array
         is_excluded_per_cell = stored_is_excluded_per_cell.array
         @assert all(
@@ -105,7 +105,7 @@ $(CONTRACT2)
 )::Nothing
     n_cells = axis_length(metacells_daf, "cell")
     stored_metacell_per_cell = get_vector(metacells_daf, "cell", "metacell")
-    @barrier begin
+    @barrier cells_daf::DafWriter begin
         is_base_outlier_per_cell = bestify(isempty.(plain_array(stored_metacell_per_cell)))
         set_vector!(cells_daf, "cell", "is_base_outlier", is_base_outlier_per_cell; overwrite)
         @debug "Base outlier cells: $(sum(is_base_outlier_per_cell)) out of $(n_cells)" _group = :mcs_results
@@ -170,7 +170,7 @@ $(CONTRACT2)
     metacell_index_per_focus_cell =
         axis_indices(full_daf, "metacell", stored_metacell_per_focus_cell; allow_empty = true)
 
-    @barrier begin
+    @barrier full_daf::DafWriter begin
         is_excluded_per_full_cell = densify(stored_is_excluded_per_full_cell.array)
         is_base_outlier_per_full_cell = densify(stored_is_base_outlier_per_full_cell.array)
         is_deviant_per_full_cell = densify(stored_is_deviant_per_full_cell.array)

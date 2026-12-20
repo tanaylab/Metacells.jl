@@ -4,6 +4,7 @@ module Workloads
 
 using DataAxesFormats
 using PrecompileTools
+using TanayLabUtilities
 
 using ..AnalyzeBlocks
 using ..AnalyzeGenes
@@ -15,6 +16,7 @@ using ..Pipeline
 using ..ProjectCells
 using ..SharpenMetacells
 
+import Random.MersenneTwister
 import Random.default_rng
 
 include("fixtures.jl")
@@ -33,6 +35,11 @@ end
 # to be written to, as each step of a metacells pipeline writes through such a chain. A memory data set gives the same
 # array types as flat files, so the tests use it as the reference.
 const WORKLOAD_STORAGES = ["files", "packed", "write_chain"]
+
+# The workload storages of a computation of a single data set. Its data set is an unspecialized argument, so a write
+# chain compiles nothing that the cases of several data sets don't. Those take their data sets as keyword parameters,
+# which compile a keyword call for each combination of their types, so they also run on a write chain.
+const SINGLE_DAF_STORAGES = ["files", "packed"]
 
 # Each case calls the computation through `Core.invokelatest`, as a user's call is a dynamic call. A small function
 # called directly is inlined into its caller. Then its code isn't cached, so a user's first call compiles it.
@@ -54,7 +61,7 @@ function named_case(  # NOT COMPILED
         name,
         ["daf" => fixtures],
         daf_per_name -> Core.invokelatest(computation, daf_per_name["daf"]; overwrite = true, keywords...),
-        WORKLOAD_STORAGES,
+        SINGLE_DAF_STORAGES,
     )
 end
 
@@ -227,7 +234,7 @@ const COMPILE_CASES = CompileCase[
 ]
 
 # The first of the `sharpening_rounds` of the `daf` (as the initial, base and score data), in a temporary directory.
-function first_sharpening_round(daf::DafReader)::Any
+Base.@nospecializeinfer function first_sharpening_round(@nospecialize(daf::DafReader))::Any
     return mktempdir() do directory
         # The pipeline's scripts use the default random generator.
         rng = default_rng()  # NOFLOSS
@@ -279,7 +286,24 @@ end
 # Run the case on the `storage`, in a temporary directory, and return what its call returned.
 function run_case(compile_case::CompileCase, storage::AbstractString)::Any
     return mktempdir() do directory
-        return compile_case.call(open_dafs(compile_case, storage, directory))
+        return Core.invokelatest(call_case, compile_case, open_dafs(compile_case, storage, directory))
+    end
+end
+
+# Make the `call` of the `compile_case` with the data sets, with the global random generator seeded. So the workload and
+# the compile test compute the same data, and reach the same code. The garbage collector is run before the call, and is
+# disabled during it. A lazy matrix holds its materialization weakly, and some code takes another path when it is held.
+# So whether a collection frees it doesn't change the code the call reaches.
+Base.@nospecializeinfer function call_case(
+    compile_case::CompileCase,
+    @nospecialize(daf_per_name::AbstractDict{String, DafWriter}),
+)::Any
+    GC.gc()
+    GC.enable(false)
+    try
+        return Core.invokelatest(with_global_rng, () -> compile_case.call(daf_per_name), MersenneTwister(1))
+    finally
+        GC.enable(true)
     end
 end
 

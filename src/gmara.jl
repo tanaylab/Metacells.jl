@@ -670,7 +670,7 @@ namespace. The names are normalized before they are matched (see [`normalize_gen
 Returns the number of genes that are set in the mask.
 """
 @logged :mcs_ops @documented function set_gmara_genes_mask!(
-    daf::DafWriter;
+    @nospecialize(daf::DafWriter);
     species::AbstractString,
     namespace::AbstractString = function_default(gmara_genes, :namespace),
     list::Maybe{AbstractString} = function_default(gmara_genes, :list),
@@ -689,7 +689,7 @@ Returns the number of genes that are set in the mask.
         mask_property = "is_$(list)"
     end
     stored_names = get_vector(daf, "gene", name_property)
-    return @barrier begin
+    return @barrier daf::DafWriter begin
         names = plain_array(stored_names)
         is_in_list_per_gene = gmara_genes_mask(; names, species, namespace, list, version, cache_dir, timeout)
         if !any(is_in_list_per_gene)

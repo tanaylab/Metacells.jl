@@ -154,14 +154,14 @@ using TanayLabUtilities
 # sparse (the `UMIs` of the cells, the knn distances of the metacells). Any other storage is an error naming the matrix.
 # The callers read the columns of groups (e.g. of the cells of each block), so a memory-mapped matrix is first read in
 # its order.
-function get_sparse_matrix(
-    daf::DafReader,
+Base.@nospecializeinfer function get_sparse_matrix(
+    @nospecialize(daf::DafReader),
     rows_axis::AbstractString,
     columns_axis::AbstractString,
     name::AbstractString,
 )::SparseMatrixCSC
     stored_matrix = get_matrix(daf, rows_axis, columns_axis, name)
-    return @barrier begin
+    return @barrier daf::DafReader begin
         matrix = plain_array(stored_matrix)
         require_sparse_matrix(daf, rows_axis, columns_axis, name, matrix)
         touch_mapped_pages(matrix)
@@ -171,8 +171,8 @@ end
 
 # Raise an error naming the matrix `name` of the `rows_axis` and `columns_axis` of the `daf` unless the `matrix` read
 # from it is sparse. This checks a matrix which is read lazily, without reading all of it.
-function require_sparse_matrix(
-    daf::DafReader,
+Base.@nospecializeinfer function require_sparse_matrix(
+    @nospecialize(daf::DafReader),
     rows_axis::AbstractString,
     columns_axis::AbstractString,
     name::AbstractString,

@@ -244,7 +244,7 @@ $(CONTRACT2)
     if empty_metacells !== nothing
         metacell_per_cell = unify_empty_vector_values(metacell_per_cell; empty_values = empty_metacells)
     end
-    @barrier begin
+    @barrier metacells_daf::DafWriter begin
         ungrouped_metacell_per_cell = ungrouped_small_metacells(metacell_per_cell; min_cells_in_metacell)
         set_vector!(metacells_daf, "cell", "metacell", ungrouped_metacell_per_cell; overwrite)
     end
@@ -679,9 +679,9 @@ then `BB`, `BC`, ... `LL`, then `BBB`, and so on. The letters of the two base pr
 prefix can never be mistaken for a metacells prefix.
 """
 @documented function sharpening_rounds(;
-    initial_daf::DafReader,
-    base_daf::DafReader,
-    score_daf::DafReader,
+    @nospecialize(initial_daf::DafReader),
+    @nospecialize(base_daf::DafReader),
+    @nospecialize(score_daf::DafReader),
     directory::AbstractString,
     metacells_prefix::AbstractString = "M",
     blocks_prefix::AbstractString = "B",

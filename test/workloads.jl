@@ -8,10 +8,10 @@ nested_test("workloads") do
         @test Metacells.Workloads.run_workload() === nothing
     end
 
-    # Every case runs on a memory data set, and on each of its workload storages.
+    # Every case runs on a memory data set, and on each of the workload storages.
     nested_test("cases") do
         for compile_case in Metacells.Workloads.COMPILE_CASES
-            for storage in ["memory"; compile_case.workload_storages]
+            for storage in ["memory"; Metacells.Workloads.WORKLOAD_STORAGES]
                 nested_test("$(compile_case.name).$(storage)") do
                     Metacells.Workloads.run_case(compile_case, storage)
                     @test true

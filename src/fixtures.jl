@@ -103,7 +103,7 @@ function alternating_types(n_entries::Integer)::Vector{String}
 end
 
 # Add the `gene` and `cell` axes, with the cells' UMIs and the masks a repository starts with.
-function add_cells!(daf::DafWriter)::Nothing
+Base.@nospecializeinfer function add_cells!(@nospecialize(daf::DafWriter))::Nothing
     add_axis!(daf, "gene", GENE_NAMES)
     add_axis!(daf, "cell", CELL_NAMES)
     UMIs_per_gene_per_cell = cells_UMIs()
@@ -123,7 +123,7 @@ function add_cells!(daf::DafWriter)::Nothing
 end
 
 # Add the `metacell` axis, with the cells' metacells, and the metacells' UMIs and fractions.
-function add_metacells!(daf::DafWriter)::Nothing
+Base.@nospecializeinfer function add_metacells!(@nospecialize(daf::DafWriter))::Nothing
     add_axis!(daf, "metacell", METACELL_NAMES)
     set_vector!(daf, "cell", "metacell", METACELL_NAMES[METACELL_INDEX_PER_CELL])
     UMIs_per_gene_per_metacell = Fixtures.UMIs_per_gene_per_metacell(cells_UMIs())
@@ -139,7 +139,7 @@ end
 
 # Store the metacells' UMIs sparse, with `UInt32` indices. `bestify` stores them this way when they are sparse enough
 # (e.g. in hspc), and dense otherwise (e.g. in cd34), so the workload covers both.
-function sparsify_metacells_UMIs!(daf::DafWriter)::Nothing
+Base.@nospecializeinfer function sparsify_metacells_UMIs!(@nospecialize(daf::DafWriter))::Nothing
     UMIs_per_gene_per_metacell = Fixtures.UMIs_per_gene_per_metacell(cells_UMIs())
     sparse_UMIs_per_gene_per_metacell = SparseMatrixCSC{UInt32, UInt32}(sparse(UMIs_per_gene_per_metacell))
     set_matrix!(daf, "gene", "metacell", "UMIs", sparse_UMIs_per_gene_per_metacell; overwrite = true)  # NOJET
@@ -147,7 +147,7 @@ function sparsify_metacells_UMIs!(daf::DafWriter)::Nothing
 end
 
 # Add the genes' marker masks and ranks, the skeletons (`G01` and `G06`), and the markers' correlations.
-function add_markers!(daf::DafWriter)::Nothing
+Base.@nospecializeinfer function add_markers!(@nospecialize(daf::DafWriter))::Nothing
     is_marker_per_gene = gene_mask(gene_index -> gene_index in RISING_GENES || gene_index in FALLING_GENES)
     set_vector!(daf, "gene", "is_marker", is_marker_per_gene)
     set_vector!(daf, "gene", "marker_rank", UInt32[is_marker ? 1 : typemax(UInt32) for is_marker in is_marker_per_gene])
@@ -166,7 +166,7 @@ function add_markers!(daf::DafWriter)::Nothing
 end
 
 # Add the metacells' UMAP coordinates and their skeleton fold distances to their nearest neighbors.
-function add_metacell_layout!(daf::DafWriter)::Nothing
+Base.@nospecializeinfer function add_metacell_layout!(@nospecialize(daf::DafWriter))::Nothing
     for (axis_index, axis_name) in enumerate(("u", "v", "w", "x", "y"))
         umap_per_metacell = Float32[metacell_index * axis_index for metacell_index in 1:N_METACELLS]
         set_vector!(daf, "metacell", "umap_$(axis_name)", umap_per_metacell)
@@ -186,7 +186,7 @@ end
 
 # Add the `block` axis, with the metacells' blocks, the blocks' sizes, UMIs and fractions, and their skeleton fold
 # distances.
-function add_blocks!(daf::DafWriter)::Nothing
+Base.@nospecializeinfer function add_blocks!(@nospecialize(daf::DafWriter))::Nothing
     add_axis!(daf, "block", BLOCK_NAMES)
     set_vector!(daf, "metacell", "block", BLOCK_NAMES[BLOCK_INDEX_PER_METACELL])
     UMIs_per_gene_per_metacell = Fixtures.UMIs_per_gene_per_metacell(cells_UMIs())
@@ -218,7 +218,7 @@ end
 
 # Add the blocks' neighborhoods and environments (every block and every metacell is in each), their sizes and UMIs, and
 # the genes' marker masks in them.
-function add_neighborhoods!(daf::DafWriter)::Nothing
+Base.@nospecializeinfer function add_neighborhoods!(@nospecialize(daf::DafWriter))::Nothing
     set_matrix!(daf, "block", "block", "is_in_neighborhood", fill(true, N_BLOCKS, N_BLOCKS))
     set_matrix!(daf, "metacell", "block", "is_in_environment", fill(true, N_METACELLS, N_BLOCKS))
     total_UMIs = sum(UMIs_per_gene_per_metacell(cells_UMIs()))::UInt64
@@ -243,7 +243,7 @@ end
 
 # Add the `module` axis, with a module per program in each block, the modules' statistics in the environments, and the
 # cells' and metacells' module distances.
-function add_modules!(daf::DafWriter)::Nothing
+Base.@nospecializeinfer function add_modules!(@nospecialize(daf::DafWriter))::Nothing
     n_modules = length(MODULE_NAMES)
     add_axis!(daf, "module", MODULE_NAMES)
     set_vector!(daf, "module", "gene.anchor", ["G01", "G06"])
@@ -280,7 +280,7 @@ function add_modules!(daf::DafWriter)::Nothing
 end
 
 # Add each cell's projection (to its own metacell and block), and the cells' outlier masks.
-function add_projection!(daf::DafWriter)::Nothing
+Base.@nospecializeinfer function add_projection!(@nospecialize(daf::DafWriter))::Nothing
     block_name_per_cell = BLOCK_NAMES[BLOCK_INDEX_PER_METACELL[METACELL_INDEX_PER_CELL]]
     is_base_outlier_per_cell = sparse_mask(N_CELLS, Int[], UInt32)
     set_vector!(daf, "cell", "projected_metacell", METACELL_NAMES[METACELL_INDEX_PER_CELL])
@@ -292,7 +292,7 @@ function add_projection!(daf::DafWriter)::Nothing
 end
 
 # Add the `type` axis, with the types of the cells, metacells and blocks (alternating by metacell).
-function add_types!(daf::DafWriter)::Nothing
+Base.@nospecializeinfer function add_types!(@nospecialize(daf::DafWriter))::Nothing
     add_axis!(daf, "type", TYPE_NAMES)
     type_per_metacell = alternating_types(N_METACELLS)
     set_vector!(daf, "metacell", "type", type_per_metacell)

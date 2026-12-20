@@ -85,7 +85,7 @@ $(CONTRACT)
     data = [vector_of_metacell_per_cell(RequiredInput), vector_of_n_cells_per_metacell(CreatedOutput)],
 ) function compute_vector_of_n_cells_per_metacell!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_n_cells_per_metacell = daf["@ cell / metacell =@ >> Count"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         n_cells_per_metacell = stored_n_cells_per_metacell.array
         set_vector!(daf, "metacell", "n_cells", n_cells_per_metacell; overwrite)
         @debug "Mean cells in metacell: $(mean(n_cells_per_metacell))" _group = :mcs_results
@@ -112,7 +112,7 @@ $(CONTRACT)
     ],
 ) function compute_matrix_of_UMIs_per_gene_per_metacell!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_UMIs_per_gene_per_metacell = daf["@ gene @ cell :: UMIs |/ metacell =@ >| Sum type UInt32"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         set_matrix!(daf, "gene", "metacell", "UMIs", bestify(stored_UMIs_per_gene_per_metacell.array); overwrite)
     end
     return nothing
@@ -137,7 +137,7 @@ $(CONTRACT)
     ],
 ) function compute_vector_of_total_UMIs_per_metacell!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_total_UMIs_per_metacell = daf["@ metacell @ gene [ ! is_excluded ] :: UMIs >| Sum"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         total_UMIs_per_metacell = stored_total_UMIs_per_metacell.array
         set_vector!(daf, "metacell", "total_UMIs", total_UMIs_per_metacell; overwrite)
         @debug "Mean UMIs in metacell: $(mean(total_UMIs_per_metacell))" _group = :mcs_results
@@ -171,7 +171,7 @@ $(CONTRACT)
     stored_UMIs_per_metacell_per_included_gene = daf["@ metacell @ gene [ ! is_excluded ] :: UMIs"]
     stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         indices_of_included_genes = stored_indices_of_included_genes.array
         UMIs_per_metacell_per_included_gene = plain_array(stored_UMIs_per_metacell_per_included_gene)
         total_UMIs_per_metacell = plain_array(stored_total_UMIs_per_metacell)
@@ -218,7 +218,7 @@ $(CONTRACT)
     @assert gene_fraction_regularization > 0
     gene_fraction_regularization = Float32(gene_fraction_regularization)
     fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "linear_fraction")
-    @barrier begin
+    @barrier daf::DafWriter begin
         empty_dense_matrix!(
             daf,
             "metacell",
@@ -297,8 +297,8 @@ end
 # A new matrix of the log (base 2) of the linear fraction of each skeleton gene in each metacell, adding the
 # `gene_fraction_regularization` to deal with zero fractions. It never shares memory with the `daf`, so the caller may
 # modify it.
-function new_log_linear_fraction_per_skeleton_per_metacell(
-    daf::DafReader;
+Base.@nospecializeinfer function new_log_linear_fraction_per_skeleton_per_metacell(
+    @nospecialize(daf::DafReader);
     gene_fraction_regularization::AbstractFloat,
 )::Matrix{Float32}
     linear_fraction_per_skeleton_per_metacell = daf["@ gene [ is_skeleton ] @ metacell :: linear_fraction"]
@@ -416,7 +416,7 @@ $(CONTRACT)
     stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
     stored_is_lateral_per_gene = get_vector(daf, "gene", "is_lateral")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         metacell_index_per_cell = stored_metacell_index_per_cell.array
         own_block_index_per_cell = Int[metacell_index > 0 ? 1 : 0 for metacell_index in metacell_index_per_cell]
         UMIs_per_gene_per_cell = stored_UMIs_per_gene_per_cell.array
@@ -520,7 +520,7 @@ $(CONTRACT)
     projected_metacell_index_per_cell =
         axis_indices(daf, "metacell", stored_projected_metacell_per_cell; allow_empty = true)
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         projected_metacell_per_cell = plain_array(stored_projected_metacell_per_cell)
         metacell_per_cell = plain_array(stored_metacell_per_cell)
         own_block_index_per_cell =
@@ -592,7 +592,7 @@ $(CONTRACT)
     overwrite::Bool = false,
 )::Nothing
     stored_type_per_cell = daf["@ cell : metacell ?? '' : type"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         set_vector!(daf, "cell", "type", stored_type_per_cell.array; overwrite)
     end
     return nothing
@@ -619,7 +619,7 @@ $(CONTRACT)
     ],
 ) function compute_vector_of_type_per_metacell_by_cells!(daf::DafWriter; overwrite::Bool = false)::Nothing
     stored_type_per_metacell = daf["@ cell : type / metacell =@ >> Mode"]
-    @barrier begin
+    @barrier daf::DafWriter begin
         set_vector!(daf, "metacell", "type", stored_type_per_metacell.array; overwrite)
     end
     return nothing
@@ -664,7 +664,7 @@ in a per-gene-per-gene `matrix_name`.
     stored_log_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "log_linear_fraction")
     stored_is_marker_per_gene = get_vector(daf, "gene", "is_marker")
 
-    @barrier begin
+    @barrier daf::DafWriter begin
         log_fraction_per_metacell_per_gene = plain_array(stored_log_fraction_per_metacell_per_gene)
         indices_of_markers = findall(plain_array(stored_is_marker_per_gene))
         correlation_between_marker_genes = zero_cor_between_matrix_columns(
@@ -730,9 +730,9 @@ end
 # The initial 2D position of each metacell of `daf` - the mean position of the `prev_daf` metacells of its cells. A
 # metacell all of whose cells were outliers in `prev_daf` has no position to inherit, and is placed at the origin with a
 # slight random offset (as `UMAP` itself does) so such metacells do not coincide.
-function compute_prior_position_per_metacell(;
-    daf::DafReader,
-    prev_daf::DafReader,
+Base.@nospecializeinfer function compute_prior_position_per_metacell(;
+    @nospecialize(daf::DafReader),
+    @nospecialize(prev_daf::DafReader),
     rng::AbstractRNG,
 )::Vector{Vector{Float32}}
     n_metacells = axis_length(daf, "metacell")
@@ -803,7 +803,10 @@ end
 
 # The `n_neighbors` nearest neighbors of each metacell of `daf`, taken from the stored
 # `knn_euclidean_skeleton_fold_distance`, as a graph `UMAP` can fit from.
-function umap_knn_graph(daf::DafReader, n_neighbors::Integer)::HeapKNNGraph{Int, Float32, UnitRange{Int}, Euclidean}
+Base.@nospecializeinfer function umap_knn_graph(
+    @nospecialize(daf::DafReader),
+    n_neighbors::Integer,
+)::HeapKNNGraph{Int, Float32, UnitRange{Int}, Euclidean}
     knn_distance_per_metacell_per_metacell =
         get_sparse_matrix(daf, "metacell", "metacell", "knn_euclidean_skeleton_fold_distance")
     return @barrier begin
@@ -904,7 +907,7 @@ $(CONTRACT2)
             return UMAP.fit(knn_graph, 2; options..., init, n_epochs = 200)
         end
     end
-    @barrier begin
+    @barrier daf::DafWriter begin
         set_vector!(daf, "metacell", "umap_x", Float32[point[1] for point in result.embedding]; overwrite)
         set_vector!(daf, "metacell", "umap_y", Float32[point[2] for point in result.embedding]; overwrite)
     end
@@ -946,7 +949,7 @@ $(CONTRACT)
     result = with_global_rng(rng) do
         return UMAP.fit(knn_graph, 3; metric = :precomputed, min_dist, n_neighbors)
     end
-    @barrier begin
+    @barrier daf::DafWriter begin
         set_vector!(daf, "metacell", "umap_u", Float32[point[1] for point in result.embedding]; overwrite)
         set_vector!(daf, "metacell", "umap_v", Float32[point[2] for point in result.embedding]; overwrite)
         set_vector!(daf, "metacell", "umap_w", Float32[point[3] for point in result.embedding]; overwrite)
