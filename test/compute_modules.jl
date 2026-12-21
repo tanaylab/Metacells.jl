@@ -3,21 +3,16 @@ import Metacells.ComputeModules.fill_is_selected_per_gene!
 import Metacells.ComputeModules.fill_strongest_UMIs_per_strong_cell_per_active_cluster!
 import Metacells.ComputeModules.fill_z_score_per_metacell_per_gene!
 
-# A daf with six genes in two programs, over eight metacells of two cells each, all in the environment of one block. G1
-# to G3 rise across the metacells, and G4 to G6 fall. G1 and G4 are the skeletons. The UMIs of each program are scaled
-# by its entry of `UMIs_scale_per_program`. With `has_constant_gene`, a seventh gene G7 has the same level in all the
-# metacells, and is also marked as correlated with the skeletons.
-function two_programs_daf(UMIs_scale_per_program::AbstractVector{<:Integer}; has_constant_gene::Bool = false)::MemoryDaf
-    daf = MemoryDaf(; name = "modules!")
-    n_genes = has_constant_gene ? 7 : 6
-    add_axis!(daf, "gene", ["G$(gene_index)" for gene_index in 1:n_genes])
-    add_axis!(daf, "metacell", ["M$(metacell_index)" for metacell_index in 1:8])
-    add_axis!(daf, "cell", ["C$(cell_index)" for cell_index in 1:16])
-    add_axis!(daf, "block", ["B1"])
-    set_vector!(daf, "gene", "is_lateral", fill(false, n_genes))
-    set_vector!(daf, "gene", "is_skeleton", [gene_index in (1, 4) for gene_index in 1:n_genes])
-    metacell_index_per_cell = [div(cell_index + 1, 2) for cell_index in 1:16]
-    set_vector!(daf, "cell", "metacell", ["M$(metacell_index)" for metacell_index in metacell_index_per_cell])
+# A daf with genes in two or three programs of three genes each, over eight metacells of two cells each, all in the
+# environment of one block. G1 to G3 rise across the metacells, and G4 to G6 fall. With
+# `third_program_level_per_gene_per_metacell`, G7 to G9 have these levels. The first gene of each program is its
+# skeleton. The UMIs of each program are scaled by its entry of `UMIs_scale_per_program`. With `has_constant_gene`, a
+# last gene has the same level in all the metacells, and is also marked as correlated with the skeletons.
+function programs_daf(
+    UMIs_scale_per_program::AbstractVector{<:Integer};
+    third_program_level_per_gene_per_metacell::Maybe{AbstractMatrix{<:Real}} = nothing,
+    has_constant_gene::Bool = false,
+)::MemoryDaf
     level_per_gene_per_metacell = Float32[
         1 2 3 4 5 6 7 8
         1 2 3 4 5 6 8 7
@@ -26,11 +21,32 @@ function two_programs_daf(UMIs_scale_per_program::AbstractVector{<:Integer}; has
         8 7 6 5 4 3 1 2
         7 8 6 5 3 4 2 1
     ]
+    if third_program_level_per_gene_per_metacell !== nothing
+        level_per_gene_per_metacell = vcat(level_per_gene_per_metacell, third_program_level_per_gene_per_metacell)
+    end
+    n_program_genes = size(level_per_gene_per_metacell, 1)
+    @assert length(UMIs_scale_per_program) == div(n_program_genes, 3)
     UMIs_scale_per_gene = repeat(UMIs_scale_per_program; inner = 3)
     if has_constant_gene
         level_per_gene_per_metacell = vcat(level_per_gene_per_metacell, fill(Float32(4), 1, 8))
         push!(UMIs_scale_per_gene, UMIs_scale_per_program[1])
     end
+    n_genes = size(level_per_gene_per_metacell, 1)
+
+    daf = MemoryDaf(; name = "modules!")
+    add_axis!(daf, "gene", ["G$(gene_index)" for gene_index in 1:n_genes])
+    add_axis!(daf, "metacell", ["M$(metacell_index)" for metacell_index in 1:8])
+    add_axis!(daf, "cell", ["C$(cell_index)" for cell_index in 1:16])
+    add_axis!(daf, "block", ["B1"])
+    set_vector!(daf, "gene", "is_lateral", fill(false, n_genes))
+    set_vector!(
+        daf,
+        "gene",
+        "is_skeleton",
+        [gene_index <= n_program_genes && mod(gene_index, 3) == 1 for gene_index in 1:n_genes],
+    )
+    metacell_index_per_cell = [div(cell_index + 1, 2) for cell_index in 1:16]
+    set_vector!(daf, "cell", "metacell", ["M$(metacell_index)" for metacell_index in metacell_index_per_cell])
     UMIs_per_gene_per_cell = UInt32.(UMIs_scale_per_gene .* level_per_gene_per_metacell[:, metacell_index_per_cell])
     set_matrix!(daf, "gene", "cell", "UMIs", sparse(UMIs_per_gene_per_cell))
     set_matrix!(daf, "metacell", "block", "is_in_environment", trues(8, 1))
@@ -62,7 +78,7 @@ nested_test("compute_modules") do
 
     nested_test("compute_blocks_modules dissolves a weak program") do
         # The second strongest cell of G1 to G3 has 230 UMIs of them, and that of G4 to G6 has 23.
-        daf = two_programs_daf([10, 1])
+        daf = programs_daf([10, 1])
         compute_blocks_modules!(
             daf;
             max_clusters = 2,
@@ -77,8 +93,60 @@ nested_test("compute_modules") do
         @test all(occursin.(",weak_cluster", module_status_per_gene[4:6]))
     end
 
+    nested_test("compute_blocks_modules keeps the strong UMIs of the remaining programs") do
+        # G7 to G9 peak in the middle, and don't correlate with G1 or G4. Their second strongest cell has 24 UMIs of
+        # them, and is dissolved first. That of G1 to G3 has 46, which is enough.
+        daf = programs_daf(
+            [2, 10, 1];
+            third_program_level_per_gene_per_metacell = [
+                1 2 4 8 8 4 2 1
+                1 2 4 8 7 4 2 1
+                2 1 4 8 8 4 1 2
+            ],
+        )
+        compute_blocks_modules!(
+            daf;
+            max_clusters = 3,
+            min_strong_cells = 2,
+            min_strong_UMIs = 40,
+            module_status = true,
+            rng = MersenneTwister(123),
+        )
+        @test sort(axis_vector(daf, "module")) == ["G1.MOD", "G4.MOD"]
+        @test get_matrix(daf, "gene", "block", "module")[:, "B1"] ==
+              ["G1.MOD", "G1.MOD", "G1.MOD", "G4.MOD", "G4.MOD", "G4.MOD", "", "", ""]
+        module_status_per_gene = get_matrix(daf, "gene", "block", "module_status")[:, "B1"]
+        @test all(occursin.(",weak_cluster", module_status_per_gene[7:9]))
+    end
+
+    nested_test("compute_blocks_modules counts the UMIs of joined genes") do
+        # G7 to G9 step up in the middle, and correlate with G1. Their second strongest cell has 24 UMIs of them, and is
+        # dissolved first. Then they join G1, whose second strongest cell has 46 UMIs of G1 to G3 and 70 with them.
+        daf = programs_daf(
+            [2, 10, 1];
+            third_program_level_per_gene_per_metacell = [
+                1 1 1 1 8 8 8 8
+                1 1 1 2 8 8 8 8
+                1 1 2 1 8 8 8 8
+            ],
+        )
+        compute_blocks_modules!(
+            daf;
+            max_clusters = 3,
+            min_strong_cells = 2,
+            min_strong_UMIs = 60,
+            module_status = true,
+            rng = MersenneTwister(123),
+        )
+        @test sort(axis_vector(daf, "module")) == ["G1.MOD", "G4.MOD"]
+        @test get_matrix(daf, "gene", "block", "module")[:, "B1"] ==
+              ["G1.MOD", "G1.MOD", "G1.MOD", "G4.MOD", "G4.MOD", "G4.MOD", "G1.MOD", "G1.MOD", "G1.MOD"]
+        module_status_per_gene = get_matrix(daf, "gene", "block", "module_status")[:, "B1"]
+        @test all(occursin.(",joined(G1)", module_status_per_gene[7:9]))
+    end
+
     nested_test("compute_blocks_modules finds a module per program") do
-        daf = two_programs_daf([10, 10])
+        daf = programs_daf([10, 10])
         compute_blocks_modules!(
             daf;
             max_clusters = 2,
@@ -95,7 +163,7 @@ nested_test("compute_modules") do
     end
 
     nested_test("compute_blocks_modules leaves out a gene that doesn't vary in the environment") do
-        daf = two_programs_daf([10, 10]; has_constant_gene = true)
+        daf = programs_daf([10, 10]; has_constant_gene = true)
         compute_blocks_modules!(
             daf;
             max_clusters = 2,

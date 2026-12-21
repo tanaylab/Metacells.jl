@@ -213,6 +213,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
         strongest_UMIs_per_strong_cell_per_max_cluster_per_worker =
             Matrix{UInt32}[Matrix{UInt32}(undef, min_strong_cells, max_clusters) for _ in 1:max_worker_id(n_blocks)]
         UMIs_per_max_cluster_per_worker = undef_vectors_per_worker(UInt32, max_clusters, max_worker_id(n_blocks))
+        strong_UMIs_per_max_cluster_per_worker = undef_vectors_per_worker(UInt32, max_clusters, max_worker_id(n_blocks))
         active_position_per_max_cluster_per_worker =
             undef_vectors_per_worker(Int, max_clusters, max_worker_id(n_blocks))
         cluster_index_per_max_active_position_per_worker =
@@ -261,6 +262,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
                 active_position_per_gene = active_position_per_gene_per_worker[worker_id],
                 strongest_UMIs_per_strong_cell_per_max_cluster,
                 UMIs_per_max_cluster = UMIs_per_max_cluster_per_worker[worker_id],
+                strong_UMIs_per_max_cluster = strong_UMIs_per_max_cluster_per_worker[worker_id],
                 active_position_per_max_cluster = active_position_per_max_cluster_per_worker[worker_id],
                 cluster_index_per_max_active_position = cluster_index_per_max_active_position_per_worker[worker_id],
                 z_score_per_max_environment_metacell_per_max_gene,
@@ -342,6 +344,7 @@ function compute_block_modules!(;
     active_position_per_gene::AbstractVector{<:Integer},
     strongest_UMIs_per_strong_cell_per_max_cluster::AbstractMatrix{UInt32},
     UMIs_per_max_cluster::AbstractVector{UInt32},
+    strong_UMIs_per_max_cluster::AbstractVector{UInt32},
     active_position_per_max_cluster::AbstractVector{<:Integer},
     cluster_index_per_max_active_position::AbstractVector{UInt32},
     z_score_per_max_environment_metacell_per_max_gene::AbstractMatrix{<:AbstractFloat},
@@ -628,6 +631,8 @@ function compute_block_modules!(;
     end
 
     flame_timed("migrate_between_gene_modules") do
+        # A cluster's strong UMIs change only when genes join it. Dropping the weakest cluster leaves the rest as is.
+        are_strong_UMIs_stale = true
         while true
             local_positions_of_anchors = collect(keys(cluster_index_of_anchor_local_position))
             cluster_indices_of_anchors = UInt32[
@@ -653,11 +658,12 @@ function compute_block_modules!(;
                     cluster_index = cluster_index_of_anchor_local_position[anchor_local_position]
                     if correlation >= min_orphan_correlation
                         cluster_index_per_local_gene[local_gene_index] = cluster_index
+                        are_strong_UMIs_stale = true
                         if module_status_per_gene !== nothing
-                            joined_gene_index = indices_of_local_genes[local_gene_index]  # UNTESTED
-                            anchor_gene_index = indices_of_local_genes[anchor_local_position]  # UNTESTED
-                            anchor_name = name_per_gene[anchor_gene_index]  # UNTESTED
-                            module_status_per_gene[joined_gene_index] *= ",joined($(anchor_name))"  # UNTESTED
+                            joined_gene_index = indices_of_local_genes[local_gene_index]
+                            anchor_gene_index = indices_of_local_genes[anchor_local_position]
+                            anchor_name = name_per_gene[anchor_gene_index]
+                            module_status_per_gene[joined_gene_index] *= ",joined($(anchor_name))"
                         end
                     end
                 end
@@ -667,41 +673,49 @@ function compute_block_modules!(;
                 break
             end
 
-            # Number the active clusters in the order of the anchors' dictionary, and give each local gene of an active
-            # cluster that cluster's position.
-            fill!(active_position_per_max_cluster, 0)
-            n_active_clusters = 0
-            for cluster_index in values(cluster_index_of_anchor_local_position)
-                n_active_clusters += 1
-                cluster_index_per_max_active_position[n_active_clusters] = cluster_index
-                active_position_per_max_cluster[cluster_index] = n_active_clusters
-            end
-            for (local_gene_index, cluster_index) in enumerate(cluster_index_per_local_gene)
-                if cluster_index > 0
-                    active_position_per_gene[indices_of_local_genes[local_gene_index]] =
-                        active_position_per_max_cluster[cluster_index]
+            if are_strong_UMIs_stale
+                # Number the active clusters in the order of the anchors' dictionary, and give each local gene of an
+                # active cluster that cluster's position.
+                fill!(active_position_per_max_cluster, 0)
+                n_active_clusters = 0
+                for cluster_index in values(cluster_index_of_anchor_local_position)
+                    n_active_clusters += 1
+                    cluster_index_per_max_active_position[n_active_clusters] = cluster_index
+                    active_position_per_max_cluster[cluster_index] = n_active_clusters
                 end
-            end
-            fill_strongest_UMIs_per_strong_cell_per_active_cluster!(;
-                strongest_UMIs_per_strong_cell_per_active_cluster = view(
-                    strongest_UMIs_per_strong_cell_per_max_cluster,
-                    1:min_strong_cells,
-                    1:n_active_clusters,
-                ),
-                UMIs_per_active_cluster = view(UMIs_per_max_cluster, 1:n_active_clusters),
-                active_position_per_gene,
-                UMIs_per_gene_per_cell,
-                indices_of_environment_cells,
-            )
-            active_position_per_gene[indices_of_local_genes] .= 0
+                for (local_gene_index, cluster_index) in enumerate(cluster_index_per_local_gene)
+                    if cluster_index > 0
+                        active_position_per_gene[indices_of_local_genes[local_gene_index]] =
+                            active_position_per_max_cluster[cluster_index]
+                    end
+                end
+                fill_strongest_UMIs_per_strong_cell_per_active_cluster!(;
+                    strongest_UMIs_per_strong_cell_per_active_cluster = view(
+                        strongest_UMIs_per_strong_cell_per_max_cluster,
+                        1:min_strong_cells,
+                        1:n_active_clusters,
+                    ),
+                    UMIs_per_active_cluster = view(UMIs_per_max_cluster, 1:n_active_clusters),
+                    active_position_per_gene,
+                    UMIs_per_gene_per_cell,
+                    indices_of_environment_cells,
+                )
+                active_position_per_gene[indices_of_local_genes] .= 0
 
-            # The UMIs of a cluster's `min_strong_cells`-th strongest environment cell are the first (smallest) of its
-            # strongest UMIs.
+                # The strong UMIs of a cluster are those of its `min_strong_cells`-th strongest environment cell, the
+                # first (smallest) of its strongest UMIs.
+                for active_position in 1:n_active_clusters
+                    cluster_index = cluster_index_per_max_active_position[active_position]
+                    strong_UMIs_per_max_cluster[cluster_index] =
+                        strongest_UMIs_per_strong_cell_per_max_cluster[1, active_position]
+                end
+                are_strong_UMIs_stale = false
+            end
+
             weakest_cluster_index = nothing
             weakest_cluster_strong_UMIs = nothing
-            for active_position in 1:n_active_clusters
-                cluster_index = cluster_index_per_max_active_position[active_position]
-                cluster_strong_UMIs = strongest_UMIs_per_strong_cell_per_max_cluster[1, active_position]
+            for cluster_index in values(cluster_index_of_anchor_local_position)
+                cluster_strong_UMIs = strong_UMIs_per_max_cluster[cluster_index]
                 if weakest_cluster_strong_UMIs === nothing || cluster_strong_UMIs < weakest_cluster_strong_UMIs
                     weakest_cluster_index = cluster_index
                     weakest_cluster_strong_UMIs = cluster_strong_UMIs
