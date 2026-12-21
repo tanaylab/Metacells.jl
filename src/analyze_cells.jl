@@ -1430,6 +1430,23 @@ end
     return nothing
 end
 
+# Set `UMIs_per_position` to the sums of the UMIs of a cell's sparse `column` per position of its genes in
+# `position_per_gene`. A gene whose position is zero isn't summed.
+@inline function sum_cell_UMIs_per_position!(
+    UMIs_per_position::AbstractVector{<:Unsigned},
+    column::SparseArrays.SparseVectorUnion{<:Integer},
+    position_per_gene::AbstractVector{<:Integer},
+)::Nothing
+    fill!(UMIs_per_position, 0)
+    add_cell_UMIs_per_position!(
+        UMIs_per_position,
+        SparseArrays.nonzeroinds(column),
+        nonzeros(column),
+        position_per_gene,
+    )
+    return nothing
+end
+
 # Add to `UMIs_per_position` the UMIs of the cell `cell_index` (a column of `UMIs_per_gene_per_cell`) per position of
 # its genes in `position_per_gene`. A gene whose position is zero isn't added.
 @inline function add_cell_UMIs_per_position!(
@@ -1438,9 +1455,25 @@ end
     position_per_gene::AbstractVector{<:Integer},
     cell_index::Integer,
 )::Nothing
-    gene_index_per_stored = rowvals(UMIs_per_gene_per_cell)
-    UMIs_per_stored = nonzeros(UMIs_per_gene_per_cell)
-    @inbounds for stored_index in nzrange(UMIs_per_gene_per_cell, cell_index)
+    stored_indices = nzrange(UMIs_per_gene_per_cell, cell_index)
+    add_cell_UMIs_per_position!(
+        UMIs_per_position,
+        view(rowvals(UMIs_per_gene_per_cell), stored_indices),
+        view(nonzeros(UMIs_per_gene_per_cell), stored_indices),
+        position_per_gene,
+    )
+    return nothing
+end
+
+# Add to `UMIs_per_position` the `UMIs_per_stored` of a cell's genes `gene_index_per_stored` per position of the genes
+# in `position_per_gene`. A gene whose position is zero isn't added.
+@inline function add_cell_UMIs_per_position!(
+    UMIs_per_position::AbstractVector{<:Unsigned},
+    gene_index_per_stored::AbstractVector{<:Integer},
+    UMIs_per_stored::AbstractVector{<:Integer},
+    position_per_gene::AbstractVector{<:Integer},
+)::Nothing
+    @inbounds for stored_index in eachindex(gene_index_per_stored, UMIs_per_stored)
         position = position_per_gene[gene_index_per_stored[stored_index]]
         if position > 0
             UMIs_per_position[position] += UMIs_per_stored[stored_index]

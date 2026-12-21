@@ -27,6 +27,7 @@ using ..Defaults
 
 import ..AnalyzeCells.sum_cell_UMIs_per_position!
 import ..Contracts.get_sparse_matrix
+import ..Contracts.require_sparse_matrix
 import Random.default_rng
 import TanayLabUtilities.ParallelLoops.is_stored_in_bits
 
@@ -474,15 +475,12 @@ $(CONTRACT)
 )::Nothing
     stored_is_in_neighborhood_per_other_block_per_base_block = get_matrix(daf, "block", "block", "is_in_neighborhood")
     stored_block_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : block : index")
-    n_blocks = axis_length(daf, "block")
 
     @barrier daf::DafWriter begin
-        cell_indices_per_block = collect_group_members(stored_block_index_per_cell.array; n_groups = n_blocks)
-
         mean_linear_fraction_per_module_per_block, std_linear_fraction_per_module_per_block =
             compute_stats_of_linear_fraction_in_region_cells_per_module_per_block(
                 daf;
-                cell_indices_per_group = cell_indices_per_block,
+                group_index_per_cell = stored_block_index_per_cell.array,
                 is_in_region_per_group_per_block = plain_array(
                     stored_is_in_neighborhood_per_other_block_per_base_block,
                 ),
@@ -545,15 +543,12 @@ $(CONTRACT)
 )::Nothing
     stored_is_in_environment_per_metacell_per_block = get_matrix(daf, "metacell", "block", "is_in_environment")
     stored_metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index")
-    n_metacells = axis_length(daf, "metacell")
 
     @barrier daf::DafWriter begin
-        cell_indices_per_metacell = collect_group_members(stored_metacell_index_per_cell.array; n_groups = n_metacells)
-
         mean_linear_fraction_per_module_per_block, std_linear_fraction_per_module_per_block =
             compute_stats_of_linear_fraction_in_region_cells_per_module_per_block(
                 daf;
-                cell_indices_per_group = cell_indices_per_metacell,
+                group_index_per_cell = stored_metacell_index_per_cell.array,
                 is_in_region_per_group_per_block = plain_array(stored_is_in_environment_per_metacell_per_block),
                 loop_name = "stats_of_linear_fraction_in_environment_cells_per_module_per_block",
             )
@@ -581,18 +576,20 @@ end
 
 # Compute the mean and standard deviation of the linear fraction of each module of each block in the cells of a region
 # of the block. The region of a block is the cells of the groups (e.g. blocks or metacells) that are
-# `is_in_region_per_group_per_block`. Both are zero for a module that has no genes in the block.
+# `is_in_region_per_group_per_block`. The `group_index_per_cell` is zero for a cell in no group. Both are zero for a
+# module that has no genes in the block. The cells are read once, in their order.
 Base.@nospecializeinfer function compute_stats_of_linear_fraction_in_region_cells_per_module_per_block(
     @nospecialize(daf::DafReader);
-    cell_indices_per_group::AbstractVector{<:AbstractVector{<:Integer}},
+    group_index_per_cell::AbstractVector{<:Integer},
     is_in_region_per_group_per_block::AbstractMatrix{Bool},
     loop_name::AbstractString,
 )::Tuple{Matrix{Float32}, Matrix{Float32}}
     n_blocks = axis_length(daf, "block")
     n_modules = axis_length(daf, "module")
     n_genes = axis_length(daf, "gene")
+    n_groups = size(is_in_region_per_group_per_block, 1)
 
-    UMIs_per_gene_per_cell = get_sparse_matrix(daf, "gene", "cell", "UMIs")
+    stored_UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs")
     stored_total_UMIs_per_cell = get_vector(daf, "cell", "total_UMIs")
     stored_module_index_per_gene_per_block = get_query(daf, "@ gene @ block :: module ?? 0 : index")
     stored_is_found_per_module_per_block = get_matrix(daf, "module", "block", "is_found")
@@ -601,90 +598,117 @@ Base.@nospecializeinfer function compute_stats_of_linear_fraction_in_region_cell
     std_linear_fraction_per_module_per_block = Matrix{Float32}(undef, n_modules, n_blocks)
 
     @barrier begin
+        UMIs_per_gene_per_cell = stored_UMIs_per_gene_per_cell.array
+        require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
         total_UMIs_per_cell = plain_array(densify(stored_total_UMIs_per_cell))
         module_index_per_gene_per_block = stored_module_index_per_gene_per_block.array
-
-        # Per-block work iterates the cells in the block's region; weight blocks heaviest-first by that count.
-        n_cells_per_group = length.(cell_indices_per_group)
-        n_region_cells_per_block = Vector{Int}(vec(transpose(is_in_region_per_group_per_block) * n_cells_per_group))
 
         # A module is found in a block exactly when some of its genes are in the block.
         is_found_per_module_per_block = plain_array(stored_is_found_per_module_per_block)
         max_n_block_modules = maximum(sum(is_found_per_module_per_block; dims = 1); init = 0)
+        @assert max_n_block_modules <= typemax(UInt8)
 
-        n_workers = max_worker_id(n_blocks)
-        module_UMIs_per_max_block_module_per_worker = undef_vectors_per_worker(UInt32, max_n_block_modules, n_workers)
-        sum_fractions_per_max_block_module_per_worker =
-            undef_vectors_per_worker(Float64, max_n_block_modules, n_workers)
-        sum_squared_fractions_per_max_block_module_per_worker =
-            undef_vectors_per_worker(Float64, max_n_block_modules, n_workers)
-        module_position_per_module_per_worker = Vector{Int}[Vector{Int}(undef, n_modules) for _ in 1:n_workers]
-        module_position_per_gene_per_worker = Vector{Int}[Vector{Int}(undef, n_genes) for _ in 1:n_workers]
-
-        parallel_loop_wo_rng(
-            1:n_blocks;
-            progress = DebugProgress(sum(n_region_cells_per_block); group = :mcs_loops, desc = loop_name),
-            weights = n_region_cells_per_block,
-        ) do block_index
-            worker_id = current_worker_id(block_index, n_blocks)
-            @views is_in_region_per_group = is_in_region_per_group_per_block[:, block_index]
-            indices_of_region_cells = members_of_groups(cell_indices_per_group, is_in_region_per_group)
-            n_region_cells = length(indices_of_region_cells)
-            @assert n_region_cells > 0
-
-            # Number the modules of the block in the order of their first gene.
-            module_position_per_module = module_position_per_module_per_worker[worker_id]
-            module_position_per_gene = module_position_per_gene_per_worker[worker_id]
-            module_position_per_module .= 0
+        # Number the modules of each block in the order of their first gene.
+        module_position_per_gene_per_block = Matrix{UInt8}(undef, n_genes, n_blocks)
+        module_position_per_module_per_block = zeros(UInt8, n_modules, n_blocks)
+        n_modules_per_block = Vector{Int}(undef, n_blocks)
+        parallel_loop_wo_rng(1:n_blocks; name = "$(loop_name).module_positions") do block_index
             n_block_modules = 0
             for gene_index in 1:n_genes
                 module_index = module_index_per_gene_per_block[gene_index, block_index]
                 if module_index == 0
-                    module_position_per_gene[gene_index] = 0
+                    module_position_per_gene_per_block[gene_index, block_index] = 0
                 else
-                    if module_position_per_module[module_index] == 0
+                    if module_position_per_module_per_block[module_index, block_index] == 0
                         n_block_modules += 1
-                        module_position_per_module[module_index] = n_block_modules
+                        module_position_per_module_per_block[module_index, block_index] = n_block_modules
                     end
-                    module_position_per_gene[gene_index] = module_position_per_module[module_index]
+                    module_position_per_gene_per_block[gene_index, block_index] =
+                        module_position_per_module_per_block[module_index, block_index]
                 end
             end
+            n_modules_per_block[block_index] = n_block_modules
+            return nothing
+        end
 
-            # Sum each block module's linear fraction, and its square, over the region cells, one cell at a time.
-            module_UMIs_per_block_module =
-                view(module_UMIs_per_max_block_module_per_worker[worker_id], 1:n_block_modules)
-            sum_fractions_per_block_module =
-                view(sum_fractions_per_max_block_module_per_worker[worker_id], 1:n_block_modules)
-            sum_squared_fractions_per_block_module =
-                view(sum_squared_fractions_per_max_block_module_per_worker[worker_id], 1:n_block_modules)
-            fill!(sum_fractions_per_block_module, 0.0)
-            fill!(sum_squared_fractions_per_block_module, 0.0)
-            if n_block_modules > 0
-                @inbounds for cell_index in indices_of_region_cells
-                    sum_cell_UMIs_per_position!(
-                        module_UMIs_per_block_module,
-                        UMIs_per_gene_per_cell,
-                        module_position_per_gene,
-                        cell_index,
-                    )
-                    cell_total_UMIs = total_UMIs_per_cell[cell_index]
-                    for module_position in 1:n_block_modules
-                        fraction = module_UMIs_per_block_module[module_position] / cell_total_UMIs
-                        sum_fractions_per_block_module[module_position] += fraction
-                        sum_squared_fractions_per_block_module[module_position] += fraction * fraction
-                    end
+        # The blocks whose region holds each group, in ascending order.
+        n_cells_per_group = zeros(Int, n_groups)
+        for group_index in group_index_per_cell
+            if group_index > 0
+                n_cells_per_group[group_index] += 1
+            end
+        end
+        n_region_blocks_per_group = vec(sum(is_in_region_per_group_per_block; dims = 2))
+        first_region_block_position_per_group = cumsum(vcat(1, n_region_blocks_per_group))
+        region_block_index_per_position = Vector{Int}(undef, first_region_block_position_per_group[end] - 1)
+        next_region_block_position_per_group = first_region_block_position_per_group[1:n_groups]
+        for block_index in 1:n_blocks
+            for group_index in 1:n_groups
+                if is_in_region_per_group_per_block[group_index, block_index]
+                    region_block_index_per_position[next_region_block_position_per_group[group_index]] = block_index
+                    next_region_block_position_per_group[group_index] += 1
                 end
             end
+        end
+        n_region_cells_per_block = Vector{Int}(vec(transpose(is_in_region_per_group_per_block) * n_cells_per_group))
 
+        # Sum each block module's linear fraction, and its square, over the region cells, a cell at a time.
+        indices_of_grouped_cells = findall(group_index -> group_index > 0, group_index_per_cell)
+        sum_fractions_per_block_module_per_block, sum_squared_fractions_per_block_module_per_block, _ =
+            parallel_reduce_columns(
+                (state, other_state, positions) -> merged_module_fraction_sums!(state, other_state, positions),
+                UMIs_per_gene_per_cell;
+                new_state = () -> (
+                    zeros(Float64, max_n_block_modules, n_blocks),
+                    zeros(Float64, max_n_block_modules, n_blocks),
+                    Vector{UInt32}(undef, max_n_block_modules),
+                ),
+                reset_state = state -> (fill!(state[1], 0.0), fill!(state[2], 0.0), state[3]),
+                state_length = max_n_block_modules * n_blocks,
+                columns = indices_of_grouped_cells,
+                name = loop_name,
+                progress = DebugProgress(length(indices_of_grouped_cells); group = :mcs_loops, desc = loop_name),
+            ) do state, cell_index, column
+                leaf_sum_fractions_per_block_module_per_block,
+                leaf_sum_squared_fractions_per_block_module_per_block,
+                module_UMIs_per_max_block_module = state
+                group_index = group_index_per_cell[cell_index]
+                cell_total_UMIs = total_UMIs_per_cell[cell_index]
+                first_region_block_position = first_region_block_position_per_group[group_index]
+                last_region_block_position = first_region_block_position_per_group[group_index + 1] - 1
+                @inbounds for region_block_position in first_region_block_position:last_region_block_position
+                    block_index = region_block_index_per_position[region_block_position]
+                    n_block_modules = n_modules_per_block[block_index]
+                    if n_block_modules > 0
+                        module_UMIs_per_block_module = view(module_UMIs_per_max_block_module, 1:n_block_modules)
+                        sum_cell_UMIs_per_position!(
+                            module_UMIs_per_block_module,
+                            column,
+                            view(module_position_per_gene_per_block, :, block_index),
+                        )
+                        for module_position in 1:n_block_modules
+                            fraction = module_UMIs_per_block_module[module_position] / cell_total_UMIs
+                            leaf_sum_fractions_per_block_module_per_block[module_position, block_index] += fraction
+                            leaf_sum_squared_fractions_per_block_module_per_block[module_position, block_index] +=
+                                fraction * fraction
+                        end
+                    end
+                end
+                return state
+            end
+
+        for block_index in 1:n_blocks
+            n_region_cells = n_region_cells_per_block[block_index]
+            @assert n_region_cells > 0
             for module_index in 1:n_modules
-                module_position = module_position_per_module[module_index]
+                module_position = module_position_per_module_per_block[module_index, block_index]
                 if module_position == 0
                     mean_linear_fraction_per_module_per_block[module_index, block_index] = 0.0f0  # UNTESTED
                     std_linear_fraction_per_module_per_block[module_index, block_index] = 0.0f0  # UNTESTED
                     continue  # UNTESTED
                 end
-                sum_fractions = sum_fractions_per_block_module[module_position]
-                sum_squared_fractions = sum_squared_fractions_per_block_module[module_position]
+                sum_fractions = sum_fractions_per_block_module_per_block[module_position, block_index]
+                sum_squared_fractions = sum_squared_fractions_per_block_module_per_block[module_position, block_index]
                 mean_fraction = sum_fractions / n_region_cells
                 mean_linear_fraction_per_module_per_block[module_index, block_index] = Float32(mean_fraction)
                 if n_region_cells > 1
@@ -694,11 +718,18 @@ Base.@nospecializeinfer function compute_stats_of_linear_fraction_in_region_cell
                     std_linear_fraction_per_module_per_block[module_index, block_index] = 0.0f0  # UNTESTED
                 end
             end
-            return nothing
         end
     end
 
     return (mean_linear_fraction_per_module_per_block, std_linear_fraction_per_module_per_block)
+end
+
+# Merge the `positions` of the module fraction sums of the `other_state` into the `state` of the reduction of
+# `compute_stats_of_linear_fraction_in_region_cells_per_module_per_block`.
+function merged_module_fraction_sums!(state::Tuple, other_state::Tuple, positions::AbstractUnitRange{<:Integer})::Tuple
+    view(state[1], positions) .+= view(other_state[1], positions)
+    view(state[2], positions) .+= view(other_state[2], positions)
+    return state
 end
 
 """

@@ -29,47 +29,93 @@ function expected_squared_distance_per_point(value_per_dim_per_point::AbstractMa
     return vec(sum((values .- center) .^ 2; dims = 1))
 end
 
+# Test `compute_stats_of_linear_fraction_in_region_cells_per_module_per_block` against the mean and standard deviation
+# of the module fractions of each block's region cells, in `Float64`. The modules are named `M1` and `M2`.
+function test_stats_of_linear_fraction_in_region_cells(;
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Unsigned},
+    module_per_gene_per_block::AbstractMatrix{<:AbstractString},
+    group_index_per_cell::AbstractVector{<:Integer},
+    is_in_region_per_group_per_block::AbstractMatrix{Bool},
+)::Nothing
+    n_genes, n_cells = size(UMIs_per_gene_per_cell)
+    n_blocks = size(module_per_gene_per_block, 2)
+    module_names = ["M1", "M2"]
+    daf = MemoryDaf(; name = "stats!")
+    add_axis!(daf, "gene", ["G$(gene_index)" for gene_index in 1:n_genes])
+    add_axis!(daf, "cell", ["C$(cell_index)" for cell_index in 1:n_cells])
+    add_axis!(daf, "block", ["B$(block_index)" for block_index in 1:n_blocks])
+    add_axis!(daf, "module", module_names)
+    set_matrix!(daf, "gene", "block", "module", module_per_gene_per_block)
+    set_matrix!(daf, "module", "block", "is_found", trues(2, n_blocks))
+    set_matrix!(daf, "gene", "cell", "UMIs", sparse(UMIs_per_gene_per_cell))
+    total_UMIs_per_cell = UInt32.(vec(sum(UMIs_per_gene_per_cell; dims = 1))) .+ UInt32(3)
+    set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell)
+    mean_per_module_per_block, std_per_module_per_block =
+        compute_stats_of_linear_fraction_in_region_cells_per_module_per_block(
+            daf;
+            group_index_per_cell,
+            is_in_region_per_group_per_block,
+            loop_name = "stats",
+        )
+    for block_index in 1:n_blocks
+        region_cells = [
+            cell_index for cell_index in 1:n_cells if group_index_per_cell[cell_index] > 0 &&
+                is_in_region_per_group_per_block[group_index_per_cell[cell_index], block_index]
+        ]
+        for (module_index, module_name) in enumerate(module_names)
+            module_genes = findall(module_per_gene_per_block[:, block_index] .== module_name)
+            fractions = [
+                sum(Float64.(UMIs_per_gene_per_cell[module_genes, cell_index])) / total_UMIs_per_cell[cell_index]
+                for cell_index in region_cells
+            ]
+            @test isapprox(mean_per_module_per_block[module_index, block_index], mean(fractions))
+            @test isapprox(std_per_module_per_block[module_index, block_index], std(fractions))
+        end
+    end
+    return nothing
+end
+
 nested_test("analyze_modules") do
     nested_test("compute_stats_of_linear_fraction_in_region_cells_per_module_per_block") do
-        daf = MemoryDaf(; name = "stats!")
-        add_axis!(daf, "gene", ["G1", "G2", "G3", "G4"])
-        add_axis!(daf, "cell", ["C$(cell_index)" for cell_index in 1:6])
-        add_axis!(daf, "block", ["B1", "B2"])
-        add_axis!(daf, "module", ["M1", "M2"])
-        # In B1, G1 and G2 are M1 and G3 is M2. In B2, G2 and G3 are M1 and G1 is M2. G4 is in no module.
-        set_matrix!(daf, "gene", "block", "module", ["M1" "M2"; "M1" "M1"; "M2" "M1"; "" ""])
-        set_matrix!(daf, "module", "block", "is_found", trues(2, 2))
-        UMIs_per_gene_per_cell = UInt32[
-            1 0 2 5 0 3
-            4 1 0 0 2 2
-            0 3 1 2 6 0
-            2 2 2 1 1 1
-        ]
-        set_matrix!(daf, "gene", "cell", "UMIs", sparse(UMIs_per_gene_per_cell))
-        total_UMIs_per_cell = UInt32.(vec(sum(UMIs_per_gene_per_cell; dims = 1))) .+ UInt32(3)
-        set_vector!(daf, "cell", "total_UMIs", total_UMIs_per_cell)
-        cell_indices_per_group = [[1, 2, 3], [4, 5, 6]]
-        # B1's region is the first group, B2's is both.
-        is_in_region_per_group_per_block = Bool[1 1; 0 1]
-        mean_per_module_per_block, std_per_module_per_block =
-            compute_stats_of_linear_fraction_in_region_cells_per_module_per_block(
-                daf;
-                cell_indices_per_group,
-                is_in_region_per_group_per_block,
-                loop_name = "stats",
+        nested_test("few cells") do
+            # In B1, G1 and G2 are M1 and G3 is M2. In B2, G2 and G3 are M1 and G1 is M2. G4 is in no module.
+            # Cell 3 is in no group. B1's region is the first group, B2's is both.
+            test_stats_of_linear_fraction_in_region_cells(;
+                UMIs_per_gene_per_cell = UInt32[
+                    1 0 2 5 0 3
+                    4 1 0 0 2 2
+                    0 3 1 2 6 0
+                    2 2 2 1 1 1
+                ],
+                module_per_gene_per_block = ["M1" "M2"; "M1" "M1"; "M2" "M1"; "" ""],
+                group_index_per_cell = [1, 1, 0, 2, 2, 2],
+                is_in_region_per_group_per_block = Bool[1 1; 0 1],
             )
-        module_genes_per_module_per_block = [[[1, 2], [3]], [[2, 3], [1]]]
-        for (block_index, region_cells) in enumerate([[1, 2, 3], 1:6])
-            for module_index in 1:2
-                module_genes = module_genes_per_module_per_block[block_index][module_index]
-                fractions = Float64[]
-                for cell_index in region_cells
-                    module_UMIs = sum(Float64.(UMIs_per_gene_per_cell[module_genes, cell_index]))
-                    push!(fractions, module_UMIs / total_UMIs_per_cell[cell_index])
-                end
-                @test isapprox(mean_per_module_per_block[module_index, block_index], mean(fractions))
-                @test isapprox(std_per_module_per_block[module_index, block_index], std(fractions))
-            end
+            return nothing
+        end
+
+        # Every 4th cell is in no group. The other 33 cells make 17 leaves of the reduction, more than are reduced
+        # at once (up to 16 threads).
+        nested_test("many cells") do
+            # In B1, G1 to G16 are M1 and G17 to G28 are M2. In B2, G9 to G24 are M2 and G25 to G40 are M1.
+            n_genes = 40
+            n_cells = 44
+            module_names_per_block = [["M1", "M2", ""], ["", "M2", "M1"]]
+            last_genes_per_block = [[16, 28, n_genes], [8, 24, n_genes]]
+            test_stats_of_linear_fraction_in_region_cells(;
+                UMIs_per_gene_per_cell = UInt32[
+                    1 + (gene_index * 7 + cell_index * 3) % 11 for gene_index in 1:n_genes, cell_index in 1:n_cells
+                ],
+                module_per_gene_per_block = [
+                    module_names_per_block[block_index][findfirst(
+                        last_gene -> gene_index <= last_gene,
+                        last_genes_per_block[block_index],
+                    )] for gene_index in 1:n_genes, block_index in 1:2
+                ],
+                group_index_per_cell = [cell_index % 4 for cell_index in 1:n_cells],
+                is_in_region_per_group_per_block = Bool[1 0; 1 1; 0 1],
+            )
+            return nothing
         end
     end
 
