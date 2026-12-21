@@ -274,11 +274,11 @@ nested_test("analyze_blocks") do
         end
     end
 
-    # More cells than a tile and more blocks than a chunk. The expected closest blocks are computed cell by cell, with
-    # the same arithmetic.
-    nested_test("closest block of tiles of cells and chunks of blocks") do
+    # More cells than two tiles, and more blocks than a strip, the last tile and strip partial. The expected closest
+    # blocks are computed cell by cell, with the same arithmetic.
+    nested_test("closest block of tiles of cells and strips of blocks") do
         rng = MersenneTwister(1)
-        n_genes, n_cells, n_blocks = 40, 100, 1500
+        n_genes, n_cells, n_blocks = 40, 600, 1500
         daf = MemoryDaf(; name = "closest_tiles!")
         add_axis!(daf, "gene", ["G$(index)" for index in 1:n_genes])
         add_axis!(daf, "cell", ["C$(index)" for index in 1:n_cells])

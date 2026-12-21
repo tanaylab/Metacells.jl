@@ -554,19 +554,17 @@ $(CONTRACT)
         require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
 
         linear_fraction_per_block_per_pertinent_marker = stored_linear_fraction_per_block_per_pertinent_marker.array
-        shifted_log_linear_fraction_per_block_per_pertinent_marker = log2.(
-            1 .+ plain_array(densify(linear_fraction_per_block_per_pertinent_marker)) ./ gene_fraction_regularization,
+        closest_block_strips = ClosestBlockStrips(
+            plain_array(densify(linear_fraction_per_block_per_pertinent_marker));
+            gene_fraction_regularization,
         )
-        squared_norm_per_block =
-            vec(sum(value -> Float64(value)^2, shifted_log_linear_fraction_per_block_per_pertinent_marker; dims = 2))
 
         closest_block_index_per_included_cell = closest_block_index_per_cell(;
             UMIs_per_gene_per_cell,
             cell_indices = indices_of_included_cells,
             total_UMIs_per_cell,
             pertinent_marker_position_per_gene,
-            shifted_log_linear_fraction_per_block_per_pertinent_marker,
-            squared_norm_per_block,
+            closest_block_strips,
             gene_fraction_regularization,
             name = "closest_block_per_cell",
         )
@@ -579,38 +577,50 @@ $(CONTRACT)
     return nothing
 end
 
-# The number of cells whose closest blocks are searched together, and of blocks scored at a time. A tile's cells read
-# each pertinent marker's column of a chunk once for all of them. One cell's scores of a chunk (8 KB) and a marker's
-# column of it (4 KB) fit in half of a 32 KB L1 cache (two threads share a core), and the scores of the tile (256 KB) in
-# half of a 1 MB L2 cache.
-const CLOSEST_BLOCK_TILE_CELLS = 32
-const CLOSEST_BLOCK_CHUNK_BLOCKS = 1024
+# The number of blocks of a strip, whose scores of a cell `strip_of_product` keeps in registers, and the number of
+# cells whose closest blocks are searched together. A tile's cells read each strip of the blocks once for all of them.
+const CLOSEST_BLOCK_STRIP_BLOCKS = 32
+const CLOSEST_BLOCK_TILE_CELLS = 256
 
-# The buffers of a worker of `closest_block_index_per_cell`. The entries are a tile's stored pertinent markers, first in
-# the order of its cells, then sorted by the marker.
+# The `log2(1 + fraction / regularization)` of each pertinent marker in each block, in strips of
+# `CLOSEST_BLOCK_STRIP_BLOCKS` blocks, and the squared norm of each block, for `closest_block_index_per_cell`.
+struct ClosestBlockStrips
+    shifted_log_linear_fraction_per_block_per_pertinent_marker::StripMajorMatrix{Float32, CLOSEST_BLOCK_STRIP_BLOCKS}
+    squared_norm_per_block::Vector{Float64}
+end
+
+function ClosestBlockStrips(
+    linear_fraction_per_block_per_pertinent_marker::AbstractMatrix{<:Real};
+    gene_fraction_regularization::Float32,
+)::ClosestBlockStrips
+    shifted_log_linear_fraction_per_block_per_pertinent_marker = StripMajorMatrix(
+        linear_fraction_per_block_per_pertinent_marker;
+        strip_rows = CLOSEST_BLOCK_STRIP_BLOCKS,
+    ) do linear_fraction
+        return Float32(log2(1 + linear_fraction / gene_fraction_regularization))
+    end
+    return ClosestBlockStrips(
+        shifted_log_linear_fraction_per_block_per_pertinent_marker,
+        squared_norm_per_row(shifted_log_linear_fraction_per_block_per_pertinent_marker),
+    )
+end
+
+# The buffers of a worker of `closest_block_index_per_cell`. The entries are a tile's stored pertinent markers, in the
+# order of its cells, and within each cell in the order of the markers. The weight of an entry is the marker's
+# `-2 log2(1 + fraction / regularization)` in the cell.
 struct ClosestBlockTileBuffers
-    first_entry_per_marker::Vector{Int}
-    next_entry_per_marker::Vector{Int}
+    first_entry_per_cell::Vector{Int}
     marker_position_per_entry::Vector{Int32}
-    cell_position_per_entry::Vector{Int32}
-    weight_per_entry::Vector{Float64}
-    sorted_cell_position_per_entry::Vector{Int32}
-    sorted_weight_per_entry::Vector{Float64}
-    score_per_chunk_block_per_cell::Matrix{Float64}
+    weight_per_entry::Vector{Float32}
     best_score_per_cell::Vector{Float64}
     best_block_index_per_cell::Vector{Int32}
 end
 
-function ClosestBlockTileBuffers(; n_pertinent_markers::Integer, max_n_entries::Integer)::ClosestBlockTileBuffers
+function ClosestBlockTileBuffers(; max_n_entries::Integer)::ClosestBlockTileBuffers
     return ClosestBlockTileBuffers(
-        Vector{Int}(undef, n_pertinent_markers + 1),
-        Vector{Int}(undef, n_pertinent_markers),
+        Vector{Int}(undef, CLOSEST_BLOCK_TILE_CELLS + 1),
         Vector{Int32}(undef, max_n_entries),
-        Vector{Int32}(undef, max_n_entries),
-        Vector{Float64}(undef, max_n_entries),
-        Vector{Int32}(undef, max_n_entries),
-        Vector{Float64}(undef, max_n_entries),
-        Matrix{Float64}(undef, CLOSEST_BLOCK_CHUNK_BLOCKS, CLOSEST_BLOCK_TILE_CELLS),
+        Vector{Float32}(undef, max_n_entries),
         Vector{Float64}(undef, CLOSEST_BLOCK_TILE_CELLS),
         Vector{Int32}(undef, CLOSEST_BLOCK_TILE_CELLS),
     )
@@ -621,20 +631,19 @@ end
 # same constant for every entry, so the Euclidean distances are the same, but zero fractions stay zero, and the work for
 # a cell is proportional to its non-zero UMIs of the pertinent markers. The squared distance to a block is
 # `|cell|^2 + |block|^2 - 2 dot(cell, block)`. The `|cell|^2` term is the same for all blocks, so it is skipped. Each
-# cell's score of a block sums its markers in the order of their positions, so the result doesn't depend on the tiles.
+# cell's score of a block sums its markers in the order of their positions, so the result doesn't depend on the tiles
+# or the strips.
 function closest_block_index_per_cell(;
     UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
     cell_indices::AbstractVector{<:Integer},
     total_UMIs_per_cell::AbstractVector{<:Integer},
     pertinent_marker_position_per_gene::AbstractVector{<:Integer},
-    shifted_log_linear_fraction_per_block_per_pertinent_marker::AbstractMatrix{<:Real},
-    squared_norm_per_block::AbstractVector{Float64},
+    closest_block_strips::ClosestBlockStrips,
     gene_fraction_regularization::Float32,
     name::AbstractString,
 )::Vector{Int32}
     n_cells = length(cell_indices)
-    n_blocks, n_pertinent_markers = size(shifted_log_linear_fraction_per_block_per_pertinent_marker)
-    @assert length(squared_norm_per_block) == n_blocks
+    n_blocks = length(closest_block_strips.squared_norm_per_block)
     if n_cells > 0 && n_blocks == 0
         error("no blocks to pick the closest block from\nfor the cells: $(n_cells)")
     end
@@ -654,9 +663,8 @@ function closest_block_index_per_cell(;
     end
 
     column_reader_per_worker = new_column_reader_per_worker(UMIs_per_gene_per_cell; n_positions = n_tiles)
-    buffers_per_worker = ClosestBlockTileBuffers[
-        ClosestBlockTileBuffers(; n_pertinent_markers, max_n_entries) for _ in 1:max_worker_id(n_tiles)
-    ]
+    buffers_per_worker =
+        ClosestBlockTileBuffers[ClosestBlockTileBuffers(; max_n_entries) for _ in 1:max_worker_id(n_tiles)]
     closest_block_index_per_position = Vector{Int32}(undef, n_cells)
     parallel_loop_wo_rng(
         1:n_tiles;
@@ -674,12 +682,7 @@ function closest_block_index_per_cell(;
             pertinent_marker_position_per_gene,
             gene_fraction_regularization,
         )
-        score_closest_block_tile!(
-            buffers;
-            n_cells = length(positions),
-            shifted_log_linear_fraction_per_block_per_pertinent_marker,
-            squared_norm_per_block,
-        )
+        score_closest_block_tile!(buffers; n_cells = length(positions), closest_block_strips)
         closest_block_index_per_position[positions] .= view(buffers.best_block_index_per_cell, 1:length(positions))
         return nothing
     end
@@ -692,8 +695,7 @@ function closest_block_tile_positions(tile_index::Integer, n_cells::Integer)::Un
     return ((tile_index - 1) * CLOSEST_BLOCK_TILE_CELLS + 1):min(tile_index * CLOSEST_BLOCK_TILE_CELLS, n_cells)
 end
 
-# Collect the stored pertinent markers of the cells of a tile, with their weights, sorted by the marker (and by the cell
-# within each marker). The weight of a marker is twice its `log2(1 + fraction / regularization)` in the cell.
+# Collect the stored pertinent markers of the cells of a tile, with their weights.
 function collect_closest_block_tile_entries!(
     buffers::ClosestBlockTileBuffers;
     column_reader::ColumnReader,
@@ -702,14 +704,13 @@ function collect_closest_block_tile_entries!(
     pertinent_marker_position_per_gene::AbstractVector{<:Integer},
     gene_fraction_regularization::Float32,
 )::Nothing
-    first_entry_per_marker = buffers.first_entry_per_marker
+    first_entry_per_cell = buffers.first_entry_per_cell
     marker_position_per_entry = buffers.marker_position_per_entry
-    cell_position_per_entry = buffers.cell_position_per_entry
     weight_per_entry = buffers.weight_per_entry
 
-    first_entry_per_marker .= 0
     n_entries = 0
     for (cell_position, cell_index) in enumerate(cell_indices)
+        first_entry_per_cell[cell_position] = n_entries + 1
         column = read_column(column_reader, cell_index)
         gene_index_per_stored = SparseArrays.nonzeroinds(column)
         UMIs_per_stored = nonzeros(column)
@@ -719,78 +720,62 @@ function collect_closest_block_tile_entries!(
             if marker_position > 0
                 n_entries += 1
                 marker_position_per_entry[n_entries] = marker_position
-                cell_position_per_entry[n_entries] = cell_position
-                weight_per_entry[n_entries] = Float64(2 * log2(1 + UMIs_per_stored[stored_index] * scale))
-                first_entry_per_marker[marker_position + 1] += 1
+                weight_per_entry[n_entries] = -2 * log2(1 + UMIs_per_stored[stored_index] * scale)
             end
         end
     end
-
-    first_entry_per_marker[1] = 1
-    cumsum!(first_entry_per_marker, first_entry_per_marker)
-    next_entry_per_marker = buffers.next_entry_per_marker
-    @views next_entry_per_marker .= first_entry_per_marker[1:(end - 1)]
-    sorted_cell_position_per_entry = buffers.sorted_cell_position_per_entry
-    sorted_weight_per_entry = buffers.sorted_weight_per_entry
-    @inbounds for entry_index in 1:n_entries
-        marker_position = marker_position_per_entry[entry_index]
-        sorted_entry_index = next_entry_per_marker[marker_position]
-        next_entry_per_marker[marker_position] = sorted_entry_index + 1
-        sorted_cell_position_per_entry[sorted_entry_index] = cell_position_per_entry[entry_index]
-        sorted_weight_per_entry[sorted_entry_index] = weight_per_entry[entry_index]
-    end
+    first_entry_per_cell[length(cell_indices) + 1] = n_entries + 1
 
     return nothing
 end
 
-# Score each block for the first `n_cells` cells of a tile, a chunk of blocks at a time, keeping the first block of the
+# Score each block for the first `n_cells` cells of a tile, a strip of blocks at a time, keeping the first block of the
 # lowest score of each cell.
 function score_closest_block_tile!(
     buffers::ClosestBlockTileBuffers;
     n_cells::Integer,
-    shifted_log_linear_fraction_per_block_per_pertinent_marker::AbstractMatrix{<:Real},
-    squared_norm_per_block::AbstractVector{Float64},
+    closest_block_strips::ClosestBlockStrips,
 )::Nothing
-    first_entry_per_marker = buffers.first_entry_per_marker
-    sorted_cell_position_per_entry = buffers.sorted_cell_position_per_entry
-    sorted_weight_per_entry = buffers.sorted_weight_per_entry
-    score_per_chunk_block_per_cell = buffers.score_per_chunk_block_per_cell
+    first_entry_per_cell = buffers.first_entry_per_cell
+    marker_position_per_entry = buffers.marker_position_per_entry
+    weight_per_entry = buffers.weight_per_entry
     best_score_per_cell = buffers.best_score_per_cell
     best_block_index_per_cell = buffers.best_block_index_per_cell
-    n_blocks, n_pertinent_markers = size(shifted_log_linear_fraction_per_block_per_pertinent_marker)
+    shifted_log_linear_fraction_per_block_per_pertinent_marker =
+        closest_block_strips.shifted_log_linear_fraction_per_block_per_pertinent_marker
+    squared_norm_per_block = closest_block_strips.squared_norm_per_block
+    n_blocks = length(squared_norm_per_block)
 
-    for first_block_index in 1:CLOSEST_BLOCK_CHUNK_BLOCKS:n_blocks
-        n_chunk_blocks = min(CLOSEST_BLOCK_CHUNK_BLOCKS, n_blocks - first_block_index + 1)
-        block_offset = first_block_index - 1
-        @inbounds for cell_position in 1:n_cells
-            @views score_per_chunk_block_per_cell[1:n_chunk_blocks, cell_position] .=
-                squared_norm_per_block[first_block_index:(block_offset + n_chunk_blocks)]
-        end
-        @inbounds for marker_position in 1:n_pertinent_markers
-            for entry_index in first_entry_per_marker[marker_position]:(first_entry_per_marker[marker_position + 1] - 1)
-                cell_position = sorted_cell_position_per_entry[entry_index]
-                weight = sorted_weight_per_entry[entry_index]
-                @checked_turbo for chunk_block_index in 1:n_chunk_blocks
-                    score_per_chunk_block_per_cell[chunk_block_index, cell_position] -=
-                        weight * Float64(
-                            shifted_log_linear_fraction_per_block_per_pertinent_marker[
-                                block_offset + chunk_block_index,
-                                marker_position,
-                            ],
-                        )
-                end
+    for strip_index in 1:n_strips(shifted_log_linear_fraction_per_block_per_pertinent_marker)
+        block_offset = (strip_index - 1) * CLOSEST_BLOCK_STRIP_BLOCKS
+        n_strip_blocks = min(CLOSEST_BLOCK_STRIP_BLOCKS, n_blocks - block_offset)
+        squared_norm_per_strip_block = ntuple(Val(CLOSEST_BLOCK_STRIP_BLOCKS)) do strip_block_index
+            return if strip_block_index <= n_strip_blocks
+                squared_norm_per_block[block_offset + strip_block_index]
+            else
+                0.0
             end
         end
-        @inbounds for cell_position in 1:n_cells
-            if block_offset == 0
-                best_score_per_cell[cell_position] = score_per_chunk_block_per_cell[1, cell_position]
+        for cell_position in 1:n_cells
+            entries = first_entry_per_cell[cell_position]:(first_entry_per_cell[cell_position + 1] - 1)
+            score_per_strip_block = strip_of_product(
+                shifted_log_linear_fraction_per_block_per_pertinent_marker,
+                strip_index,
+                squared_norm_per_strip_block,
+                view(marker_position_per_entry, entries),
+                view(weight_per_entry, entries),
+            )
+            first_strip_block_index = 1
+            if strip_index == 1
+                best_score_per_cell[cell_position] = score_per_strip_block[1]
                 best_block_index_per_cell[cell_position] = 1
+                first_strip_block_index = 2
             end
-            for chunk_block_index in 1:n_chunk_blocks
-                score = score_per_chunk_block_per_cell[chunk_block_index, cell_position]
+            for strip_block_index in first_strip_block_index:n_strip_blocks
+                score = score_per_strip_block[strip_block_index]
                 if score < best_score_per_cell[cell_position]
                     best_score_per_cell[cell_position] = score
-                    best_block_index_per_cell[cell_position] = block_offset + chunk_block_index
+                    best_block_index_per_cell[cell_position] = block_offset + strip_block_index
                 end
             end
         end

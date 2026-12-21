@@ -21,6 +21,7 @@ using ..Contracts
 using ..Defaults
 using ..SharpenMetacells
 
+import Metacells.AnalyzeBlocks.ClosestBlockStrips
 import Metacells.AnalyzeBlocks.closest_block_index_per_cell
 import Metacells.AnalyzeCells.fill_dense_column!
 import Metacells.AnalyzeCells.n_neighborhood_cells_per_target_block
@@ -243,20 +244,17 @@ $(CONTRACT2)
         own_metacell_index_per_query_cell, metacell_modules_z_score_per_query_cell =
             own_metacell_index_and_modules_z_score_per_query_cell
 
-        shifted_log_linear_fraction_per_block_per_pertinent_marker =
-            projection_atlas.shifted_log_linear_fraction_per_block_per_pertinent_marker
         provisional_block_index_per_included_query_cell = closest_block_index_per_cell(;
             UMIs_per_gene_per_cell = UMIs_per_query_gene_per_query_cell,
             cell_indices = indices_of_included_query_cells,
             total_UMIs_per_cell = total_UMIs_per_query_cell,
             pertinent_marker_position_per_gene = projection_atlas.pertinent_marker_position_per_query_gene,
-            shifted_log_linear_fraction_per_block_per_pertinent_marker,
-            squared_norm_per_block = projection_atlas.squared_norm_per_block,
+            closest_block_strips = projection_atlas.closest_block_strips,
             gene_fraction_regularization,
             name = "provisional_block_per_query_cell",
         )
 
-        n_blocks = length(projection_atlas.squared_norm_per_block)
+        n_blocks = length(projection_atlas.closest_block_strips.squared_norm_per_block)
         max_n_found_modules = maximum(projection_atlas.n_found_modules_per_block)
         n_included_query_cells = length(indices_of_included_query_cells)
         n_workers = max_worker_id(n_included_query_cells)
@@ -419,9 +417,8 @@ end
 struct ProjectionAtlas
     # The position of each query gene among the atlas's pertinent markers (0 if it isn't one).
     pertinent_marker_position_per_query_gene::Vector{Int32}
-    # The `log2(1 + fraction / regularization)` of each pertinent marker in each block.
-    shifted_log_linear_fraction_per_block_per_pertinent_marker::Matrix{Float32}
-    squared_norm_per_block::Vector{Float64}
+    # The pertinent markers of each block, for `closest_block_index_per_cell`.
+    closest_block_strips::ClosestBlockStrips
     # The position of each query gene among the atlas genes in some module (0 if it is in none).
     module_gene_position_per_query_gene::Vector{Int32}
     # The position of each module gene's module among the found modules of each block (0 if it isn't found there).
@@ -487,11 +484,10 @@ Base.@nospecializeinfer function load_projection_atlas(;
         # to its non-zero UMIs, and the `|cell|^2` term of the squared distance is skipped as it is the same for all
         # blocks.
         linear_fraction_per_block_per_pertinent_marker = stored_linear_fraction_per_block_per_pertinent_marker.array
-        shifted_log_linear_fraction_per_block_per_pertinent_marker = log2.(
-            1 .+ plain_array(densify(linear_fraction_per_block_per_pertinent_marker)) ./ gene_fraction_regularization,
+        closest_block_strips = ClosestBlockStrips(
+            plain_array(densify(linear_fraction_per_block_per_pertinent_marker));
+            gene_fraction_regularization = Float32(gene_fraction_regularization),
         )
-        squared_norm_per_block =
-            vec(sum(value -> Float64(value)^2, shifted_log_linear_fraction_per_block_per_pertinent_marker; dims = 2))
 
         module_index_per_atlas_gene_per_block = stored_module_index_per_atlas_gene_per_block.array
         is_found_per_module_per_block = plain_array(stored_is_found_per_module_per_block)
@@ -615,8 +611,7 @@ Base.@nospecializeinfer function load_projection_atlas(;
 
         ProjectionAtlas(
             pertinent_marker_position_per_query_gene,
-            shifted_log_linear_fraction_per_block_per_pertinent_marker,
-            squared_norm_per_block,
+            closest_block_strips,
             module_gene_position_per_query_gene,
             found_module_position_per_module_gene_per_block,
             n_found_modules_per_block,

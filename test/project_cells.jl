@@ -1,3 +1,4 @@
+import Metacells.AnalyzeBlocks.ClosestBlockStrips
 import Metacells.AnalyzeModules.regularized_module_z_score
 import Metacells.ProjectCells.DevianceThresholds
 import Metacells.ProjectCells.ProjectionAtlas
@@ -25,8 +26,7 @@ function project_test_query_cell(
     z_score = regularized_module_z_score(UInt32(50), 100, 0.1f0, 0.1f0, 0.01f0)
     projection_atlas = ProjectionAtlas(
         Int32[0, 0],
-        Matrix{Float32}(undef, 2, 0),
-        zeros(2),
+        ClosestBlockStrips(Matrix{Float32}(undef, 2, 0); gene_fraction_regularization = 1.0f0),
         Int32[1, 2],
         UInt16[1 0; 0 1],
         [1, 1],
