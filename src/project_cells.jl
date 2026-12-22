@@ -498,12 +498,18 @@ Base.@nospecializeinfer function load_projection_atlas(;
         mean_cells_z_score_per_found_module_per_candidate_metacell_per_block = Vector{Matrix{Float32}}(undef, n_blocks)
 
         n_total_found_modules = sum(n_found_modules_per_block)
+        # The found modules of each block are consecutive total found modules, in the order of the module axis.
+        first_total_found_module_index_per_block = cumsum(n_found_modules_per_block) .- n_found_modules_per_block .+ 1
         block_index_per_total_found_module = Vector{UInt32}(undef, n_total_found_modules)
-        total_found_module_indices_per_query_gene = Vector{Int32}[Int32[] for _ in 1:n_query_genes]
-        first_total_found_module_index = 1
 
-        found_module_position_per_module = zeros(UInt16, n_modules)
-        for block_index in 1:n_blocks
+        n_workers = max_worker_id(n_blocks)
+        found_module_position_per_module_per_worker = undef_vectors_per_worker(UInt16, n_modules, n_workers)
+        parallel_loop_wo_rng(
+            1:n_blocks;
+            name = "mean_cells_z_score_per_found_module_per_candidate_metacell_per_block",
+        ) do block_index
+            found_module_position_per_module =
+                found_module_position_per_module_per_worker[current_worker_id(block_index, n_blocks)]
             indices_of_found_modules = findall(view(is_found_per_module_per_block, :, block_index))
             n_found_modules = length(indices_of_found_modules)
             @assert n_found_modules > 0
@@ -562,10 +568,16 @@ Base.@nospecializeinfer function load_projection_atlas(;
             mean_cells_z_score_per_found_module_per_candidate_metacell_per_block[block_index] =
                 mean_cells_z_score_per_found_module_per_candidate_metacell
 
-            # The found modules of each block are consecutive total found modules, in the order of the module axis.
+            first_block_total_found_module_index = first_total_found_module_index_per_block[block_index]
             indices_of_block_total_found_modules =
-                first_total_found_module_index:(first_total_found_module_index + n_found_modules - 1)
+                first_block_total_found_module_index:(first_block_total_found_module_index + n_found_modules - 1)
             block_index_per_total_found_module[indices_of_block_total_found_modules] .= block_index
+            return nothing
+        end
+
+        total_found_module_indices_per_query_gene = Vector{Int32}[Int32[] for _ in 1:n_query_genes]
+        for block_index in 1:n_blocks
+            first_total_found_module_index = first_total_found_module_index_per_block[block_index]
             for (module_gene_position, query_gene_index) in enumerate(query_gene_index_per_module_gene)
                 found_module_position =
                     found_module_position_per_module_gene_per_block[module_gene_position, block_index]
@@ -576,9 +588,7 @@ Base.@nospecializeinfer function load_projection_atlas(;
                     )
                 end
             end
-            first_total_found_module_index += n_found_modules
         end
-        @assert first_total_found_module_index == n_total_found_modules + 1
 
         total_found_modules = collect_total_found_modules(;
             is_found_per_module_per_block,
