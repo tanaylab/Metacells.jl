@@ -38,54 +38,6 @@ function random_UMIs_per_gene_per_cell(n_genes::Integer, n_cells::Integer)::Matr
     return UMIs_per_gene_per_cell
 end
 
-# The UMIs that `sweep_cells_in_bands` visits, per gene and cell. A visit of a gene outside its band fails the test.
-function swept_UMIs_per_gene_per_cell(
-    UMIs_per_gene_per_cell::AbstractMatrix,
-    cell_indices::AbstractVector{<:Integer},
-    rows_per_band::AbstractVector{<:AbstractUnitRange{<:Integer}};
-    window_entries::Integer,
-)::Matrix{UInt32}
-    swept = zeros(UInt32, size(UMIs_per_gene_per_cell))
-    is_out_of_band_per_band = fill(false, length(rows_per_band))
-    Metacells.AnalyzeCells.sweep_cells_in_bands(
-        UMIs_per_gene_per_cell,
-        cell_indices,
-        rows_per_band;
-        window_entries,
-    ) do band_index, cell_index, row_index_per_entry, value_per_entry, entries
-        for entry in entries
-            row_index = row_index_per_entry[entry]
-            is_in_band = row_index in rows_per_band[band_index]
-            is_out_of_band_per_band[band_index] |= !is_in_band
-            swept[row_index, cell_index] += is_in_band ? value_per_entry[entry] : 0
-        end
-        return nothing
-    end
-    @test !any(is_out_of_band_per_band)
-    return swept
-end
-
-# The bytes `sweep_cells_in_bands` allocates for visiting the `cell_indices`.
-function sweep_allocated_bytes(
-    UMIs_per_gene_per_cell::AbstractMatrix,
-    cell_indices::AbstractVector{<:Integer},
-    rows_per_band::AbstractVector{<:AbstractUnitRange{<:Integer}};
-    window_entries::Integer,
-)::Int
-    total_per_band = zeros(UInt64, length(rows_per_band))
-    return @allocated Metacells.AnalyzeCells.sweep_cells_in_bands(
-        UMIs_per_gene_per_cell,
-        cell_indices,
-        rows_per_band;
-        window_entries,
-    ) do band_index, _, _, value_per_entry, entries
-        for entry in entries
-            total_per_band[band_index] += value_per_entry[entry]
-        end
-        return nothing
-    end
-end
-
 # Random cells in metacells and blocks, for the correlations between cells and their metacells. The UMIs of each
 # metacell are the sums of its cells. The empty cell has no metacell.
 function random_cells_in_metacells(;
@@ -241,17 +193,6 @@ function reference_correlation_per_gene_per_block(
 end
 
 nested_test("analyze_cells") do
-    nested_test("split_rows_into_bands") do
-        weight_per_row = [1, 5, 2, 2, 8, 1, 1, 3, 0, 4]
-        for n_bands in 1:12
-            rows_per_band = Metacells.AnalyzeCells.split_rows_into_bands(weight_per_row, n_bands)
-            @test length(rows_per_band) == n_bands
-            @test vcat(collect.(rows_per_band)...) == 1:length(weight_per_row)
-            @test maximum(rows -> sum(weight_per_row[rows]; init = 0), rows_per_band) <=
-                  sum(weight_per_row) / n_bands + maximum(weight_per_row)
-        end
-    end
-
     nested_test("n_neighborhood_cells_per_target_block") do
         # Own blocks 1, 2 and 3 have 1, 2 and 1 cells (the fourth cell has none). Target block 1's neighborhood is own
         # blocks 1 and 2, and target block 2's is own blocks 2 and 3.
@@ -261,85 +202,6 @@ nested_test("analyze_cells") do
             own_block_index_per_cell,
             is_in_neighborhood_per_own_block_per_target_block,
         ) == [3, 3]
-    end
-
-    nested_test("sweep_cells_in_bands") do
-        n_genes = 200
-        n_cells = 1000
-        window_entries = 512
-        UMIs_per_gene_per_cell = random_UMIs_per_gene_per_cell(n_genes, n_cells)
-        sparse_UMIs_per_gene_per_cell = sparse(UMIs_per_gene_per_cell)
-        weight_per_gene = vec(sum(UMIs_per_gene_per_cell .> 0; dims = 2))
-
-        mktempdir() do path
-            daf = FilesDaf(joinpath(path, "test.daf"), "w+"; name = "files!", packed = true)
-            add_axis!(daf, "gene", ["G$(index)" for index in 1:n_genes])
-            add_axis!(daf, "cell", ["C$(index)" for index in 1:n_cells])
-            set_matrix!(daf, "gene", "cell", "UMIs", sparse_UMIs_per_gene_per_cell; relayout = false)
-            lazy_UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs"; relayout = false).array
-            @test stored_entries_scratch(lazy_UMIs_per_gene_per_cell) !== nothing
-
-            for (storage, matrix) in
-                (("memory", sparse_UMIs_per_gene_per_cell), ("packed", lazy_UMIs_per_gene_per_cell))
-                nested_test(storage) do
-                    nested_test("bands") do
-                        for n_bands in 1:Threads.nthreads()
-                            rows_per_band = Metacells.AnalyzeCells.split_rows_into_bands(weight_per_gene, n_bands)
-                            for cell_indices in (1:n_cells, 2:3:n_cells, Int[])
-                                expected = zeros(UInt32, n_genes, n_cells)
-                                expected[:, cell_indices] .= UMIs_per_gene_per_cell[:, cell_indices]
-                                @test swept_UMIs_per_gene_per_cell(
-                                    matrix,
-                                    cell_indices,
-                                    rows_per_band;
-                                    window_entries,
-                                ) == expected
-                            end
-                        end
-                    end
-
-                    nested_test("serial") do
-                        rows_per_band = [1:n_genes]
-                        swept_per_position = Vector{Matrix{UInt32}}(undef, 2)
-                        parallel_loop_wo_rng(1:2) do position
-                            @assert max_concurrent_workers() == 1
-                            swept_per_position[position] =
-                                swept_UMIs_per_gene_per_cell(matrix, 1:n_cells, rows_per_band; window_entries)
-                            return nothing
-                        end
-                        @test all(==(UMIs_per_gene_per_cell), swept_per_position)
-                    end
-
-                    nested_test("failure") do
-                        rows_per_band =
-                            Metacells.AnalyzeCells.split_rows_into_bands(weight_per_gene, Threads.nthreads())
-                        @test_throws "fail band" Metacells.AnalyzeCells.sweep_cells_in_bands(
-                            matrix,
-                            1:n_cells,
-                            rows_per_band;
-                            window_entries,
-                        ) do band_index, cell_index, _, _, _
-                            if band_index == length(rows_per_band) && cell_index == 500
-                                error("fail band")
-                            end
-                            return nothing
-                        end
-                    end
-
-                    nested_test("allocations") do
-                        rows_per_band =
-                            Metacells.AnalyzeCells.split_rows_into_bands(weight_per_gene, Threads.nthreads())
-                        few_cells = 1:div(n_cells, 4)
-                        sweep_allocated_bytes(matrix, few_cells, rows_per_band; window_entries)
-                        sweep_allocated_bytes(matrix, 1:n_cells, rows_per_band; window_entries)
-                        n_few_bytes = sweep_allocated_bytes(matrix, few_cells, rows_per_band; window_entries)
-                        n_many_bytes = sweep_allocated_bytes(matrix, 1:n_cells, rows_per_band; window_entries)
-                        n_extra_windows = div(nnz(sparse_UMIs_per_gene_per_cell) * 3, 4 * window_entries)
-                        @test (n_many_bytes - n_few_bytes) / n_extra_windows < 64
-                    end
-                end
-            end
-        end
     end
 
     nested_test("own_block_punctuated_correlation_per_gene_per_block") do
