@@ -422,7 +422,7 @@ function compute_block_modules!(;
 
     indices_of_environment_cells = members_of_groups(cell_indices_per_metacell, is_in_environment_per_metacell)
     n_environment_cells = length(indices_of_environment_cells)
-    @assert n_environment_cells > min_strong_cells
+    @assert n_environment_cells >= min_strong_cells
 
     @views is_correlated_with_skeletons_in_environment_per_gene =
         is_correlated_with_skeletons_in_environment_per_gene_per_block[:, block_index]
@@ -862,8 +862,8 @@ end
 
 # Set each active cluster's column of `strongest_UMIs_per_strong_cell_per_active_cluster` to its largest sums of UMIs
 # in one environment cell, in ascending order. A gene's active cluster is given by `active_position_per_gene` (zero for
-# a gene in no active cluster). Each environment cell's column is read once. There must be more environment cells than
-# strong cells, so a cluster's smallest strongest sum is its sum in its strong cell of that rank.
+# a gene in no active cluster). Each environment cell's column is read once. There must be at least as many environment
+# cells as strong cells, so a cluster's smallest strongest sum is its sum in its strong cell of that rank.
 function fill_strongest_UMIs_per_strong_cell_per_active_cluster!(;
     strongest_UMIs_per_strong_cell_per_active_cluster::AbstractMatrix{UInt32},
     UMIs_per_active_cluster::AbstractVector{UInt32},
@@ -873,7 +873,7 @@ function fill_strongest_UMIs_per_strong_cell_per_active_cluster!(;
 )::Nothing
     n_strong_cells, n_active_clusters = size(strongest_UMIs_per_strong_cell_per_active_cluster)
     @assert length(UMIs_per_active_cluster) == n_active_clusters
-    @assert length(indices_of_environment_cells) > n_strong_cells > 0
+    @assert length(indices_of_environment_cells) >= n_strong_cells > 0
     fill!(strongest_UMIs_per_strong_cell_per_active_cluster, 0)
     @inbounds for cell_index in indices_of_environment_cells
         sum_cell_UMIs_per_position!(

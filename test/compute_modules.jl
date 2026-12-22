@@ -93,6 +93,19 @@ nested_test("compute_modules") do
         @test all(occursin.(",weak_cluster", module_status_per_gene[4:6]))
     end
 
+    nested_test("compute_blocks_modules takes an environment of exactly min_strong_cells cells") do
+        # The environment has 16 cells. The weakest of them has 40 UMIs of G1 to G3, and 3 of G4 to G6.
+        daf = programs_daf([10, 1])
+        compute_blocks_modules!(
+            daf;
+            max_clusters = 2,
+            min_strong_cells = 16,
+            min_strong_UMIs = 5,
+            rng = MersenneTwister(123),
+        )
+        @test axis_vector(daf, "module") == ["G1.MOD"]
+    end
+
     nested_test("compute_blocks_modules keeps the strong UMIs of the remaining programs") do
         # G7 to G9 peak in the middle, and don't correlate with G1 or G4. Their second strongest cell has 24 UMIs of
         # them, and is dissolved first. That of G1 to G3 has 46, which is enough.
@@ -206,6 +219,26 @@ nested_test("compute_modules") do
                   sort(UMIs_per_environment_cell)[(end - n_strong_cells + 1):end]
             @test strongest_UMIs_per_strong_cell_per_active_cluster[1, active_position] ==
                   quantile(Float64.(UMIs_per_environment_cell), 1 - (n_strong_cells - 1) / (n_environment_cells - 1))
+        end
+    end
+
+    nested_test("fill_strongest_UMIs_per_strong_cell_per_active_cluster takes exactly n_strong_cells cells") do
+        rng = MersenneTwister(123)
+        n_genes = 30
+        n_strong_cells = 12
+        UMIs_per_gene_per_cell = sparse(UInt32.(rand(rng, 0:3, n_genes, n_strong_cells)))
+        active_position_per_gene = [gene_index % 4 for gene_index in 1:n_genes]
+        strongest_UMIs_per_strong_cell_per_active_cluster = Matrix{UInt32}(undef, n_strong_cells, 3)
+        fill_strongest_UMIs_per_strong_cell_per_active_cluster!(;
+            strongest_UMIs_per_strong_cell_per_active_cluster,
+            UMIs_per_active_cluster = Vector{UInt32}(undef, 3),
+            active_position_per_gene,
+            UMIs_per_gene_per_cell,
+            indices_of_environment_cells = collect(1:n_strong_cells),
+        )
+        for active_position in 1:3
+            UMIs_per_cell = vec(sum(UMIs_per_gene_per_cell[active_position_per_gene .== active_position, :]; dims = 1))
+            @test strongest_UMIs_per_strong_cell_per_active_cluster[:, active_position] == sort(UMIs_per_cell)
         end
     end
 
