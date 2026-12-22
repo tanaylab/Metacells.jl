@@ -213,13 +213,11 @@ $(CONTRACT2)
         Int(outlier_min_significant_UMIs),
         Float64(max_modules_z_score),
     )
-    query_gene_index_per_atlas_pertinent_marker, query_gene_index_per_atlas_gene =
-        map_query_atlas_genes(; query_daf, atlas_daf)
+    query_gene_index_per_atlas_pertinent_marker = map_query_atlas_genes(; query_daf, atlas_daf)
     projection_atlas = load_projection_atlas(;
         query_daf,
         atlas_daf,
         query_gene_index_per_atlas_pertinent_marker,
-        query_gene_index_per_atlas_gene,
         gene_fraction_regularization,
         std_UMIs_regularization,
     )
@@ -341,35 +339,17 @@ end
 Base.@nospecializeinfer function map_query_atlas_genes(;
     @nospecialize(query_daf::DafReader),
     @nospecialize(atlas_daf::DafReader),
-)::Tuple{Vector{UInt32}, Vector{UInt32}}
+)::Vector{UInt32}
     stored_atlas_genes = axis_vector(atlas_daf, "gene")
-    stored_is_in_module_per_atlas_gene = atlas_daf["@ block @ gene :: module != '' >- Max"]
     stored_is_marker_per_atlas_gene = get_vector(atlas_daf, "gene", "is_marker")
     stored_is_lateral_per_atlas_gene = get_vector(atlas_daf, "gene", "is_lateral")
 
     return (@barrier query_daf::DafReader begin
-        atlas_genes = stored_atlas_genes
-
-        is_in_module_per_atlas_gene = stored_is_in_module_per_atlas_gene.array
-        atlas_in_module_genes = atlas_genes[is_in_module_per_atlas_gene]
-        axis_indices(query_daf, "gene", atlas_in_module_genes)
-
         is_pertinent_marker_per_atlas_gene =
             plain_array(stored_is_marker_per_atlas_gene) .&
             .!plain_array(stored_is_lateral_per_atlas_gene)
-        atlas_pertinent_marker_genes =
-            atlas_genes[is_pertinent_marker_per_atlas_gene]
-
-        query_gene_index_per_atlas_pertinent_marker =
-            axis_indices(query_daf, "gene", atlas_pertinent_marker_genes)
-        query_gene_index_per_atlas_gene =
-            axis_indices(query_daf, "gene", atlas_genes; allow_missing = true)
-
-        (
-            query_gene_index_per_atlas_pertinent_marker,
-            query_gene_index_per_atlas_gene,
-        )
-    end)::Tuple{Vector{UInt32}, Vector{UInt32}}
+        axis_indices(query_daf, "gene", stored_atlas_genes[is_pertinent_marker_per_atlas_gene])
+    end)::Vector{UInt32}
 end
 
 # The index of the metacell each query cell belongs to (0 if none), and its modules z-score in it. In a
@@ -445,7 +425,6 @@ Base.@nospecializeinfer function load_projection_atlas(;
     @nospecialize(query_daf::DafReader),
     @nospecialize(atlas_daf::DafReader),
     query_gene_index_per_atlas_pertinent_marker::AbstractVector{<:Integer},
-    query_gene_index_per_atlas_gene::AbstractVector{<:Integer},
     gene_fraction_regularization::AbstractFloat,
     std_UMIs_regularization::AbstractFloat,
 )::ProjectionAtlas
@@ -454,6 +433,7 @@ Base.@nospecializeinfer function load_projection_atlas(;
     n_modules = axis_length(atlas_daf, "module")
     stored_name_per_block = axis_vector(atlas_daf, "block")
     stored_name_per_module = axis_vector(atlas_daf, "module")
+    stored_atlas_genes = axis_vector(atlas_daf, "gene")
     stored_linear_fraction_per_block_per_pertinent_marker =
         atlas_daf["@ block @ gene [ is_marker & ! is_lateral ] :: linear_fraction"]
     stored_module_index_per_atlas_gene_per_block = get_query(atlas_daf, "@ gene @ block :: module ?? 0 : index")
@@ -501,7 +481,9 @@ Base.@nospecializeinfer function load_projection_atlas(;
 
         indices_of_module_atlas_genes = findall(vec(any(module_index_per_atlas_gene_per_block .> 0; dims = 2)))
         n_module_genes = length(indices_of_module_atlas_genes)
-        query_gene_index_per_module_gene = query_gene_index_per_atlas_gene[indices_of_module_atlas_genes]
+        # Every atlas gene in some module must be a query gene.
+        query_gene_index_per_module_gene =
+            axis_indices(query_daf, "gene", stored_atlas_genes[indices_of_module_atlas_genes])
         module_gene_position_per_query_gene = zeros(Int32, n_query_genes)
         module_gene_position_per_query_gene[query_gene_index_per_module_gene] .= 1:n_module_genes
 
