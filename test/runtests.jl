@@ -1,7 +1,8 @@
+using Metacells
+
 using Test
 
 using DataAxesFormats
-using Metacells
 using NestedTests
 using Random
 using SparseArrays
