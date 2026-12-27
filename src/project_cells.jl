@@ -53,6 +53,7 @@ import Metacells.Contracts.matrix_of_std_linear_fraction_in_environment_cells_pe
 import Metacells.Contracts.metacell_axis
 import Metacells.Contracts.module_axis
 import Metacells.Contracts.projected_block_axis
+import Metacells.Contracts.require_sparse_matrix
 import Metacells.Contracts.tensor_of_mean_cells_z_score_per_block_per_module_per_metacell
 import Metacells.Contracts.vector_of_block_per_metacell
 import Metacells.Contracts.vector_of_correlation_between_cells_and_projected_metacells_per_gene
@@ -233,6 +234,7 @@ $(CONTRACT2)
         own_metacells_of_query_cells(; query_daf, atlas_daf, n_query_cells)
 
     @barrier query_daf::DafWriter begin
+        require_sparse_matrix(query_daf, "gene", "cell", "UMIs", stored_UMIs_per_query_gene_per_query_cell.array)
         is_excluded_per_query_cell = plain_array(stored_is_excluded_per_query_cell)
         total_UMIs_per_query_cell = plain_array(stored_total_UMIs_per_query_cell)
         indices_of_included_query_cells = findall(.!is_excluded_per_query_cell)
@@ -1088,6 +1090,7 @@ $(CONTRACT2)
     stored_total_UMIs_per_atlas_metacell = get_vector(atlas_daf, "metacell", "total_UMIs")
 
     @barrier (atlas_daf::DafReader, query_daf::DafWriter) begin
+        require_sparse_matrix(query_daf, "gene", "cell", "UMIs", stored_UMIs_per_gene_per_query_cell.array)
         # Only the atlas marker genes are correlated (the consumed mean uses a subset); zero for non-marker genes.
         common_included_genes = intersect(stored_query_included_genes, stored_atlas_included_genes)
         n_common_included_genes = length(common_included_genes)
@@ -1283,6 +1286,7 @@ $(CONTRACT2)
     end
 
     @barrier (atlas_base_daf::DafReader, atlas_daf::DafReader, query_base_daf::DafReader, query_daf::DafWriter) begin
+        require_sparse_matrix(query_daf, "gene", "cell", "UMIs", stored_UMIs_per_gene_per_query_cell.array)
         name_per_atlas_block = stored_name_per_atlas_block
         # Only the atlas marker genes are correlated (the consumed mean uses a subset); zero for non-marker genes.
         common_included_genes = intersect(stored_query_included_genes, stored_atlas_included_genes)

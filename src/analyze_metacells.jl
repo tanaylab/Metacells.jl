@@ -119,6 +119,7 @@ $(CONTRACT)
     stored_UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs")
     metacell_index_per_cell = axis_indices(daf, "metacell", get_vector(daf, "cell", "metacell"); allow_empty = true)
     @barrier daf::DafWriter begin
+        require_sparse_matrix(daf, "gene", "cell", "UMIs", stored_UMIs_per_gene_per_cell.array)
         UMIs_per_gene_per_metacell = sum_UMIs_per_gene_per_metacell(;
             metacell_index_per_cell,
             n_metacells,

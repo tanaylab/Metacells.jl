@@ -38,6 +38,33 @@ nested_test("workloads") do
         end
     end
 
+    # The cells' UMIs stored dense are an error naming the matrix, in each case whose computation reads them.
+    nested_test("dense_cells_UMIs") do
+        message = chomp("""
+                        the matrix: UMIs
+                        for the rows axis: gene
+                        for the columns axis: cell
+                        is not sparse
+                        """)
+        for compile_case in Metacells.Workloads.COMPILE_CASES
+            nested_test(compile_case.name) do
+                daf_per_name = Metacells.Workloads.open_dafs(compile_case, "memory", "")
+                for daf in values(daf_per_name)
+                    if has_matrix(daf, "gene", "cell", "UMIs")
+                        UMIs_per_gene_per_cell = Matrix(get_matrix(daf, "gene", "cell", "UMIs"; relayout = false).array)
+                        set_matrix!(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell; overwrite = true)
+                    end
+                end
+                try
+                    Metacells.Workloads.call_case(compile_case, daf_per_name)
+                    @test true
+                catch exception
+                    @test exception isa ErrorException && contains(exception.msg, message)
+                end
+            end
+        end
+    end
+
     # Only the canary compiles in a fresh process, which loads the package as a user does (and the known gaps, until
     # the workload covers them).
     nested_test("compiles") do

@@ -18,6 +18,7 @@ using Serialization
 using ..AnalyzeCells
 using ..Contracts
 
+import ..Contracts.require_sparse_matrix
 import ..AnalyzeCells.add_cell_UMIs_per_position!
 import ..AnalyzeCells.batch_cells_of_blocks!
 import ..AnalyzeCells.ColumnEntriesPool
@@ -162,6 +163,7 @@ Compute and set [`vector_of_anchor_per_module`](@ref), [`matrix_of_is_found_per_
     stored_log_fraction_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "log_linear_fraction")
 
     @barrier daf::DafWriter begin
+        require_sparse_matrix(daf, "gene", "cell", "UMIs", stored_UMIs_per_gene_per_cell.array)
         name_per_block = stored_name_per_block
         name_per_gene = stored_name_per_gene
         # The cell UMIs are read one column at a time, in storage order, so all of them are never held.

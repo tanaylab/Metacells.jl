@@ -61,6 +61,7 @@ import Metacells.Contracts.matrix_of_std_linear_fraction_in_environment_cells_pe
 import Metacells.Contracts.metacell_axis
 import Metacells.Contracts.module_axis
 import Metacells.Contracts.prev_block_axis
+import Metacells.Contracts.require_sparse_matrix
 import Metacells.Contracts.type_axis
 import Metacells.Contracts.vector_of_prev_block_per_metacell
 import Metacells.Contracts.vector_of_block_closest_by_pertinent_markers_per_cell
@@ -516,6 +517,7 @@ $(CONTRACT2)
         get_matrix(prev_daf, "gene", "block", "is_neighborhood_marker")
 
     @barrier sharp_daf::DafWriter begin
+        require_sparse_matrix(prev_daf, "gene", "cell", "UMIs", stored_UMIs_per_gene_per_cell.array)
         name_per_block = stored_name_per_block
         # The steps below read the cell UMIs one column at a time, in storage order, so all of them are never held.
         UMIs_per_gene_per_cell = canonical_array(stored_UMIs_per_gene_per_cell.array)
