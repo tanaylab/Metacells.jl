@@ -17,6 +17,8 @@ using TanayLabUtilities
 
 using ..Contracts
 
+import SparseArrays.AbstractSparseMatrixCSC
+
 # Needed because of JET:
 import Metacells.Contracts.cell_axis
 import Metacells.Contracts.gene_axis
@@ -1197,6 +1199,227 @@ end
 # for an inline `log2`; outside `@turbo` it is Base's `log2`.
 @inline function regularized_log_fraction(UMIs::Real, total_UMIs::Real, regularization::Real)::Real  # UNTESTED
     return @fastmath log2(Float32(UMIs) / Float32(total_UMIs) + Float32(regularization))
+end
+
+# The share of the available memory the data filled by a sweep over the cells may take.
+const SWEEP_MEMORY_SHARE = 4
+
+# The most bytes the data filled by a sweep over the cells may take, if not computed from the available memory. This is
+# used by the tests.
+const SWEEP_BYTES_OVERRIDE = Ref{Maybe{Int}}(nothing)
+
+# The most bytes the data filled by a sweep over the cells may take.
+function max_sweep_bytes()::Int
+    bytes_override = SWEEP_BYTES_OVERRIDE[]
+    if bytes_override === nothing
+        return fld(available_memory_bytes(), SWEEP_MEMORY_SHARE)
+    else
+        return bytes_override
+    end
+end
+
+# The items in consecutive batches, whose `bytes_per_item` sum to at most `max_batch_bytes` in each batch. An item that
+# takes more is a batch of its own.
+function items_per_batch_by_bytes(
+    bytes_per_item::AbstractVector{<:Integer};
+    max_batch_bytes::Integer = max_sweep_bytes(),
+)::Vector{UnitRange{Int}}
+    n_items = length(bytes_per_item)
+    items_per_batch = UnitRange{Int}[]
+    first_batch_item = 1
+    while first_batch_item <= n_items
+        last_batch_item = first_batch_item
+        batch_bytes = bytes_per_item[first_batch_item]
+        while last_batch_item < n_items && batch_bytes + bytes_per_item[last_batch_item + 1] <= max_batch_bytes
+            last_batch_item += 1
+            batch_bytes += bytes_per_item[last_batch_item]
+        end
+        push!(items_per_batch, first_batch_item:last_batch_item)
+        first_batch_item = last_batch_item + 1
+    end
+    return items_per_batch
+end
+
+# The indices of the entries of an axis of `n_entries` for which `is_selected(index)`, in order. These are indices of an
+# axis, so they are `UInt32`.
+function indices_where(is_selected::F, n_entries::Integer)::Vector{UInt32} where {F <: Function}
+    @assert n_entries <= typemax(UInt32)
+    indices = Vector{UInt32}(undef, count(is_selected, 1:n_entries))
+    position = 0
+    for index in 1:n_entries
+        if is_selected(index)
+            position += 1
+            indices[position] = index
+        end
+    end
+    @assert position == length(indices)
+    return indices
+end
+
+# The indices of the entries of the `values` that are above zero, in order, as [`indices_where`](@ref) gives them.
+function indices_of_positive_entries(values::AbstractVector{<:Integer})::Vector{UInt32}
+    return indices_where(index -> values[index] > 0, length(values))
+end
+
+# The cells of a batch of blocks, in storage order, and the position of each one's block among the batch blocks. The
+# `block_cell_indices_per_batch_block` must not share cells. Sets each batch cell's position in the
+# `batch_cell_position_per_cell`, which must be zero for every cell before, and should be zeroed again for the batch
+# cells after.
+function batch_cells_of_blocks!(
+    batch_cell_position_per_cell::AbstractVector{UInt32},
+    block_cell_indices_per_batch_block::AbstractVector{<:AbstractVector{<:Integer}},
+)::Tuple{Vector{UInt32}, Vector{UInt32}}
+    for block_cell_indices in block_cell_indices_per_batch_block
+        batch_cell_position_per_cell[block_cell_indices] .= 1
+    end
+    indices_of_batch_cells = indices_of_positive_entries(batch_cell_position_per_cell)
+    n_batch_cells = length(indices_of_batch_cells)
+    @assert n_batch_cells == sum(length, block_cell_indices_per_batch_block; init = 0)
+    batch_cell_position_per_cell[indices_of_batch_cells] .= 1:n_batch_cells
+    batch_block_position_per_batch_cell = Vector{UInt32}(undef, n_batch_cells)
+    for (batch_block_position, block_cell_indices) in enumerate(block_cell_indices_per_batch_block)
+        for cell_index in block_cell_indices
+            batch_block_position_per_batch_cell[batch_cell_position_per_cell[cell_index]] = batch_block_position
+        end
+    end
+    return indices_of_batch_cells, batch_block_position_per_batch_cell
+end
+
+# The columns a chunk of a `ColumnEntriesPool` holds at least.
+const COLUMNS_PER_CHUNK = 64
+
+# The next entry a worker of a sweep into a `ColumnEntriesPool` writes, and the last entry of its chunk. Only its worker
+# writes them. The padding puts each worker's entries on their own cache lines, so the workers don't contend for them.
+mutable struct WorkerChunk
+    next_entry::Int
+    last_entry::Int
+    padding::NTuple{6, Int}
+end
+
+function WorkerChunk()::WorkerChunk
+    return WorkerChunk(1, 0, ntuple(_ -> 0, 6))
+end
+
+# The entries a sweep keeps of some rows of each of some columns of a sparse matrix, in chunks of one pool. The entries
+# of a column follow each other, and the row position of an entry is its row's position in the rows its column keeps,
+# of type `P`. A worker of the sweep appends the columns it reads to its chunk, and claims the next chunk when less than
+# the largest column's entries remain in it. The pool's entries are allocated `undef`, or given by the caller (for
+# example, the vectors of matrices of a temporary daf), so only the chunks a sweep fills become resident.
+struct ColumnEntriesPool{T <: Integer, P <: Unsigned}
+    row_position_per_entry::Vector{P}
+    value_per_entry::Vector{T}
+    first_entry_per_column_position::Vector{Int}
+    n_entries_per_column_position::Vector{UInt32}
+    chunk_per_worker::Vector{WorkerChunk}
+    max_column_entries::Int
+    chunk_entries::Int
+    n_chunks::Int
+end
+
+# The entries of each chunk of a pool for sweeps by at most `n_workers` workers, whose stored entries are at most
+# `n_stored_entries` in all and at most `max_column_entries` in each column, and its number of chunks.
+function column_entries_pool_chunks(;
+    n_stored_entries::Integer,
+    max_column_entries::Integer,
+    n_workers::Integer,
+)::Tuple{Int, Int}
+    max_column_entries = max(Int(max_column_entries), 1)
+    chunk_entries = COLUMNS_PER_CHUNK * max_column_entries
+    # A worker leaves a chunk only when less than `max_column_entries` remain in it, so each chunk it leaves holds more
+    # than `chunk_entries - max_column_entries` entries. Each worker has one more chunk, partly filled.
+    n_chunks = cld(Int(n_stored_entries), chunk_entries - max_column_entries + 1) + Int(n_workers)
+    return (chunk_entries, n_chunks)
+end
+
+# A pool for sweeps of at most `n_columns` columns, by at most `n_workers` workers, whose stored entries are at most
+# `n_stored_entries` in all and at most `max_column_entries` in each column. The row positions are of type `P`. The
+# `row_position_per_entry` and `value_per_entry` are given by the caller, or allocated `undef`; given, they hold at
+# least the entries of the `column_entries_pool_chunks`.
+function ColumnEntriesPool{T}(;
+    n_columns::Integer,
+    n_stored_entries::Integer,
+    max_column_entries::Integer,
+    n_workers::Integer,
+    row_position_type::Type{P} = UInt32,  # NOLINT
+    row_position_per_entry::Maybe{Vector{P}} = nothing,
+    value_per_entry::Maybe{Vector{T}} = nothing,
+)::ColumnEntriesPool{T, P} where {T <: Integer, P <: Unsigned}
+    chunk_entries, n_chunks = column_entries_pool_chunks(; n_stored_entries, max_column_entries, n_workers)
+    max_column_entries = max(Int(max_column_entries), 1)
+    n_entries = n_chunks * chunk_entries
+    if row_position_per_entry === nothing
+        row_position_per_entry = Vector{P}(undef, n_entries)
+    end
+    if value_per_entry === nothing
+        value_per_entry = Vector{T}(undef, n_entries)
+    end
+    @assert length(row_position_per_entry) >= n_entries
+    @assert length(value_per_entry) >= n_entries
+    return ColumnEntriesPool{T, P}(
+        row_position_per_entry,
+        value_per_entry,
+        Vector{Int}(undef, n_columns),
+        Vector{UInt32}(undef, n_columns),
+        WorkerChunk[WorkerChunk() for _ in 1:n_workers],
+        max_column_entries,
+        chunk_entries,
+        n_chunks,
+    )
+end
+
+# Sweep the `columns` of the sparse `matrix` into the `pool`, in one parallel pass in storage order. The column at each
+# `position` of the `columns` keeps its entries of the sorted rows of its row set,
+# `rows_per_row_set[row_set_per_column_position[position]]`. After keeping them, `after_column(position, column_index,
+# entries)` is called with the range of these entries in the pool.
+function sweep_column_entries_into_pool!(
+    after_column::F,
+    pool::ColumnEntriesPool,
+    matrix::AbstractMatrix{<:Integer};
+    columns::AbstractVector{<:Integer},
+    row_set_per_column_position::AbstractVector{<:Integer},
+    rows_per_row_set::AbstractVector{<:AbstractVector{<:Integer}},
+    name::AbstractString,
+)::Nothing where {F <: Function}
+    @assert matrix isa AbstractSparseMatrixCSC
+    n_columns = length(columns)
+    @assert length(row_set_per_column_position) == n_columns
+    @assert n_columns <= length(pool.first_entry_per_column_position)
+    @assert max_worker_id(n_columns) <= length(pool.chunk_per_worker)
+    for worker_chunk in pool.chunk_per_worker
+        worker_chunk.next_entry = 1
+        worker_chunk.last_entry = 0
+    end
+    next_chunk_index = Atomic{Int}(1)
+    parallel_foreach_column_wo_rng(
+        matrix;
+        columns,
+        name,
+        progress = DebugProgress(n_columns; group = :mcs_loops, desc = name),
+        progress_chunk = 100,
+    ) do column_position, column_index, column
+        worker_chunk = pool.chunk_per_worker[current_worker_id(column_position, n_columns)]
+        next_entry = worker_chunk.next_entry
+        if worker_chunk.last_entry - next_entry + 1 < pool.max_column_entries
+            chunk_index = atomic_add!(next_chunk_index, 1)
+            @assert chunk_index <= pool.n_chunks
+            next_entry = (chunk_index - 1) * pool.chunk_entries + 1
+            worker_chunk.last_entry = chunk_index * pool.chunk_entries
+        end
+        first_entry = next_entry
+        for (row_position, value) in
+            stored_values_at_rows(column, rows_per_row_set[row_set_per_column_position[column_position]])
+            pool.row_position_per_entry[next_entry] = row_position
+            pool.value_per_entry[next_entry] = value
+            next_entry += 1
+        end
+        @assert next_entry - first_entry <= pool.max_column_entries
+        pool.first_entry_per_column_position[column_position] = first_entry
+        pool.n_entries_per_column_position[column_position] = next_entry - first_entry
+        worker_chunk.next_entry = next_entry
+        after_column(column_position, column_index, first_entry:(next_entry - 1))
+        return nothing
+    end
+    return nothing
 end
 
 end  # module

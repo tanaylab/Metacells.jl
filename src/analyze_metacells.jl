@@ -35,9 +35,12 @@ using ..Defaults
 using ..Contracts
 
 import ..AnalyzeCells.fill_dense_column!
+import ..AnalyzeCells.indices_of_positive_entries
 import ..Contracts.get_sparse_matrix
 import ..Contracts.require_sparse_matrix
+import Base.Checked.checked_add
 import Random.default_rng
+import SparseArrays.AbstractSparseMatrixCSC
 import UMAP.NND.HeapKNNGraph
 
 # Needed because of JET:
@@ -99,7 +102,8 @@ end
         overwrite::Bool = $(DEFAULT.overwrite),
     )::Nothing
 
-Compute and set [`matrix_of_UMIs_per_gene_per_metacell`](@ref).
+Compute and set [`matrix_of_UMIs_per_gene_per_metacell`](@ref). The cells' UMIs are read once, in storage order. Every
+metacell must have at least one cell.
 
 $(CONTRACT)
 """
@@ -111,9 +115,81 @@ $(CONTRACT)
         matrix_of_UMIs_per_gene_per_metacell(CreatedOutput),
     ],
 ) function compute_matrix_of_UMIs_per_gene_per_metacell!(daf::DafWriter; overwrite::Bool = false)::Nothing
-    stored_UMIs_per_gene_per_metacell = daf["@ gene @ cell :: UMIs |/ metacell =@ >| Sum type UInt32"]
+    n_metacells = axis_length(daf, "metacell")
+    stored_UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs")
+    metacell_index_per_cell = axis_indices(daf, "metacell", get_vector(daf, "cell", "metacell"); allow_empty = true)
     @barrier daf::DafWriter begin
-        set_matrix!(daf, "gene", "metacell", "UMIs", bestify(stored_UMIs_per_gene_per_metacell.array); overwrite)
+        UMIs_per_gene_per_metacell = sum_UMIs_per_gene_per_metacell(;
+            metacell_index_per_cell,
+            n_metacells,
+            UMIs_per_gene_per_cell = canonical_array(stored_UMIs_per_gene_per_cell.array),
+        )
+        set_matrix!(daf, "gene", "metacell", "UMIs", bestify(UMIs_per_gene_per_metacell); overwrite)
+    end
+    return nothing
+end
+
+# The sums of the UMIs per gene of the cells of each metacell, in one sweep over the cells that have a metacell, in
+# storage order.
+function sum_UMIs_per_gene_per_metacell(;
+    metacell_index_per_cell::AbstractVector{<:Integer},
+    n_metacells::Integer,
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
+)::Matrix{UInt32}
+    @assert UMIs_per_gene_per_cell isa AbstractSparseMatrixCSC
+    is_used_per_metacell = zeros(Bool, n_metacells)
+    for metacell_index in metacell_index_per_cell
+        if metacell_index > 0
+            is_used_per_metacell[metacell_index] = true
+        end
+    end
+    @assert all(is_used_per_metacell) "a metacell has no cells"
+
+    UMIs_per_gene_per_metacell = zeros(UInt32, size(UMIs_per_gene_per_cell, 1), n_metacells)
+    lock_per_metacell = SpinLock[SpinLock() for _ in 1:n_metacells]
+    parallel_foreach_column_wo_rng(
+        UMIs_per_gene_per_cell;
+        columns = indices_of_positive_entries(metacell_index_per_cell),
+        name = "sum_UMIs_per_gene_per_metacell",
+    ) do _, cell_index, UMIs_per_gene
+        metacell_index = metacell_index_per_cell[cell_index]
+        add_cell_UMIs_to_metacell!(
+            UMIs_per_gene_per_metacell,
+            lock_per_metacell[metacell_index],
+            metacell_index,
+            SparseArrays.nonzeroinds(UMIs_per_gene),
+            nonzeros(UMIs_per_gene),
+        )
+        return nothing
+    end
+    return UMIs_per_gene_per_metacell
+end
+
+# Add the UMIs of a cell to the UMIs per gene of its metacell, or subtract them if `is_subtracted`, under the metacell's
+# lock. A sum that doesn't fit in a `UInt32` is an error.
+@inline function add_cell_UMIs_to_metacell!(
+    UMIs_per_gene_per_metacell::AbstractMatrix{UInt32},
+    metacell_lock::SpinLock,
+    metacell_index::Integer,
+    gene_index_per_stored::AbstractVector{<:Integer},
+    UMIs_per_stored::AbstractVector{<:Integer};
+    is_subtracted::Bool = false,
+)::Nothing
+    lock(metacell_lock)
+    try
+        @inbounds for stored_index in eachindex(gene_index_per_stored)
+            gene_index = gene_index_per_stored[stored_index]
+            UMIs = UInt32(UMIs_per_stored[stored_index])
+            if is_subtracted
+                @assert UMIs_per_gene_per_metacell[gene_index, metacell_index] >= UMIs
+                UMIs_per_gene_per_metacell[gene_index, metacell_index] -= UMIs
+            else
+                UMIs_per_gene_per_metacell[gene_index, metacell_index] =
+                    checked_add(UMIs_per_gene_per_metacell[gene_index, metacell_index], UMIs)
+            end
+        end
+    finally
+        unlock(metacell_lock)
     end
     return nothing
 end

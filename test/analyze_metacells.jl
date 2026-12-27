@@ -137,6 +137,13 @@ nested_test("analyze_metacells") do
         end
     end
 
+    nested_test("UMIs_per_gene_per_metacell") do
+        daf = correlations_daf(; is_sparse = true)
+        UMIs_per_gene_per_metacell = Matrix(get_matrix(daf, "gene", "metacell", "UMIs"))
+        compute_matrix_of_UMIs_per_gene_per_metacell!(daf; overwrite = true)
+        @test get_matrix(daf, "gene", "metacell", "UMIs") == UMIs_per_gene_per_metacell
+    end
+
     nested_test("correlation_per_gene_per_gene_of_subset_of_metacells") do
         daf = MemoryDaf(; name = "memory!")
         add_axis!(daf, "metacell", ["M$(index)" for index in 1:6])

@@ -12,6 +12,7 @@ export add_blocks!
 export add_cells!
 export add_markers!
 export add_metacell_layout!
+export add_metacell_per_cell!
 export add_metacells!
 export add_modules!
 export add_neighborhoods!
@@ -122,10 +123,16 @@ Base.@nospecializeinfer function add_cells!(@nospecialize(daf::DafWriter))::Noth
     return nothing
 end
 
-# Add the `metacell` axis, with the cells' metacells, and the metacells' UMIs and fractions.
-Base.@nospecializeinfer function add_metacells!(@nospecialize(daf::DafWriter))::Nothing
+# Add the `metacell` axis, with the cells' metacells.
+Base.@nospecializeinfer function add_metacell_per_cell!(@nospecialize(daf::DafWriter))::Nothing
     add_axis!(daf, "metacell", METACELL_NAMES)
     set_vector!(daf, "cell", "metacell", METACELL_NAMES[METACELL_INDEX_PER_CELL])
+    return nothing
+end
+
+# Add the `metacell` axis, with the cells' metacells, and the metacells' UMIs and fractions.
+Base.@nospecializeinfer function add_metacells!(@nospecialize(daf::DafWriter))::Nothing
+    add_metacell_per_cell!(daf)
     UMIs_per_gene_per_metacell = Fixtures.UMIs_per_gene_per_metacell(cells_UMIs())
     total_UMIs_per_metacell = vec(sum(UMIs_per_gene_per_metacell; dims = 1))
     linear_fraction_per_gene_per_metacell = Float32.(UMIs_per_gene_per_metacell ./ transpose(total_UMIs_per_metacell))

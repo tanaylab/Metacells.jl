@@ -197,6 +197,7 @@ const DENSE_UMIS_CASES = CompileCase[
     ),
 
     # pipeline.jl
+    single_case(Function[CELLS; add_metacell_per_cell!], prepare_metacells!),
     multi_case(
         ["sharp_daf" => CELLS, "prev_daf" => PROJECTED, "score_daf" => PROJECTED],
         sharpen_round!;

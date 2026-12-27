@@ -22,13 +22,14 @@ using ..Defaults
 using ..SharpenMetacells
 
 import Metacells.AnalyzeBlocks.ClosestBlockStrips
-import Metacells.AnalyzeBlocks.closest_block_index_per_cell
+import Metacells.AnalyzeBlocks.closest_block_tile_cell_column
+import Metacells.AnalyzeBlocks.foreach_closest_block_tile
+import Metacells.AnalyzeBlocks.n_closest_block_tiles
 import Metacells.AnalyzeCells.fill_dense_column!
 import Metacells.AnalyzeCells.n_neighborhood_cells_per_target_block
 import Metacells.AnalyzeModules.compute_std_fraction_regularization_per_block
 import Metacells.AnalyzeModules.floored_distance_variance
 import Metacells.AnalyzeModules.regularized_module_z_score
-import Metacells.Contracts.get_sparse_matrix
 import Metacells.SharpenMetacells.add_chunk_instance_UMIs!
 import Metacells.SharpenMetacells.chunk_instances
 import Metacells.SharpenMetacells.ChunkedGeneInstances
@@ -224,7 +225,7 @@ $(CONTRACT2)
 
     stored_is_excluded_per_query_cell = get_vector(query_daf, "cell", "is_excluded")
     stored_total_UMIs_per_query_cell = get_vector(query_daf, "cell", "total_UMIs")
-    UMIs_per_query_gene_per_query_cell = get_sparse_matrix(query_daf, "gene", "cell", "UMIs")
+    stored_UMIs_per_query_gene_per_query_cell = get_matrix(query_daf, "gene", "cell", "UMIs")
     stored_name_per_metacell = axis_vector(atlas_daf, "metacell")
     stored_block_per_metacell = get_vector(atlas_daf, "metacell", "block")
     n_query_cells = axis_length(query_daf, "cell")
@@ -242,20 +243,10 @@ $(CONTRACT2)
         own_metacell_index_per_query_cell, metacell_modules_z_score_per_query_cell =
             own_metacell_index_and_modules_z_score_per_query_cell
 
-        provisional_block_index_per_included_query_cell = closest_block_index_per_cell(;
-            UMIs_per_gene_per_cell = UMIs_per_query_gene_per_query_cell,
-            cell_indices = indices_of_included_query_cells,
-            total_UMIs_per_cell = total_UMIs_per_query_cell,
-            pertinent_marker_position_per_gene = projection_atlas.pertinent_marker_position_per_query_gene,
-            closest_block_strips = projection_atlas.closest_block_strips,
-            gene_fraction_regularization,
-            name = "provisional_block_per_query_cell",
-        )
-
         n_blocks = length(projection_atlas.closest_block_strips.squared_norm_per_block)
         max_n_found_modules = maximum(projection_atlas.n_found_modules_per_block)
         n_included_query_cells = length(indices_of_included_query_cells)
-        n_workers = max_worker_id(n_included_query_cells)
+        n_workers = max_worker_id(n_closest_block_tiles(n_included_query_cells))
         max_n_candidate_metacells = maximum(length.(projection_atlas.indices_of_candidate_metacells_per_block))
         module_UMIs_per_found_module_per_worker = undef_vectors_per_worker(UInt32, max_n_found_modules, n_workers)
         z_score_per_found_module_per_worker =
@@ -268,39 +259,51 @@ $(CONTRACT2)
         ]
         is_visited_per_block_per_worker = Vector{Bool}[zeros(Bool, n_blocks) for _ in 1:n_workers]
 
-        parallel_foreach_column_wo_rng(
-            UMIs_per_query_gene_per_query_cell;
-            columns = indices_of_included_query_cells,
+        # Each tile's cells are projected from the tile's columns, starting at their provisional (closest) block.
+        foreach_closest_block_tile(;
+            UMIs_per_gene_per_cell = stored_UMIs_per_query_gene_per_query_cell.array,
+            cell_indices = indices_of_included_query_cells,
+            total_UMIs_per_cell = total_UMIs_per_query_cell,
+            pertinent_marker_position_per_gene = projection_atlas.pertinent_marker_position_per_query_gene,
+            closest_block_strips = projection_atlas.closest_block_strips,
+            gene_fraction_regularization,
+            full_columns = true,
             name = "cells_projection",
-            progress = DebugProgress(n_included_query_cells; group = :mcs_loops, desc = "cells_projection"),
-            progress_chunk = 100,
-        ) do position, query_cell_index, UMIs_per_query_gene
-            worker_id = current_worker_id(position, n_included_query_cells)
-            query_gene_index_per_stored = SparseArrays.nonzeroinds(UMIs_per_query_gene)
-            UMIs_per_stored = nonzeros(UMIs_per_query_gene)
-            total_UMIs = total_UMIs_per_query_cell[query_cell_index]
+        ) do positions, worker_id, tile_buffers
+            actual_UMIs_per_chunk_instance = actual_UMIs_per_chunk_instance_per_worker[worker_id]
+            module_UMIs_per_found_module = module_UMIs_per_found_module_per_worker[worker_id]
+            z_score_per_found_module = z_score_per_found_module_per_worker[worker_id]
+            squared_distance_per_candidate_metacell = squared_distance_per_candidate_metacell_per_worker[worker_id]
+            visited_block_indices = visited_block_indices_per_worker[worker_id]
+            is_visited_per_block = is_visited_per_block_per_worker[worker_id]
+            for (cell_position, position) in enumerate(positions)
+                query_cell_index = indices_of_included_query_cells[position]
+                query_gene_index_per_stored, UMIs_per_stored =
+                    closest_block_tile_cell_column(tile_buffers, cell_position)
+                total_UMIs = total_UMIs_per_query_cell[query_cell_index]
 
-            metacell_index, distance, is_deviant = projected_metacell_of_query_cell(
-                projection_atlas,
-                deviance_thresholds;
-                provisional_block_index = provisional_block_index_per_included_query_cell[position],
-                query_gene_index_per_stored,
-                UMIs_per_stored,
-                total_UMIs,
-                own_metacell_index = own_metacell_index_per_query_cell[query_cell_index],
-                own_modules_z_score = metacell_modules_z_score_per_query_cell[query_cell_index],
-                actual_UMIs_per_chunk_instance = actual_UMIs_per_chunk_instance_per_worker[worker_id],
-                module_UMIs_per_found_module = module_UMIs_per_found_module_per_worker[worker_id],
-                z_score_per_found_module = z_score_per_found_module_per_worker[worker_id],
-                squared_distance_per_candidate_metacell = squared_distance_per_candidate_metacell_per_worker[worker_id],
-                visited_block_indices = visited_block_indices_per_worker[worker_id],
-                is_visited_per_block = is_visited_per_block_per_worker[worker_id],
-            )
+                metacell_index, distance, is_deviant = projected_metacell_of_query_cell(
+                    projection_atlas,
+                    deviance_thresholds;
+                    provisional_block_index = tile_buffers.best_block_index_per_cell[cell_position],
+                    query_gene_index_per_stored,
+                    UMIs_per_stored,
+                    total_UMIs,
+                    own_metacell_index = own_metacell_index_per_query_cell[query_cell_index],
+                    own_modules_z_score = metacell_modules_z_score_per_query_cell[query_cell_index],
+                    actual_UMIs_per_chunk_instance,
+                    module_UMIs_per_found_module,
+                    z_score_per_found_module,
+                    squared_distance_per_candidate_metacell,
+                    visited_block_indices,
+                    is_visited_per_block,
+                )
 
-            projected_metacell_index_per_query_cell[query_cell_index] = metacell_index
-            projected_modules_z_score_per_query_cell[query_cell_index] =
-                distance_modules_z_score(projection_atlas; metacell_index, distance)
-            is_deviant_per_query_cell[query_cell_index] = is_deviant
+                projected_metacell_index_per_query_cell[query_cell_index] = metacell_index
+                projected_modules_z_score_per_query_cell[query_cell_index] =
+                    distance_modules_z_score(projection_atlas; metacell_index, distance)
+                is_deviant_per_query_cell[query_cell_index] = is_deviant
+            end
             return nothing
         end
 
@@ -397,7 +400,7 @@ end
 struct ProjectionAtlas
     # The position of each query gene among the atlas's pertinent markers (0 if it isn't one).
     pertinent_marker_position_per_query_gene::Vector{Int32}
-    # The pertinent markers of each block, for `closest_block_index_per_cell`.
+    # The pertinent markers of each block, for `foreach_closest_block_tile`.
     closest_block_strips::ClosestBlockStrips
     # The position of each query gene among the atlas genes in some module (0 if it is in none).
     module_gene_position_per_query_gene::Vector{Int32}
@@ -1072,7 +1075,7 @@ $(CONTRACT2)
     stored_atlas_included_genes = get_query(atlas_daf, "@ gene [ is_marker ]")
     stored_atlas_pertinent_markers = atlas_daf["@ gene [ is_marker & ! is_lateral ]"]
     stored_indices_of_included_query_cells = query_daf["@ cell [ ! is_excluded ] : index"]
-    UMIs_per_gene_per_query_cell = get_sparse_matrix(query_daf, "gene", "cell", "UMIs")
+    stored_UMIs_per_gene_per_query_cell = get_matrix(query_daf, "gene", "cell", "UMIs")
     stored_total_UMIs_per_query_cell = get_vector(query_daf, "cell", "total_UMIs")
     atlas_metacell_index_per_query_cell = axis_indices(
         atlas_daf,
@@ -1114,7 +1117,7 @@ $(CONTRACT2)
             correlation_between_cells_and_projected_metacells_per_query_gene_per_group,
             own_block_index_per_query_cell,
             trues(1, 1),
-            UMIs_per_gene_per_query_cell,
+            stored_UMIs_per_gene_per_query_cell.array,
             total_UMIs_per_query_cell,
             atlas_metacell_index_per_query_cell,
             UMIs_per_atlas_gene_per_atlas_metacell,
@@ -1249,7 +1252,7 @@ $(CONTRACT2)
     stored_name_per_atlas_block = axis_vector(atlas_daf, "block")
     stored_query_included_genes = get_query(query_daf, "@ gene [ ! is_excluded ]")
     stored_atlas_included_genes = get_query(atlas_daf, "@ gene [ is_marker ]")
-    UMIs_per_gene_per_query_cell = get_sparse_matrix(query_daf, "gene", "cell", "UMIs")
+    stored_UMIs_per_gene_per_query_cell = get_matrix(query_daf, "gene", "cell", "UMIs")
     stored_total_UMIs_per_query_cell = get_vector(query_daf, "cell", "total_UMIs")
     atlas_metacell_index_per_query_cell = axis_indices(
         atlas_daf,
@@ -1379,7 +1382,7 @@ $(CONTRACT2)
             correlation_between_neighborhood_query_cells_and_projected_metacells_per_query_gene_per_atlas_block,
             own_block_index_per_query_cell,
             is_in_neighborhood_per_other_block_per_base_block,
-            UMIs_per_gene_per_query_cell,
+            stored_UMIs_per_gene_per_query_cell.array,
             total_UMIs_per_query_cell,
             atlas_metacell_index_per_query_cell,
             UMIs_per_atlas_gene_per_atlas_metacell,

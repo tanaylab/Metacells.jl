@@ -583,7 +583,7 @@ const CLOSEST_BLOCK_STRIP_BLOCKS = 32
 const CLOSEST_BLOCK_TILE_CELLS = 256
 
 # The `log2(1 + fraction / regularization)` of each pertinent marker in each block, in strips of
-# `CLOSEST_BLOCK_STRIP_BLOCKS` blocks, and the squared norm of each block, for `closest_block_index_per_cell`.
+# `CLOSEST_BLOCK_STRIP_BLOCKS` blocks, and the squared norm of each block, for `foreach_closest_block_tile`.
 struct ClosestBlockStrips
     shifted_log_linear_fraction_per_block_per_pertinent_marker::StripMajorMatrix{Float32, CLOSEST_BLOCK_STRIP_BLOCKS}
     squared_norm_per_block::Vector{Float64}
@@ -605,24 +605,32 @@ function ClosestBlockStrips(
     )
 end
 
-# The buffers of a worker of `closest_block_index_per_cell`. The entries are a tile's stored pertinent markers, in the
+# The buffers of a worker of `foreach_closest_block_tile`. The entries are a tile's stored pertinent markers, in the
 # order of its cells, and within each cell in the order of the markers. The weight of an entry is the marker's
-# `-2 log2(1 + fraction / regularization)` in the cell.
+# `-2 log2(1 + fraction / regularization)` in the cell. If the sweep keeps the full columns, the tile's stored genes
+# and their UMIs are all the stored entries of its cells, in the same order. Otherwise they are empty.
 struct ClosestBlockTileBuffers
     first_entry_per_cell::Vector{Int}
     marker_position_per_entry::Vector{Int32}
     weight_per_entry::Vector{Float32}
     best_score_per_cell::Vector{Float64}
     best_block_index_per_cell::Vector{Int32}
+    first_tile_stored_per_cell::Vector{Int}
+    gene_index_per_tile_stored::Vector{UInt32}
+    UMIs_per_tile_stored::Vector{UInt32}
 end
 
-function ClosestBlockTileBuffers(; max_n_entries::Integer)::ClosestBlockTileBuffers
+function ClosestBlockTileBuffers(; max_n_stored::Integer, full_columns::Bool)::ClosestBlockTileBuffers
+    max_n_tile_stored = full_columns ? max_n_stored : 0
     return ClosestBlockTileBuffers(
         Vector{Int}(undef, CLOSEST_BLOCK_TILE_CELLS + 1),
-        Vector{Int32}(undef, max_n_entries),
-        Vector{Float32}(undef, max_n_entries),
+        Vector{Int32}(undef, max_n_stored),
+        Vector{Float32}(undef, max_n_stored),
         Vector{Float64}(undef, CLOSEST_BLOCK_TILE_CELLS),
         Vector{Int32}(undef, CLOSEST_BLOCK_TILE_CELLS),
+        Vector{Int}(undef, CLOSEST_BLOCK_TILE_CELLS + 1),
+        Vector{UInt32}(undef, max_n_tile_stored),
+        Vector{UInt32}(undef, max_n_tile_stored),
     )
 end
 
@@ -642,30 +650,65 @@ function closest_block_index_per_cell(;
     gene_fraction_regularization::Float32,
     name::AbstractString,
 )::Vector{Int32}
+    closest_block_index_per_position = Vector{Int32}(undef, length(cell_indices))
+    foreach_closest_block_tile(;
+        UMIs_per_gene_per_cell,
+        cell_indices,
+        total_UMIs_per_cell,
+        pertinent_marker_position_per_gene,
+        closest_block_strips,
+        gene_fraction_regularization,
+        name,
+    ) do positions, _, buffers
+        closest_block_index_per_position[positions] .= view(buffers.best_block_index_per_cell, 1:length(positions))
+        return nothing
+    end
+    return closest_block_index_per_position
+end
+
+# Find the closest block of each of the cells of the `cell_indices`, as `closest_block_index_per_cell` does, reading
+# each cell once, a tile of `CLOSEST_BLOCK_TILE_CELLS` cells at a time. Call the `action` for each tile with the
+# positions of its cells in the `cell_indices`, the worker's id (up to `max_worker_id` of `n_closest_block_tiles`), and
+# the worker's `ClosestBlockTileBuffers`. Their first `best_block_index_per_cell` are the closest blocks of the tile's
+# cells. If `full_columns`, they also hold the stored entries of the tile's cells, for
+# `closest_block_tile_cell_column`.
+function foreach_closest_block_tile(
+    action::Function;
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
+    cell_indices::AbstractVector{<:Integer},
+    total_UMIs_per_cell::AbstractVector{<:Integer},
+    pertinent_marker_position_per_gene::AbstractVector{<:Integer},
+    closest_block_strips::ClosestBlockStrips,
+    gene_fraction_regularization::Float32,
+    full_columns::Bool = false,
+    name::AbstractString,
+)::Nothing
     n_cells = length(cell_indices)
     n_blocks = length(closest_block_strips.squared_norm_per_block)
     if n_cells > 0 && n_blocks == 0
         error("no blocks to pick the closest block from\nfor the cells: $(n_cells)")
     end
-    n_tiles = cld(n_cells, CLOSEST_BLOCK_TILE_CELLS)
+    n_tiles = n_closest_block_tiles(n_cells)
 
     canonical_UMIs_per_gene_per_cell = canonical_array(UMIs_per_gene_per_cell)
     @assert canonical_UMIs_per_gene_per_cell isa SparseArrays.AbstractSparseMatrixCSC
+    if full_columns
+        @assert size(canonical_UMIs_per_gene_per_cell, 1) <= typemax(UInt32)
+    end
     colptr = SparseArrays.getcolptr(canonical_UMIs_per_gene_per_cell)
-    max_n_entries = 0
+    max_n_stored = 0
     for tile_index in 1:n_tiles
-        n_entries = 0
+        n_stored = 0
         for position in closest_block_tile_positions(tile_index, n_cells)
             cell_index = cell_indices[position]
-            n_entries += colptr[cell_index + 1] - colptr[cell_index]
+            n_stored += colptr[cell_index + 1] - colptr[cell_index]
         end
-        max_n_entries = max(max_n_entries, n_entries)
+        max_n_stored = max(max_n_stored, n_stored)
     end
 
     column_reader_per_worker = new_column_reader_per_worker(UMIs_per_gene_per_cell; n_positions = n_tiles)
     buffers_per_worker =
-        ClosestBlockTileBuffers[ClosestBlockTileBuffers(; max_n_entries) for _ in 1:max_worker_id(n_tiles)]
-    closest_block_index_per_position = Vector{Int32}(undef, n_cells)
+        ClosestBlockTileBuffers[ClosestBlockTileBuffers(; max_n_stored, full_columns) for _ in 1:max_worker_id(n_tiles)]
     parallel_loop_wo_rng(
         1:n_tiles;
         name,
@@ -681,21 +724,40 @@ function closest_block_index_per_cell(;
             total_UMIs_per_cell,
             pertinent_marker_position_per_gene,
             gene_fraction_regularization,
+            full_columns,
         )
         score_closest_block_tile!(buffers; n_cells = length(positions), closest_block_strips)
-        closest_block_index_per_position[positions] .= view(buffers.best_block_index_per_cell, 1:length(positions))
+        action(positions, worker_id, buffers)
         return nothing
     end
 
-    return closest_block_index_per_position
+    return nothing
 end
 
-# The positions in the `cell_indices` of `closest_block_index_per_cell` of the cells of a tile.
+# The number of tiles of `foreach_closest_block_tile` for `n_cells` cells.
+function n_closest_block_tiles(n_cells::Integer)::Int
+    return cld(n_cells, CLOSEST_BLOCK_TILE_CELLS)
+end
+
+# The positions in the `cell_indices` of `foreach_closest_block_tile` of the cells of a tile.
 function closest_block_tile_positions(tile_index::Integer, n_cells::Integer)::UnitRange{Int}
     return ((tile_index - 1) * CLOSEST_BLOCK_TILE_CELLS + 1):min(tile_index * CLOSEST_BLOCK_TILE_CELLS, n_cells)
 end
 
-# Collect the stored pertinent markers of the cells of a tile, with their weights.
+# The stored genes and their UMIs of the cell at the `cell_position` in its tile, from the `buffers` of a
+# `foreach_closest_block_tile` that keeps the full columns.
+function closest_block_tile_cell_column(
+    buffers::ClosestBlockTileBuffers,
+    cell_position::Integer,
+)::Tuple{AbstractVector{UInt32}, AbstractVector{UInt32}}
+    tile_stored_range =
+        buffers.first_tile_stored_per_cell[cell_position]:(buffers.first_tile_stored_per_cell[cell_position + 1] - 1)
+    return view(buffers.gene_index_per_tile_stored, tile_stored_range),
+    view(buffers.UMIs_per_tile_stored, tile_stored_range)
+end
+
+# Collect the stored pertinent markers of the cells of a tile, with their weights, and if `full_columns`, all their
+# stored entries.
 function collect_closest_block_tile_entries!(
     buffers::ClosestBlockTileBuffers;
     column_reader::ColumnReader,
@@ -703,17 +765,29 @@ function collect_closest_block_tile_entries!(
     total_UMIs_per_cell::AbstractVector{<:Integer},
     pertinent_marker_position_per_gene::AbstractVector{<:Integer},
     gene_fraction_regularization::Float32,
+    full_columns::Bool,
 )::Nothing
     first_entry_per_cell = buffers.first_entry_per_cell
     marker_position_per_entry = buffers.marker_position_per_entry
     weight_per_entry = buffers.weight_per_entry
+    first_tile_stored_per_cell = buffers.first_tile_stored_per_cell
+    gene_index_per_tile_stored = buffers.gene_index_per_tile_stored
+    UMIs_per_tile_stored = buffers.UMIs_per_tile_stored
 
     n_entries = 0
+    n_tile_stored = 0
     for (cell_position, cell_index) in enumerate(cell_indices)
         first_entry_per_cell[cell_position] = n_entries + 1
         column = read_column(column_reader, cell_index)
         gene_index_per_stored = SparseArrays.nonzeroinds(column)
         UMIs_per_stored = nonzeros(column)
+        if full_columns
+            first_tile_stored_per_cell[cell_position] = n_tile_stored + 1
+            tile_stored_range = (n_tile_stored + 1):(n_tile_stored + length(UMIs_per_stored))
+            gene_index_per_tile_stored[tile_stored_range] .= gene_index_per_stored
+            UMIs_per_tile_stored[tile_stored_range] .= UMIs_per_stored
+            n_tile_stored += length(UMIs_per_stored)
+        end
         scale = 1.0f0 / (total_UMIs_per_cell[cell_index] * gene_fraction_regularization)
         @inbounds for stored_index in eachindex(UMIs_per_stored)
             marker_position = pertinent_marker_position_per_gene[gene_index_per_stored[stored_index]]
@@ -725,6 +799,7 @@ function collect_closest_block_tile_entries!(
         end
     end
     first_entry_per_cell[length(cell_indices) + 1] = n_entries + 1
+    first_tile_stored_per_cell[length(cell_indices) + 1] = n_tile_stored + 1
 
     return nothing
 end

@@ -1,10 +1,15 @@
+import Metacells.AnalyzeCells.regularized_log_fraction
+import Metacells.AnalyzeCells.SWEEP_BYTES_OVERRIDE
 import Metacells.SharpenMetacells.BlockRuns
 import Metacells.SharpenMetacells.chunk_instances
 import Metacells.SharpenMetacells.ChunkedGeneInstances
 import Metacells.SharpenMetacells.collect_outlier_certificates
 import Metacells.SharpenMetacells.compute_baseline_metacell_aggregates
+import Metacells.SharpenMetacells.compute_block_indirection
 import Metacells.SharpenMetacells.compute_outlier_certificates!
 import Metacells.SharpenMetacells.DeltaCorrelationContext
+import Metacells.SharpenMetacells.fill_walkable_block_fixed_values!
+import Metacells.SharpenMetacells.fixed_values_view
 import Metacells.SharpenMetacells.DispersionContext
 import Metacells.SharpenMetacells.DispersionScratches
 import Metacells.SharpenMetacells.forget_dissolved_metacells!
@@ -23,9 +28,71 @@ import Metacells.SharpenMetacells.relocate_dissolved_metacell_cells!
 import Metacells.SharpenMetacells.relocate_dissolved_points!
 import Metacells.SharpenMetacells.rerun_kmeans!
 import Metacells.SharpenMetacells.SolutionCandidate
+import Metacells.SharpenMetacells.sum_UMIs_per_gene_per_sharp_metacell!
 import Metacells.SharpenMetacells.walk_split!
+import Metacells.Workloads.call_case
+import Metacells.Workloads.COMPILE_CASES
+import Metacells.Workloads.open_dafs
+
+# Sum the UMIs per gene of the `sharp_metacell_indices`, then test their cells for outliers.
+function sum_and_compute_outlier_certificates!(
+    context::OutlierCertificatesContext;
+    cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
+    sharp_metacell_indices::AbstractVector{<:Integer},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
+    is_modules_z_score_outlier_per_cell::AbstractVector{Bool} = falses(size(UMIs_per_gene_per_cell, 2)),
+    parameters...,
+)::Nothing
+    sum_UMIs_per_gene_per_sharp_metacell!(
+        context;
+        cells_of_sharp_metacells,
+        sharp_metacell_indices,
+        UMIs_per_gene_per_cell,
+    )
+    compute_outlier_certificates!(
+        context;
+        cells_of_sharp_metacells,
+        sharp_metacell_indices,
+        UMIs_per_gene_per_cell,
+        is_modules_z_score_outlier_per_cell,
+        parameters...,
+    )
+    return nothing
+end
 
 nested_test("sharpen_metacells") do
+    nested_test("sweeps of one block or metacell compute the same") do
+        compile_case = only(filter(compile_case -> compile_case.name == "sharpen_metacells!", COMPILE_CASES))
+        mktempdir() do directory
+            whole_daf = nothing
+            for storage in ("memory", "packed")
+                for bytes_override in (nothing, 1)
+                    case_directory = mkpath(joinpath(directory, "$(storage).$(bytes_override)"))
+                    daf_per_name = open_dafs(compile_case, storage, case_directory)
+                    SWEEP_BYTES_OVERRIDE[] = bytes_override
+                    try
+                        call_case(compile_case, daf_per_name)
+                    finally
+                        SWEEP_BYTES_OVERRIDE[] = nothing
+                    end
+                    swept_daf = daf_per_name["sharp_daf"]
+                    if whole_daf === nothing
+                        whole_daf = swept_daf
+                    else
+                        for axis in axes_set(whole_daf)
+                            @test axis_vector(swept_daf, axis) == axis_vector(whole_daf, axis)
+                            for name in vectors_set(whole_daf, axis)
+                                @test get_vector(swept_daf, axis, name).array == get_vector(whole_daf, axis, name).array
+                            end
+                        end
+                        @test get_matrix(swept_daf, "gene", "metacell", "UMIs").array ==
+                              get_matrix(whole_daf, "gene", "metacell", "UMIs").array
+                    end
+                end
+            end
+        end
+    end
+
     nested_test("compute_baseline_metacell_aggregates sums totals past 32 bits") do
         local_clusters_per_block = Maybe{LocalClusters}[
             nothing,
@@ -152,7 +219,7 @@ nested_test("sharpen_metacells") do
         # The first pass. Metacell 2 is dissolved into metacell 1, which leaves block 2's metacells as they were, up to
         # the order of their cells.
         later_context = new_context(4)
-        compute_outlier_certificates!(
+        sum_and_compute_outlier_certificates!(
             later_context;
             cells_of_sharp_metacells = [[1, 2, 3], [4, 5, 6], [9, 8, 7], [10, 11, 12]],
             block_index_per_sharp_metacell = [1, 1, 2, 2],
@@ -163,7 +230,7 @@ nested_test("sharpen_metacells") do
 
         cells_of_sharp_metacells = [[1, 2, 3, 4, 5, 6], [7, 8, 9], [10, 11, 12]]
         block_index_per_sharp_metacell = [1, 2, 2]
-        compute_outlier_certificates!(
+        sum_and_compute_outlier_certificates!(
             later_context;
             cells_of_sharp_metacells,
             block_index_per_sharp_metacell,
@@ -179,7 +246,7 @@ nested_test("sharpen_metacells") do
         )
 
         full_context = new_context(3)
-        compute_outlier_certificates!(
+        sum_and_compute_outlier_certificates!(
             full_context;
             cells_of_sharp_metacells,
             block_index_per_sharp_metacell,
@@ -193,10 +260,41 @@ nested_test("sharpen_metacells") do
             n_cells = 12,
         )
 
+        # Batches of one metacell.
+        batched_context = new_context(3)
+        SWEEP_BYTES_OVERRIDE[] = 1
+        try
+            sum_and_compute_outlier_certificates!(
+                batched_context;
+                cells_of_sharp_metacells,
+                block_index_per_sharp_metacell,
+                sharp_metacell_indices = 1:3,
+                parameters...,
+            )
+        finally
+            SWEEP_BYTES_OVERRIDE[] = nothing
+        end
+        batched_certificates = collect_outlier_certificates(
+            batched_context;
+            cells_of_sharp_metacells,
+            is_modules_z_score_outlier_per_cell,
+            n_cells = 12,
+        )
+
         @test any(full_certificates.is_outlier_per_cell[1:6])
         @test any(full_certificates.is_outlier_per_cell[7:12])
         for field_name in fieldnames(typeof(full_certificates))
             @test getfield(later_certificates, field_name) == getfield(full_certificates, field_name)
+            @test getfield(batched_certificates, field_name) == getfield(full_certificates, field_name)
+        end
+
+        # The UMIs per gene of each metacell are those of its cells which aren't outliers.
+        for (sharp_metacell_index, cell_indices) in enumerate(cells_of_sharp_metacells)
+            kept_cell_indices = filter(cell_index -> !full_certificates.is_outlier_per_cell[cell_index], cell_indices)
+            kept_UMIs_per_gene = vec(sum(UMIs_per_gene_per_cell[:, kept_cell_indices]; dims = 2))
+            for context in (later_context, full_context, batched_context)
+                @test context.UMIs_per_gene_per_sharp_metacell[:, sharp_metacell_index] == kept_UMIs_per_gene
+            end
         end
 
         # Each cell's certificate, testing every module instance in order, with no chunks.
@@ -245,7 +343,7 @@ nested_test("sharpen_metacells") do
             n_genes = 2,
             max_chunk_instances = 3,
         )
-        @test_throws "the UMIs of a found module overflow UInt32" compute_outlier_certificates!(
+        @test_throws "the UMIs of a found module overflow UInt32" sum_and_compute_outlier_certificates!(
             context;
             cells_of_sharp_metacells = [[1, 2]],
             block_index_per_sharp_metacell = [1],
@@ -276,7 +374,7 @@ nested_test("sharpen_metacells") do
                     n_genes = 2,
                     max_chunk_instances = 3,
                 )
-                compute_outlier_certificates!(
+                sum_and_compute_outlier_certificates!(
                     context;
                     cells_of_sharp_metacells = [[1, 2, 3, 4]],
                     block_index_per_sharp_metacell = [1],
@@ -336,7 +434,7 @@ nested_test("sharpen_metacells") do
         end
 
         function second_certificates(context::OutlierCertificatesContext)::Any
-            compute_outlier_certificates!(context; parameters...)
+            sum_and_compute_outlier_certificates!(context; parameters...)
             return collect_outlier_certificates(
                 context;
                 cells_of_sharp_metacells = parameters.cells_of_sharp_metacells,
@@ -346,7 +444,7 @@ nested_test("sharpen_metacells") do
         end
 
         reused_context = new_context()
-        @test_throws "the UMIs of a found module overflow UInt32" compute_outlier_certificates!(
+        @test_throws "the UMIs of a found module overflow UInt32" sum_and_compute_outlier_certificates!(
             reused_context;
             parameters...,
             sharp_metacell_indices = [1],
@@ -357,6 +455,55 @@ nested_test("sharpen_metacells") do
         for field_name in fieldnames(typeof(new_certificates))
             @test getfield(reused_certificates, field_name)[3:5] == getfield(new_certificates, field_name)[3:5]
         end
+    end
+
+    nested_test("compute_block_indirection puts the cells without a prev block last") do
+        # The block's cells 1 to 4 are in the prev blocks 2, none, 1 and 2. Each prev block's neighborhood is itself,
+        # and its one series gene is its own pertinent marker.
+        affected_prev_block_indices,
+        gene_index_per_pertinent_marker,
+        pertinent_marker_position_per_series_per_prev_block,
+        block_runs = compute_block_indirection(;
+            block_cell_indices = [1, 2, 3, 4],
+            prev_block_index_per_cell = [2, 0, 1, 2],
+            is_in_prev_neighborhood_per_other_prev_block_per_prev_block = Bool[1 0; 0 1],
+            pertinent_neighborhood_marker_gene_indices_per_prev_block = [[1], [2]],
+            is_prev_block_of_block = falses(2),
+            is_affected_prev_block = falses(2),
+            is_pertinent_marker_for_block = falses(2),
+            pertinent_marker_position_per_gene = zeros(Int, 2),
+        )
+        @test affected_prev_block_indices == [1, 2]
+        @test gene_index_per_pertinent_marker == [1, 2]
+        @test pertinent_marker_position_per_series_per_prev_block == Dict(1 => [1], 2 => [2])
+        @test block_runs.block_cell_position_per_row == [3, 1, 4, 2]
+        @test block_runs.first_run_cell_per_run == [1, 2, 4]
+        @test block_runs.run_indices_per_prev_block == Dict(1 => [1], 2 => [2])
+    end
+
+    nested_test("fill_walkable_block_fixed_values follows the rows") do
+        # The block's cells 1, 2, 3 are in its rows 2, 3, 1. The walkable entries hold each row's entries, in the rows'
+        # order: the cell of row 1 has 5 UMIs of marker 2, that of row 2 has 7 UMIs of marker 1, and that of row 3 has
+        # none.
+        block_runs = BlockRuns([3, 1, 2], [1, 4], Dict{Int, Vector{Int}}())
+        total_UMIs_per_cell = UInt32[100, 200, 300]
+        fixed_per_row_per_pertinent_marker = Matrix{Float32}(undef, 3, 2)
+        fill_walkable_block_fixed_values!(
+            fixed_per_row_per_pertinent_marker;
+            block_cell_indices = UInt32[1, 2, 3],
+            block_runs,
+            first_entry_per_row = [1, 2, 3, 3],
+            pertinent_marker_position_per_entry = UInt16[2, 1],
+            UMIs_per_entry = UInt32[5, 7],
+            total_UMIs_per_cell,
+            n_pertinent_markers = 2,
+            regularization = 1.0f-5,
+        )
+        @test fixed_per_row_per_pertinent_marker == Float32[
+            regularized_log_fraction(0, 300, 1.0f-5) regularized_log_fraction(5, 300, 1.0f-5)
+            regularized_log_fraction(7, 100, 1.0f-5) regularized_log_fraction(0, 100, 1.0f-5)
+            regularized_log_fraction(0, 200, 1.0f-5) regularized_log_fraction(0, 200, 1.0f-5)
+        ]
     end
 
     nested_test("populate_candidate_scratches of a marker past 32 bits") do
@@ -372,22 +519,24 @@ nested_test("sharpen_metacells") do
             affected_prev_block_indices = Int[],
             gene_index_per_pertinent_marker = [1],
             pertinent_marker_position_per_series_per_prev_block = Dict{Int, Vector{Int}}(),
-            block_runs = BlockRuns(Int[], [1], Dict{Int, Vector{Int}}()),
-            fixed_per_block_cell_per_pertinent_marker = Matrix{Float32}(undef, 0, 0),
+            block_runs = BlockRuns([1, 2], [1], Dict{Int, Vector{Int}}()),
+            fixed_per_row_per_pertinent_marker = fixed_values_view(Float32[], 1, 0, 0),
             total_UMIs_per_max_cluster = Vector{UInt64}(undef, 1),
             UMIs_per_pertinent_marker_per_max_cluster = Matrix{UInt32}(undef, 1, 1),
-            variable_per_block_cell_per_pertinent_marker = Matrix{Float32}(undef, 2, 1),
-            is_active_per_block_cell = Vector{Bool}(undef, 2),
-            punctuated_total_per_block_cell = Vector{Float32}(undef, 2),
+            variable_per_row_per_pertinent_marker = Matrix{Float32}(undef, 2, 1),
+            is_active_per_row = Vector{Bool}(undef, 2),
+            punctuated_total_per_row = Vector{Float32}(undef, 2),
             group_sums_scratch = GroupSumsScratch(1, 0),
         )
         @test_throws "in a K-candidate cluster overflow UInt32" populate_candidate_scratches!(
             SolutionCandidate(1, [2], [1.0], [1, 1]),
             2,
             delta_context,
-            sparse(UInt32[3_000_000_000 3_000_000_000]),
-            delta_context.variable_per_block_cell_per_pertinent_marker,
-            delta_context.is_active_per_block_cell,
+            UInt16[1, 1],
+            UInt32[3_000_000_000, 3_000_000_000],
+            [1, 2, 3],
+            delta_context.variable_per_row_per_pertinent_marker,
+            delta_context.is_active_per_row,
         )
     end
 

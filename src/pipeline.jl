@@ -42,6 +42,10 @@ import Random.default_rng
 
 # Needed because of JET:
 import Metacells.Contracts.cell_axis
+import Metacells.Contracts.gene_axis
+import Metacells.Contracts.matrix_of_UMIs_per_gene_per_cell
+import Metacells.Contracts.matrix_of_UMIs_per_gene_per_metacell
+import Metacells.Contracts.metacell_axis
 import Metacells.Contracts.vector_of_metacell_per_cell
 
 """
@@ -52,13 +56,23 @@ import Metacells.Contracts.vector_of_metacell_per_cell
 
 Aggregate the cells of each metacell, given which cells belong to which metacell. This computes everything about the
 metacells which follows from the cells alone, per-metacell properties, and basic gene properties derived from metacells
-alone. Gene properties that depend on gene masks (other than exclusion) are not computed here.
+alone. Gene properties that depend on gene masks (other than exclusion) are not computed here. The UMIs per gene per
+metacell are computed ([`compute_matrix_of_UMIs_per_gene_per_metacell!`](@ref)) only if they don't exist yet, as
+[`sharpen_metacells!`](@ref) writes them.
 
 $(CONTRACT)
 """
 @logged :mcs_ops @computation (
     optional_contract(function_contract(compute_vector_of_type_per_metacell_by_cells!)) |>
-    function_contract(compute_matrix_of_UMIs_per_gene_per_metacell!) |>
+    # The UMIs per gene per metacell are computed only if missing, so the cell UMIs are optional.
+    Contract(;
+        axes = [cell_axis(RequiredInput), gene_axis(RequiredInput), metacell_axis(RequiredInput)],
+        data = [
+            vector_of_metacell_per_cell(RequiredInput),
+            matrix_of_UMIs_per_gene_per_cell(OptionalInput),
+            matrix_of_UMIs_per_gene_per_metacell(GuaranteedOutput),
+        ],
+    ) |>
     function_contract(compute_vector_of_total_UMIs_per_metacell!) |>
     function_contract(compute_vector_of_n_cells_per_metacell!) |>
     function_contract(compute_matrix_of_linear_fraction_per_gene_per_metacell!) |>
@@ -71,7 +85,9 @@ $(CONTRACT)
     if has_vector(daf, "cell", "type")
         compute_vector_of_type_per_metacell_by_cells!(daf; overwrite)  # UNTESTED
     end
-    compute_matrix_of_UMIs_per_gene_per_metacell!(daf; overwrite)
+    if !has_matrix(daf, "gene", "metacell", "UMIs")
+        compute_matrix_of_UMIs_per_gene_per_metacell!(daf; overwrite)
+    end
     compute_vector_of_total_UMIs_per_metacell!(daf; overwrite)
     compute_vector_of_n_cells_per_metacell!(daf; overwrite)
     compute_matrix_of_linear_fraction_per_gene_per_metacell!(daf; overwrite)

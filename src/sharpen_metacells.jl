@@ -22,18 +22,26 @@ using ..AnalyzeModules
 using ..Contracts
 using ..Defaults
 
-import ..AnalyzeCells.add_cell_UMIs_per_position!
+import ..AnalyzeCells.batch_cells_of_blocks!
+import ..AnalyzeCells.indices_of_positive_entries
+import ..AnalyzeCells.indices_where
+import ..AnalyzeCells.column_entries_pool_chunks
+import ..AnalyzeCells.ColumnEntriesPool
+import ..AnalyzeCells.items_per_batch_by_bytes
+import ..AnalyzeCells.max_sweep_bytes
 import ..AnalyzeCells.regularized_log_fraction
-import ..AnalyzeCells.sum_cell_UMIs_per_position!
+import ..AnalyzeCells.sweep_column_entries_into_pool!
+import ..AnalyzeCells.SWEEP_BYTES_OVERRIDE
+import ..AnalyzeMetacells.add_cell_UMIs_to_metacell!
 import ..AnalyzeModules.compute_punctuated_distance_z_score_per_point!
 import ..AnalyzeModules.compute_std_fraction_regularization_per_block
 import ..AnalyzeModules.maximal_cells_dispersion_of_modules!
-import ..AnalyzeModules.setup_z_score_per_found_module_per_region_cell!
-import ..Contracts.get_sparse_matrix
+import ..AnalyzeModules.regularized_module_z_score
 
 import ProgressMeter.next!
 import ProgressMeter.ProgressUnknown
 import Random.default_rng
+import SparseArrays.AbstractSparseMatrixCSC
 
 # Needed because of JET:
 import Metacells.Contracts.block_axis
@@ -45,6 +53,7 @@ import Metacells.Contracts.matrix_of_is_in_neighborhood_per_block_per_block
 import Metacells.Contracts.matrix_of_is_neighborhood_marker_per_gene_per_block
 import Metacells.Contracts.matrix_of_mean_linear_fraction_in_environment_cells_per_module_per_block
 import Metacells.Contracts.matrix_of_module_per_gene_per_block
+import Metacells.Contracts.matrix_of_UMIs_per_gene_per_metacell
 import Metacells.Contracts.matrix_of_n_cells_per_prev_block_per_block
 import Metacells.Contracts.matrix_of_n_cells_per_prev_block_type_per_block_type
 import Metacells.Contracts.matrix_of_n_cells_per_prev_metacell_type_per_metacell_type
@@ -176,11 +185,12 @@ end
     min_cluster_size::Int
 end
 
-# The cells of a block whose prev block is known, ordered by their prev block. The cells of each prev block form a run.
-# The block's group in an affected prev block's grouped correlations holds the runs of the prev blocks in its
-# neighborhood.
+# The order of the rows of a block's cells in its fixed and variable values: first the cells whose prev block is known,
+# ordered by their prev block, then the others, in the block's order. The cells of each prev block form a run, and the
+# runs end before the row `first_run_cell_per_run[end]`. The block's group in an affected prev block's grouped
+# correlations holds the runs of the prev blocks in its neighborhood. So the sums of a run read a range of rows.
 struct BlockRuns
-    block_cell_position_per_run_cell::Vector{Int}
+    block_cell_position_per_row::Vector{Int}
     first_run_cell_per_run::Vector{Int}
     run_indices_per_prev_block::Dict{Int, Vector{Int}}
 end
@@ -209,6 +219,21 @@ function GroupSumsScratch(n_pertinent_markers::Integer, n_runs::Integer)::GroupS
     )
 end
 
+# The fixed values of a walkable block's cells by its pertinent markers, in the passes of the walk: a view of its place
+# in the buffer of the fixed values of a batch of walkable blocks.
+const FixedValuesView =
+    Base.ReshapedArray{Float32, 2, SubArray{Float32, 1, Vector{Float32}, Tuple{UnitRange{Int}}, true}, Tuple{}}
+
+# A view of `n_values` fixed values from the `first_value` of the `buffer`, as a matrix of `n_rows` rows.
+function fixed_values_view(
+    buffer::Vector{Float32},
+    first_value::Integer,
+    n_rows::Integer,
+    n_columns::Integer,
+)::FixedValuesView
+    return reshape(view(buffer, first_value:(first_value + n_rows * n_columns - 1)), n_rows, n_columns)
+end
+
 @kwdef mutable struct DeltaCorrelationContext{U <: AbstractVector{<:Integer}}
     # Global baseline (shared across walkable blocks).
     grouped_per_prev_block::Vector{GroupedSeriesCorrelations}
@@ -223,13 +248,13 @@ end
     gene_index_per_pertinent_marker::Vector{Int}
     pertinent_marker_position_per_series_per_prev_block::Dict{Int, Vector{Int}}
     block_runs::BlockRuns
-    fixed_per_block_cell_per_pertinent_marker::Matrix{Float32}
+    fixed_per_row_per_pertinent_marker::FixedValuesView
     # Per-thread scratch (sized to the walkable blocks' maxima).
     total_UMIs_per_max_cluster::Vector{UInt64}
     UMIs_per_pertinent_marker_per_max_cluster::Matrix{UInt32}
-    variable_per_block_cell_per_pertinent_marker::Matrix{Float32}
-    is_active_per_block_cell::Vector{Bool}
-    punctuated_total_per_block_cell::Vector{Float32}
+    variable_per_row_per_pertinent_marker::Matrix{Float32}
+    is_active_per_row::Vector{Bool}
+    punctuated_total_per_row::Vector{Float32}
     group_sums_scratch::GroupSumsScratch
 end
 
@@ -340,6 +365,9 @@ manifold, compute a `sharp_daf` metacells repository, which hopefully more faith
 
 Whenever we call K-means we repeat the call `kmeans_rounds` times and pick the best result.
 
+Choosing between the candidate clusterings of the blocks reads the UMIs of the cells' pertinent markers many times. One
+sweep over the UMIs of the cells keeps these in memory.
+
 # Sharpened Metacells
 
 $(CONTRACT1)
@@ -350,9 +378,10 @@ $(CONTRACT2)
 """
 @logged :mcs_ops @computation Contract(;
     name = "sharp_daf",
-    axes = [cell_axis(RequiredInput), metacell_axis(CreatedOutput)],
+    axes = [cell_axis(RequiredInput), gene_axis(RequiredInput), metacell_axis(CreatedOutput)],
     data = [
         vector_of_metacell_per_cell(CreatedOutput),
+        matrix_of_UMIs_per_gene_per_metacell(CreatedOutput),
         vector_of_prev_block_per_metacell(CreatedOutput),
         vector_of_outlier_in_prev_block_per_cell(CreatedOutput),
         vector_of_outlier_in_metacell_per_cell(CreatedOutput),
@@ -456,8 +485,7 @@ $(CONTRACT2)
     stored_name_per_block = axis_vector(prev_daf, "block")
     stored_name_per_module = axis_vector(prev_daf, "module")
 
-    # All the steps below read the cell UMIs, so they are read once into plain storage, which is held until the end.
-    UMIs_per_gene_per_cell = get_sparse_matrix(prev_daf, "gene", "cell", "UMIs")
+    stored_UMIs_per_gene_per_cell = get_matrix(prev_daf, "gene", "cell", "UMIs")
     stored_total_UMIs_per_cell = get_vector(prev_daf, "cell", "total_UMIs")
 
     stored_mean_linear_fraction_in_environment_cells_per_module_per_block =
@@ -489,6 +517,8 @@ $(CONTRACT2)
 
     @barrier sharp_daf::DafWriter begin
         name_per_block = stored_name_per_block
+        # The steps below read the cell UMIs one column at a time, in storage order, so all of them are never held.
+        UMIs_per_gene_per_cell = canonical_array(stored_UMIs_per_gene_per_cell.array)
         total_UMIs_per_cell = plain_array(densify(stored_total_UMIs_per_cell))
         mean_linear_fraction_in_environment_cells_per_module_per_block =
             plain_array(stored_mean_linear_fraction_in_environment_cells_per_module_per_block)
@@ -596,9 +626,15 @@ $(CONTRACT2)
             )
         end
 
+        scoring = FoundModulesScoring(;
+            is_found_per_module_per_block,
+            module_index_per_gene_per_block,
+            mean_linear_fraction_in_environment_cells_per_module_per_block,
+            std_linear_fraction_in_environment_cells_per_module_per_block,
+            std_fraction_regularization_per_block,
+        )
+
         preferred_block_index_per_cell_per_block = compute_preferred_block_index_per_cell_per_block(;
-            n_modules,
-            n_modules_per_block,
             kmeans_rounds,
             name_per_block,
             n_cells_per_block,
@@ -609,11 +645,7 @@ $(CONTRACT2)
             total_UMIs_per_cell,
             mean_metacell_cells_per_block,
             is_in_neighborhood_per_other_block_per_prev_block,
-            is_found_per_module_per_block,
-            module_index_per_gene_per_block,
-            mean_linear_fraction_in_environment_cells_per_module_per_block,
-            std_linear_fraction_in_environment_cells_per_module_per_block,
-            std_fraction_regularization_per_block,
+            scoring,
             min_migration_likelihood,
             kmeans_buffer_pool,
             rng,
@@ -692,9 +724,24 @@ $(CONTRACT2)
                 findall(is_pertinent_neighborhood_marker_per_gene)
         end
 
+        # The cells keep their blocks from here on, so their z-scores are computed once, for the clustering and for the
+        # outliers.
+        block_position_per_cell,
+        z_score_per_found_module_per_block_cell_per_block,
+        module_UMIs_per_found_module_per_block_cell_per_block =
+            compute_z_score_and_module_UMIs_per_found_module_per_block_cell_per_block(;
+                scoring,
+                block_index_per_cell,
+                block_cell_indices_per_block = post_migration_cell_indices_per_block,
+                UMIs_per_gene_per_cell,
+                total_UMIs_per_cell,
+            )
+
         local_clusters_per_block = compute_local_clusters(;
             n_modules,
             n_modules_per_block,
+            z_score_per_found_module_per_block_cell_per_block,
+            module_UMIs_per_found_module_per_block_cell_per_block,
             UMIs_per_gene_per_cell,
             total_UMIs_per_cell,
             min_cells_in_metacell,
@@ -708,12 +755,8 @@ $(CONTRACT2)
             sharpening_round,
             improvement_half_life,
             is_found_per_module_per_block,
-            module_index_per_gene_per_block,
             block_cell_indices_per_block = post_migration_cell_indices_per_block,
             mean_metacell_cells_per_block,
-            mean_linear_fraction_in_environment_cells_per_module_per_block,
-            std_linear_fraction_in_environment_cells_per_module_per_block,
-            std_fraction_regularization_per_block,
             prev_block_index_per_cell,
             is_in_prev_neighborhood_per_other_prev_block_per_prev_block,
             pertinent_neighborhood_marker_gene_indices_per_prev_block,
@@ -727,7 +770,7 @@ $(CONTRACT2)
         cells_of_sharp_metacells, block_index_per_sharp_metacell =
             combine_local_clusters(; local_clusters_per_block, n_prev_metacells)
 
-        outlier_certificates = eject_outliers!(;
+        outlier_certificates, UMIs_per_gene_per_sharp_metacell = eject_outliers!(;
             cells_of_sharp_metacells,
             block_index_per_sharp_metacell,
             min_cells_in_metacell,
@@ -736,19 +779,17 @@ $(CONTRACT2)
             outlier_UMIs_regularization,
             outlier_min_significant_UMIs,
             max_modules_z_score,
-            block_index_per_cell,
+            block_cell_indices_per_block = post_migration_cell_indices_per_block,
+            block_position_per_cell,
+            z_score_per_found_module_per_block_cell_per_block,
             is_found_per_module_per_block,
-            module_index_per_gene_per_block,
-            mean_linear_fraction_in_environment_cells_per_module_per_block,
-            std_linear_fraction_in_environment_cells_per_module_per_block,
-            std_fraction_regularization_per_block,
+            scoring,
             UMIs_per_gene_per_cell,
             total_UMIs_per_cell,
             name_per_block,
             name_per_module = stored_name_per_module,
             n_cells,
             n_genes,
-            n_modules,
             n_blocks,
         )
 
@@ -772,6 +813,8 @@ $(CONTRACT2)
         end
 
         add_axis!(sharp_daf, "metacell", name_per_sharp_metacell; overwrite)
+        @assert is_same_axis(; first_daf = sharp_daf, second_daf = prev_daf, first_axis = "gene")
+        set_matrix!(sharp_daf, "gene", "metacell", "UMIs", bestify(UMIs_per_gene_per_sharp_metacell); overwrite)
         set_vector!(sharp_daf, "cell", "metacell", sharp_metacell_name_per_cell; overwrite)
         set_vector!(sharp_daf, "metacell", "prev_block", name_per_block[block_index_per_sharp_metacell]; overwrite)
         set_vector!(sharp_daf, "cell", "prev_block.outlier_in", outlier_in_block_name_per_cell; overwrite)
@@ -797,47 +840,120 @@ $(CONTRACT2)
     return nothing
 end
 
+# What the z-scores of a cell in the found modules of a block take. These are the found modules of each block (in
+# ascending order), the position of each module among its block's found modules (0 if it isn't found), the module of
+# each gene in each block, and the environment's statistics of each module in each block.
+struct FoundModulesScoring{
+    G <: AbstractMatrix{<:Integer},
+    M <: AbstractMatrix{<:AbstractFloat},
+    S <: AbstractMatrix{<:AbstractFloat},
+    R <: AbstractVector{<:AbstractFloat},
+}
+    found_module_indices_per_block::Vector{Vector{UInt32}}
+    found_position_per_module_per_block::Matrix{UInt32}
+    module_index_per_gene_per_block::G
+    mean_linear_fraction_in_environment_cells_per_module_per_block::M
+    std_linear_fraction_in_environment_cells_per_module_per_block::S
+    std_fraction_regularization_per_block::R
+end
+
+function FoundModulesScoring(;
+    is_found_per_module_per_block::AbstractMatrix{Bool},
+    module_index_per_gene_per_block::AbstractMatrix{<:Integer},
+    mean_linear_fraction_in_environment_cells_per_module_per_block::AbstractMatrix{<:AbstractFloat},
+    std_linear_fraction_in_environment_cells_per_module_per_block::AbstractMatrix{<:AbstractFloat},
+    std_fraction_regularization_per_block::AbstractVector{<:AbstractFloat},
+)::FoundModulesScoring
+    n_modules, n_blocks = size(is_found_per_module_per_block)
+    @assert n_modules <= typemax(UInt32)
+    found_module_indices_per_block = Vector{UInt32}[
+        Vector{UInt32}(findall(view(is_found_per_module_per_block, :, block_index))) for block_index in 1:n_blocks
+    ]
+    found_position_per_module_per_block = zeros(UInt32, size(is_found_per_module_per_block))
+    for (block_index, found_module_indices) in enumerate(found_module_indices_per_block)
+        found_position_per_module_per_block[found_module_indices, block_index] .= 1:length(found_module_indices)
+    end
+    return FoundModulesScoring(
+        found_module_indices_per_block,
+        found_position_per_module_per_block,
+        module_index_per_gene_per_block,
+        mean_linear_fraction_in_environment_cells_per_module_per_block,
+        std_linear_fraction_in_environment_cells_per_module_per_block,
+        std_fraction_regularization_per_block,
+    )
+end
+
+# Set the z-scores of a cell in the found modules of the `block_index`, from its stored genes, their UMIs, and its total
+# UMIs. The cell's UMIs of each found module are summed in the start of the `module_UMIs_per_max_found_module`. This is
+# the formula of `compute_z_score_per_found_module_per_region_cell!`, for a single cell.
+@inline function compute_cell_z_score_per_found_module!(
+    z_score_per_found_module::AbstractVector{<:AbstractFloat},
+    module_UMIs_per_max_found_module::AbstractVector{UInt32},
+    scoring::FoundModulesScoring;
+    block_index::Integer,
+    gene_index_per_stored::AbstractVector{<:Integer},
+    UMIs_per_stored::AbstractVector{<:Integer},
+    total_UMIs::Integer,
+)::Nothing
+    found_module_indices = scoring.found_module_indices_per_block[block_index]
+    n_found_modules = length(found_module_indices)
+    @assert length(z_score_per_found_module) == n_found_modules
+    @views module_UMIs_per_found_module = module_UMIs_per_max_found_module[1:n_found_modules]
+    fill!(module_UMIs_per_found_module, 0)
+
+    module_index_per_gene_per_block = scoring.module_index_per_gene_per_block
+    found_position_per_module_per_block = scoring.found_position_per_module_per_block
+    @inbounds for stored_index in eachindex(gene_index_per_stored)
+        module_index = module_index_per_gene_per_block[gene_index_per_stored[stored_index], block_index]
+        if module_index > 0
+            found_position = found_position_per_module_per_block[module_index, block_index]
+            if found_position > 0
+                module_UMIs_per_found_module[found_position] += UMIs_per_stored[stored_index]
+            end
+        end
+    end
+
+    std_fraction_regularization = scoring.std_fraction_regularization_per_block[block_index]
+    @inbounds for (found_position, module_index) in enumerate(found_module_indices)
+        std_linear_fraction =
+            scoring.std_linear_fraction_in_environment_cells_per_module_per_block[module_index, block_index]
+        @assert std_linear_fraction > 0
+        z_score_per_found_module[found_position] = regularized_module_z_score(
+            module_UMIs_per_found_module[found_position],
+            total_UMIs,
+            scoring.mean_linear_fraction_in_environment_cells_per_module_per_block[module_index, block_index],
+            std_linear_fraction,
+            std_fraction_regularization,
+        )
+    end
+
+    return nothing
+end
+
 function compute_preferred_block_index_per_cell_per_block(;
-    n_modules::Integer,
-    n_modules_per_block::AbstractVector{<:Integer},
     kmeans_rounds::Integer,
     name_per_block::AbstractVector{<:AbstractString},
     n_cells_per_block::AbstractVector{<:Integer},
     n_neighborhood_cells_per_block::AbstractVector{<:Integer},
     block_index_per_cell::AbstractVector{<:Integer},
-    block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
-    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{UInt32}},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
     total_UMIs_per_cell::AbstractVector{<:Integer},
     mean_metacell_cells_per_block::AbstractVector{<:AbstractFloat},
     is_in_neighborhood_per_other_block_per_prev_block::Union{AbstractMatrix{Bool}, BitMatrix},
     min_migration_likelihood::AbstractFloat,
-    is_found_per_module_per_block::Union{AbstractMatrix{Bool}, BitMatrix},
-    module_index_per_gene_per_block::AbstractMatrix{<:Integer},
-    mean_linear_fraction_in_environment_cells_per_module_per_block::Maybe{AbstractMatrix{<:AbstractFloat}},
-    std_linear_fraction_in_environment_cells_per_module_per_block::Maybe{AbstractMatrix{<:AbstractFloat}},
-    std_fraction_regularization_per_block::AbstractVector{<:AbstractFloat},
+    scoring::FoundModulesScoring,
     kmeans_buffer_pool::Channel{KMeansBuffers{Float32}},
     rng::AbstractRNG,
 )::Vector{Maybe{SparseVector{Int, UInt32}}}
     n_cells = length(block_index_per_cell)
     n_blocks = length(name_per_block)
-    max_n_block_modules = maximum(n_modules_per_block)
-
     max_n_neighborhood_cells = maximum(n_neighborhood_cells_per_block)
 
     preferred_block_index_per_cell_per_block = Vector{Maybe{SparseVector{Int, UInt32}}}(undef, n_blocks)
     preferred_block_index_per_cell_per_block .= nothing
 
-    n_genes = size(module_index_per_gene_per_block, 1)
-
     n_workers = max_worker_id(n_blocks)
-    z_score_per_max_module_per_max_neighborhood_cell_per_worker =
-        Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_neighborhood_cells) for _ in 1:n_workers]
-    is_found_per_module_per_worker = BitVector[BitVector(undef, n_modules) for _ in 1:n_workers]
-    module_UMIs_per_max_module_per_max_neighborhood_cell_per_worker =
-        Matrix{UInt32}[Matrix{UInt32}(undef, max_n_block_modules, max_n_neighborhood_cells) for _ in 1:n_workers]
-    found_position_per_gene_per_worker = Vector{Int}[Vector{Int}(undef, n_genes) for _ in 1:n_workers]
-
     max_n_neighborhood_clusters = maximum(1:n_blocks) do block_index
         n_clusters =
             Int(round(n_neighborhood_cells_per_block[block_index] / mean_metacell_cells_per_block[block_index]))
@@ -849,95 +965,202 @@ function compute_preferred_block_index_per_cell_per_block(;
     preferred_block_index_per_max_neighborhood_cell_per_worker =
         Vector{Int}[Vector{Int}(undef, max_n_neighborhood_cells) for _ in 1:n_workers]
 
-    parallel_loop_with_rng(
-        1:n_blocks;
-        rng,
-        weights = n_neighborhood_cells_per_block,
-        nesting = true,
-        name = "compute_preferred_block_index_per_cell_per_block",
-        progress = DebugProgress(
-            sum(n_neighborhood_cells_per_block);
-            group = :mcs_loops,
-            desc = "preferred_block_index_per_cell_per_block",
-        ),
-    ) do block_index, rng
-        @views is_in_neighborhood_per_other_block = is_in_neighborhood_per_other_block_per_prev_block[:, block_index]
-        indices_of_neighborhood_cells =
-            members_of_groups(block_cell_indices_per_block, is_in_neighborhood_per_other_block)
-        n_neighborhood_cells = n_neighborhood_cells_per_block[block_index]
-        @assert n_neighborhood_cells == length(indices_of_neighborhood_cells)
-        @assert n_neighborhood_cells > 0
-
-        worker_id = current_worker_id(block_index, n_blocks)
-        is_found_per_module = is_found_per_module_per_worker[worker_id]
-        n_block_modules = n_modules_per_block[block_index]
-
-        z_score_per_max_module_per_max_neighborhood_cell =
-            z_score_per_max_module_per_max_neighborhood_cell_per_worker[worker_id]
-        @views z_score_per_found_module_per_neighborhood_cell =
-            z_score_per_max_module_per_max_neighborhood_cell[1:n_block_modules, 1:n_neighborhood_cells]
-        @views module_UMIs_per_found_module_per_neighborhood_cell =
-            module_UMIs_per_max_module_per_max_neighborhood_cell_per_worker[worker_id][
-                1:n_block_modules,
-                1:n_neighborhood_cells,
-            ]
-
-        setup_z_score_per_found_module_per_region_cell!(;
-            z_score_per_found_module_per_region_cell = z_score_per_found_module_per_neighborhood_cell,
-            module_UMIs_per_found_module_per_region_cell = module_UMIs_per_found_module_per_neighborhood_cell,
-            is_found_per_module,
-            found_position_per_gene = found_position_per_gene_per_worker[worker_id],
-            block_index,
-            indices_of_region_cells = indices_of_neighborhood_cells,
-            is_found_per_module_per_block,
-            module_index_per_gene_per_block,
-            mean_linear_fraction_in_environment_cells_per_module_per_block,
-            std_linear_fraction_in_environment_cells_per_module_per_block,
-            std_fraction_regularization_per_block,
-            UMIs_per_gene_per_cell,
-            total_UMIs_per_cell,
-            n_genes,
-        )
-        @assert n_block_modules == sum(is_found_per_module)
-
-        n_neighborhood_clusters = max(Int(round(n_neighborhood_cells / mean_metacell_cells_per_block[block_index])), 1)
-        kmeans_result = flame_timed("kmeans_in_rounds") do
-            return kmeans_in_rounds(
-                z_score_per_found_module_per_neighborhood_cell,
-                n_neighborhood_clusters;
-                buffer_pool = kmeans_buffer_pool,
-                rounds = kmeans_rounds,
-                rng,
+    # The blocks are done in batches, whose neighborhood cells, their z-scores, and their places in the z-scores fit the
+    # memory of a sweep. Each block gets the generator it would get in one loop over all of them.
+    loop_seed = new_loop_seed(nothing, rng)
+    bytes_per_block = Int[
+        (4 * length(scoring.found_module_indices_per_block[block_index]) + 12) *
+        n_neighborhood_cells_per_block[block_index] for block_index in 1:n_blocks
+    ]
+    for batch_block_indices in items_per_batch_by_bytes(bytes_per_block)
+        indices_of_neighborhood_cells_per_batch_block, z_score_per_found_module_per_neighborhood_cell_per_batch_block =
+            compute_z_score_per_found_module_per_neighborhood_cell_per_batch_block(;
+                batch_block_indices,
+                block_index_per_cell,
+                block_cell_indices_per_block,
+                is_in_neighborhood_per_other_block_per_prev_block,
+                UMIs_per_gene_per_cell,
+                total_UMIs_per_cell,
+                scoring,
             )
+
+        parallel_loop_with_rng(
+            batch_block_indices;
+            seed = loop_seed,
+            rng,
+            weights = view(n_neighborhood_cells_per_block, batch_block_indices),
+            nesting = true,
+            name = "compute_preferred_block_index_per_cell_per_block",
+            progress = DebugProgress(
+                sum(view(n_neighborhood_cells_per_block, batch_block_indices));
+                group = :mcs_loops,
+                desc = "preferred_block_index_per_cell_per_block",
+            ),
+        ) do block_index, rng
+            batch_position = block_index - first(batch_block_indices) + 1
+            indices_of_neighborhood_cells = indices_of_neighborhood_cells_per_batch_block[batch_position]
+            n_neighborhood_cells = n_neighborhood_cells_per_block[block_index]
+            @assert n_neighborhood_cells == length(indices_of_neighborhood_cells)
+            @assert n_neighborhood_cells > 0
+
+            worker_id = current_worker_id(batch_position, length(batch_block_indices))
+            n_neighborhood_clusters =
+                max(Int(round(n_neighborhood_cells / mean_metacell_cells_per_block[block_index])), 1)
+            kmeans_result = flame_timed("kmeans_in_rounds") do
+                return kmeans_in_rounds(
+                    z_score_per_found_module_per_neighborhood_cell_per_batch_block[batch_position],
+                    n_neighborhood_clusters;
+                    buffer_pool = kmeans_buffer_pool,
+                    rounds = kmeans_rounds,
+                    rng,
+                )
+            end
+            cluster_index_per_neighborhood_cell = assignments(kmeans_result)
+            n_cells_per_cluster = counts(kmeans_result)
+
+            preferred_block_index_per_max_neighborhood_cell =
+                preferred_block_index_per_max_neighborhood_cell_per_worker[worker_id]
+            preferred_block_index_per_neighborhood_cell = pick_preferred_block_index_per_neighborhood_cell(;
+                block_index,
+                min_migration_likelihood,
+                n_cells_per_block,
+                block_index_per_cell,
+                indices_of_neighborhood_cells,
+                cluster_index_per_neighborhood_cell,
+                n_cells_per_cluster,
+                preferred_block_index_per_cluster = preferred_block_index_per_cluster_per_worker[worker_id],
+                n_cluster_cells_per_block = n_cluster_cells_per_block_scratch_per_worker[worker_id],
+                preferred_block_index_per_max_neighborhood_cell,
+            )
+
+            preferred_block_index_per_cell_per_block[block_index] = SparseVector(
+                n_cells,
+                indices_of_neighborhood_cells,
+                Vector(preferred_block_index_per_neighborhood_cell),
+            )
+            return nothing
         end
-        cluster_index_per_neighborhood_cell = assignments(kmeans_result)
-        n_cells_per_cluster = counts(kmeans_result)
-
-        preferred_block_index_per_cluster = preferred_block_index_per_cluster_per_worker[worker_id]
-        n_cluster_cells_per_block = n_cluster_cells_per_block_scratch_per_worker[worker_id]
-
-        preferred_block_index_per_max_neighborhood_cell =
-            preferred_block_index_per_max_neighborhood_cell_per_worker[worker_id]
-
-        preferred_block_index_per_neighborhood_cell = pick_preferred_block_index_per_neighborhood_cell(;
-            block_index,
-            min_migration_likelihood,
-            n_cells_per_block,
-            block_index_per_cell,
-            indices_of_neighborhood_cells,
-            cluster_index_per_neighborhood_cell,
-            n_cells_per_cluster,
-            preferred_block_index_per_cluster,
-            n_cluster_cells_per_block,
-            preferred_block_index_per_max_neighborhood_cell,
-        )
-
-        preferred_block_index_per_cell_per_block[block_index] =
-            SparseVector(n_cells, indices_of_neighborhood_cells, Vector(preferred_block_index_per_neighborhood_cell))
-        return nothing
     end
 
     return preferred_block_index_per_cell_per_block
+end
+
+# The neighborhood cells of each of the `batch_block_indices` (in ascending order), and their z-scores of the block's
+# found modules. A block's neighborhood cells are the cells of the blocks in its neighborhood. The z-scores are computed
+# in one sweep over the cells in storage order. Each cell's places in the z-scores are its (batch block, column) pairs,
+# in the order of the batch blocks.
+function compute_z_score_per_found_module_per_neighborhood_cell_per_batch_block(;
+    batch_block_indices::AbstractUnitRange{<:Integer},
+    block_index_per_cell::AbstractVector{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{UInt32}},
+    is_in_neighborhood_per_other_block_per_prev_block::Union{AbstractMatrix{Bool}, BitMatrix},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
+    total_UMIs_per_cell::AbstractVector{<:Integer},
+    scoring::FoundModulesScoring,
+)::Tuple{Vector{Vector{UInt32}}, Vector{Matrix{Float32}}}
+    @assert UMIs_per_gene_per_cell isa AbstractSparseMatrixCSC
+    n_cells = length(block_index_per_cell)
+    n_blocks = length(block_cell_indices_per_block)
+    n_batch_blocks = length(batch_block_indices)
+    @assert n_batch_blocks <= typemax(UInt32)
+
+    # The positions of the batch blocks whose neighborhood holds each block, in ascending order.
+    batch_positions_per_block = Vector{UInt32}[UInt32[] for _ in 1:n_blocks]
+    for (batch_position, block_index) in enumerate(batch_block_indices)
+        for other_block_index in findall(view(is_in_neighborhood_per_other_block_per_prev_block, :, block_index))
+            push!(batch_positions_per_block[other_block_index], batch_position)
+        end
+    end
+
+    indices_of_neighborhood_cells_per_batch_block = Vector{Vector{UInt32}}(undef, n_batch_blocks)
+    parallel_loop_wo_rng(1:n_batch_blocks; name = "neighborhood_cells_per_batch_block") do batch_position
+        block_index = batch_block_indices[batch_position]
+        indices_of_neighborhood_cells = members_of_groups(
+            block_cell_indices_per_block,
+            view(is_in_neighborhood_per_other_block_per_prev_block, :, block_index),
+        )
+        indices_of_neighborhood_cells_per_batch_block[batch_position] = indices_of_neighborhood_cells
+        return nothing
+    end
+    z_score_per_found_module_per_neighborhood_cell_per_batch_block = Matrix{Float32}[
+        Matrix{Float32}(
+            undef,
+            length(scoring.found_module_indices_per_block[block_index]),
+            length(indices_of_neighborhood_cells_per_batch_block[batch_position]),
+        ) for (batch_position, block_index) in enumerate(batch_block_indices)
+    ]
+
+    # The (batch block, column) pairs of each cell are from its first pair to just before the first pair of the next.
+    first_pair_per_cell = Vector{Int}(undef, n_cells + 1)
+    first_pair_per_cell[1] = 1
+    for cell_index in 1:n_cells
+        block_index = block_index_per_cell[cell_index]
+        n_cell_pairs = block_index == 0 ? 0 : length(batch_positions_per_block[block_index])
+        first_pair_per_cell[cell_index + 1] = first_pair_per_cell[cell_index] + n_cell_pairs
+    end
+    n_pairs = first_pair_per_cell[n_cells + 1] - 1
+    batch_position_per_pair = Vector{UInt32}(undef, n_pairs)
+    column_per_pair = Vector{UInt32}(undef, n_pairs)
+
+    # A cell's pair of a batch block is at the position of the batch block among those whose neighborhood holds the
+    # cell's block, so each batch block fills its own pairs.
+    parallel_loop_wo_rng(
+        1:n_batch_blocks;
+        weights = length.(indices_of_neighborhood_cells_per_batch_block),
+        name = "neighborhood_pairs_per_cell",
+    ) do batch_position
+        for (column, cell_index) in enumerate(indices_of_neighborhood_cells_per_batch_block[batch_position])
+            batch_positions = batch_positions_per_block[block_index_per_cell[cell_index]]
+            pair_index = first_pair_per_cell[cell_index] + searchsortedfirst(batch_positions, batch_position) - 1
+            batch_position_per_pair[pair_index] = batch_position
+            column_per_pair[pair_index] = column
+        end
+        return nothing
+    end
+
+    indices_of_swept_cells =
+        indices_where(cell_index -> first_pair_per_cell[cell_index + 1] > first_pair_per_cell[cell_index], n_cells)
+    n_swept_cells = length(indices_of_swept_cells)
+    max_n_block_modules = maximum(length, scoring.found_module_indices_per_block; init = 0)
+    module_UMIs_per_max_found_module_per_worker =
+        Vector{UInt32}[Vector{UInt32}(undef, max_n_block_modules) for _ in 1:max_worker_id(n_swept_cells)]
+
+    parallel_foreach_column_wo_rng(
+        UMIs_per_gene_per_cell;
+        columns = indices_of_swept_cells,
+        name = "z_score_per_found_module_per_neighborhood_cell_per_batch_block",
+        progress = DebugProgress(
+            n_swept_cells;
+            group = :mcs_loops,
+            desc = "z_score_per_found_module_per_neighborhood_cell_per_batch_block",
+        ),
+        progress_chunk = 100,
+    ) do position, cell_index, UMIs_per_gene
+        gene_index_per_stored = SparseArrays.nonzeroinds(UMIs_per_gene)
+        UMIs_per_stored = nonzeros(UMIs_per_gene)
+        module_UMIs_per_max_found_module =
+            module_UMIs_per_max_found_module_per_worker[current_worker_id(position, n_swept_cells)]
+        total_UMIs = total_UMIs_per_cell[cell_index]
+        for pair_index in first_pair_per_cell[cell_index]:(first_pair_per_cell[cell_index + 1] - 1)
+            batch_position = batch_position_per_pair[pair_index]
+            z_score_per_found_module_per_neighborhood_cell =
+                z_score_per_found_module_per_neighborhood_cell_per_batch_block[batch_position]
+            column = column_per_pair[pair_index]
+            @views z_score_per_found_module = z_score_per_found_module_per_neighborhood_cell[:, column]
+            compute_cell_z_score_per_found_module!(
+                z_score_per_found_module,
+                module_UMIs_per_max_found_module,
+                scoring;
+                block_index = batch_block_indices[batch_position],
+                gene_index_per_stored,
+                UMIs_per_stored,
+                total_UMIs,
+            )
+        end
+        return nothing
+    end
+
+    return indices_of_neighborhood_cells_per_batch_block, z_score_per_found_module_per_neighborhood_cell_per_batch_block
 end
 
 function pick_preferred_block_index_per_neighborhood_cell(;
@@ -1086,7 +1309,9 @@ end
 function compute_local_clusters(;
     n_modules::Integer,
     n_modules_per_block::AbstractVector{<:Integer},
-    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
+    z_score_per_found_module_per_block_cell_per_block::AbstractVector{<:AbstractMatrix{<:AbstractFloat}},
+    module_UMIs_per_found_module_per_block_cell_per_block::AbstractVector{<:AbstractMatrix{UInt32}},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
     total_UMIs_per_cell::U,
     min_cells_in_metacell::Integer,
     max_cells_in_metacell::Integer,
@@ -1099,12 +1324,8 @@ function compute_local_clusters(;
     sharpening_round::Integer,
     improvement_half_life::Maybe{Integer},
     is_found_per_module_per_block::AbstractMatrix{Bool},
-    module_index_per_gene_per_block::AbstractMatrix{<:Integer},
     block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
     mean_metacell_cells_per_block::AbstractVector{<:AbstractFloat},
-    mean_linear_fraction_in_environment_cells_per_module_per_block::Maybe{AbstractMatrix{<:AbstractFloat}},
-    std_linear_fraction_in_environment_cells_per_module_per_block::Maybe{AbstractMatrix{<:AbstractFloat}},
-    std_fraction_regularization_per_block::AbstractVector{<:AbstractFloat},
     prev_block_index_per_cell::AbstractVector{<:Integer},
     is_in_prev_neighborhood_per_other_prev_block_per_prev_block::Union{AbstractMatrix{Bool}, BitMatrix},
     pertinent_neighborhood_marker_gene_indices_per_prev_block::AbstractVector{<:AbstractVector{<:Integer}},
@@ -1116,7 +1337,7 @@ function compute_local_clusters(;
 )::AbstractVector{Maybe{LocalClusters}} where {U <: AbstractVector{<:Integer}}
     n_cells = length(total_UMIs_per_cell)
     n_blocks = size(is_found_per_module_per_block, 2)
-    n_genes = size(module_index_per_gene_per_block, 1)
+    n_genes = size(UMIs_per_gene_per_cell, 1)
     n_prev_blocks = size(is_in_prev_neighborhood_per_other_prev_block_per_prev_block, 1)
 
     local_clusters_per_block = Vector{Maybe{LocalClusters}}(undef, n_blocks)
@@ -1128,16 +1349,9 @@ function compute_local_clusters(;
     n_cells_per_block = length.(block_cell_indices_per_block)
     max_n_block_cells = maximum(n_cells_per_block)
 
-    max_n_block_modules = maximum(n_modules_per_block)
-
     n_workers = max_worker_id(n_blocks)
     @assert length(kmeans_sizes_max_buffers_per_worker) >= n_workers
     is_found_per_module_per_worker = BitVector[BitVector(undef, n_modules) for _ in 1:n_workers]
-    z_score_per_max_module_per_max_block_cell_per_worker =
-        Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
-    module_UMIs_per_max_module_per_max_block_cell_per_worker =
-        Matrix{UInt32}[Matrix{UInt32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
-    found_position_per_gene_per_worker = Vector{Int}[Vector{Int}(undef, n_genes) for _ in 1:n_workers]
 
     # `DispersionScratches` channel pool for the nested parallel dispersion loops (compute_all_dispersions! /
     # compute_changed_dispersions!) and the serial split-then-disperse path in `split_one_cluster!`. Every take/put is a
@@ -1166,35 +1380,13 @@ function compute_local_clusters(;
 
         worker_id = current_worker_id(block_index, n_blocks)
         is_found_per_module = is_found_per_module_per_worker[worker_id]
-        n_block_modules = n_modules_per_block[block_index]
+        is_found_per_module .= view(is_found_per_module_per_block, :, block_index)
+        @assert n_modules_per_block[block_index] == sum(is_found_per_module)
 
-        z_score_per_max_module_per_max_block_cell = z_score_per_max_module_per_max_block_cell_per_worker[worker_id]
-        @views z_score_per_found_module_per_block_cell =
-            z_score_per_max_module_per_max_block_cell[1:n_block_modules, 1:n_block_cells]
-        # The module UMIs of the block cells, kept by the z-score setup, so the dispersion of each candidate cluster
-        # reads them instead of summing the module genes again.
-        module_UMIs_per_max_module_per_max_block_cell =
-            module_UMIs_per_max_module_per_max_block_cell_per_worker[worker_id]
-        @views module_UMIs_per_found_module_per_block_cell =
-            module_UMIs_per_max_module_per_max_block_cell[1:n_block_modules, 1:n_block_cells]
-
-        setup_z_score_per_found_module_per_region_cell!(;
-            z_score_per_found_module_per_region_cell = z_score_per_found_module_per_block_cell,
-            module_UMIs_per_found_module_per_region_cell = module_UMIs_per_found_module_per_block_cell,
-            is_found_per_module,
-            found_position_per_gene = found_position_per_gene_per_worker[worker_id],
-            block_index,
-            indices_of_region_cells = block_cell_indices,
-            is_found_per_module_per_block,
-            module_index_per_gene_per_block,
-            mean_linear_fraction_in_environment_cells_per_module_per_block,
-            std_linear_fraction_in_environment_cells_per_module_per_block,
-            std_fraction_regularization_per_block,
-            UMIs_per_gene_per_cell,
-            total_UMIs_per_cell,
-            n_genes,
-        )
-        @assert n_block_modules == sum(is_found_per_module)
+        z_score_per_found_module_per_block_cell = z_score_per_found_module_per_block_cell_per_block[block_index]
+        # The dispersion of each candidate cluster reads the module UMIs of the block cells, instead of summing the
+        # module genes again.
+        module_UMIs_per_found_module_per_block_cell = module_UMIs_per_found_module_per_block_cell_per_block[block_index]
 
         n_block_clusters = max(Int(round(n_block_cells / mean_metacell_cells_per_block[block_index])), 1)
         expected_n_clusters_per_block[block_index] = n_block_clusters
@@ -1326,7 +1518,7 @@ function compute_local_clusters(;
             gene_index_per_pertinent_marker = Int[],
             pertinent_marker_position_per_series_per_prev_block = Dict{Int, Vector{Int}}(),
             block_runs = BlockRuns(Int[], [1], Dict{Int, Vector{Int}}()),
-            fixed_per_block_cell_per_pertinent_marker = Matrix{Float32}(undef, 0, 0),
+            fixed_per_row_per_pertinent_marker = fixed_values_view(Float32[], 1, 0, 0),
             # Per-worker scratch.
             total_UMIs_per_max_cluster = Vector{UInt64}(undef, max_n_kmeans_clusters),
             UMIs_per_pertinent_marker_per_max_cluster = Matrix{UInt32}(
@@ -1334,13 +1526,13 @@ function compute_local_clusters(;
                 max_n_pertinent_markers,
                 max_n_kmeans_clusters,
             ),
-            variable_per_block_cell_per_pertinent_marker = Matrix{Float32}(
+            variable_per_row_per_pertinent_marker = Matrix{Float32}(
                 undef,
                 max_n_walkable_block_cells,
                 max_n_pertinent_markers,
             ),
-            is_active_per_block_cell = Vector{Bool}(undef, max_n_walkable_block_cells),
-            punctuated_total_per_block_cell = Vector{Float32}(undef, max_n_walkable_block_cells),
+            is_active_per_row = Vector{Bool}(undef, max_n_walkable_block_cells),
+            punctuated_total_per_row = Vector{Float32}(undef, max_n_walkable_block_cells),
             group_sums_scratch = GroupSumsScratch(max_n_pertinent_markers, max_n_runs),
         ) for _ in 1:max_worker_id(max(n_work_items, n_walkable_blocks))
     ]
@@ -1351,39 +1543,8 @@ function compute_local_clusters(;
     # updates this to whatever candidate it picks.
     chosen_candidate_index_per_walkable_block = fill(1, n_walkable_blocks)
 
-    # The `UMI_per_pertinent_marker_per_block_cell` cache (filled once below) holds each walkable block's UMIs as a
-    # sparse matrix whose columns are the block's cells, so every populate call walks a cell's non-zero pertinent
-    # markers instead of indexing the global `UMIs_per_gene_per_cell` matrix on every (cell, pertinent marker).
-    UMI_per_pertinent_marker_per_block_cell_per_walkable_block =
-        Vector{typeof(UMIs_per_gene_per_cell)}(undef, n_walkable_blocks)
-    n_block_cells_per_walkable_block = Vector{Int}(undef, n_walkable_blocks)
-    UMIs_fill_weight_per_walkable_block = Vector{Int}(undef, n_walkable_blocks)
-    for walkable_position in 1:n_walkable_blocks
-        block_index = walkable_block_indices[walkable_position]
-        n_block_cells = solution_candidates_per_block[block_index].n_points
-        n_pertinent_markers = length(gene_index_per_pertinent_marker_per_walkable_block[walkable_position])
-        n_block_cells_per_walkable_block[walkable_position] = n_block_cells
-        UMIs_fill_weight_per_walkable_block[walkable_position] = n_block_cells * n_pertinent_markers
-    end
-
-    # One-time fill of the per-walkable UMI cache.
-    parallel_loop_wo_rng(
-        1:n_walkable_blocks;
-        weights = UMIs_fill_weight_per_walkable_block,
-        name = "compute_local_clusters.UMIs_cache_fill",
-        progress = DebugProgress(
-            sum(UMIs_fill_weight_per_walkable_block);
-            group = :mcs_loops,
-            desc = "UMIs_cache_fill",
-        ),
-    ) do walkable_position
-        block_index = walkable_block_indices[walkable_position]
-        UMI_per_pertinent_marker_per_block_cell_per_walkable_block[walkable_position] = UMIs_per_gene_per_cell[
-            gene_index_per_pertinent_marker_per_walkable_block[walkable_position],
-            block_cell_indices_per_block[block_index],
-        ]
-        return nothing
-    end
+    n_block_cells_per_walkable_block =
+        Int[solution_candidates_per_block[block_index].n_points for block_index in walkable_block_indices]
 
     # Which walkable blocks chose another candidate in a pass, and which prev blocks they affect. Allocated once and
     # reused across all optimization passes.
@@ -1395,7 +1556,18 @@ function compute_local_clusters(;
     (total_UMIs_per_baseline_metacell, baseline_metacell_index_per_cell, first_baseline_metacell_per_block) =
         compute_baseline_metacell_aggregates(local_clusters_per_block, total_UMIs_per_cell, n_cells)
 
-    fixed_per_block_cell_per_pertinent_marker_per_walkable_block = fill_grouped_correlations!(;
+    # The walkable blocks' entries are kept in the order of their main prev block, which holds most of their cells, so
+    # the blocks that affect the same prev blocks are near each other. The passes visit them in this order.
+    main_prev_block_per_walkable_block = Int[
+        main_prev_block_index(
+            block_runs_per_walkable_block[walkable_position],
+            block_cell_indices_per_block[walkable_block_indices[walkable_position]],
+            prev_block_index_per_cell,
+        ) for walkable_position in 1:n_walkable_blocks
+    ]
+    walkable_position_per_walk_position = sortperm(main_prev_block_per_walkable_block)
+
+    walkable_entries = fill_grouped_correlations!(;  # NOJET
         grouped_per_prev_block,
         group_index_per_block_per_prev_block,
         block_cell_indices_per_block,
@@ -1403,6 +1575,7 @@ function compute_local_clusters(;
         is_in_prev_neighborhood_per_other_prev_block_per_prev_block,
         pertinent_neighborhood_marker_gene_indices_per_prev_block,
         walkable_block_indices,
+        walkable_position_per_walk_position,
         gene_index_per_pertinent_marker_per_walkable_block,
         pertinent_marker_position_per_series_per_prev_block_per_walkable_block,
         block_runs_per_walkable_block,
@@ -1413,6 +1586,57 @@ function compute_local_clusters(;
         total_UMIs_per_cell,
         gene_fraction_regularization,
     )
+    first_entry_per_row_per_walkable_block, walkable_pertinent_marker_position_per_entry, walkable_UMIs_per_entry =
+        walkable_entries
+
+    # The passes visit the walkable blocks in batches, whose fixed values fit in `max_walk_batch_bytes`. The fixed
+    # values of each batch are computed once per pass, into one buffer that fits the largest batch, where each walkable
+    # block has its own place, which it shares with the blocks of the other batches.
+    n_pertinent_markers_per_walkable_block = Int[
+        length(gene_index_per_pertinent_marker_per_walkable_block[walkable_position]) for
+        walkable_position in 1:n_walkable_blocks
+    ]
+    walk_positions_per_batch = items_per_batch_by_bytes(
+        Int[
+            sizeof(Float32) *
+            n_block_cells_per_walkable_block[walkable_position] *
+            n_pertinent_markers_per_walkable_block[walkable_position] for
+            walkable_position in walkable_position_per_walk_position
+        ];
+        max_batch_bytes = max_walk_batch_bytes(),
+    )
+    first_fixed_value_per_walkable_block = Vector{Int}(undef, n_walkable_blocks)
+    n_buffer_fixed_values = 0
+    for walk_positions in walk_positions_per_batch
+        next_fixed_value = 1
+        for walk_position in walk_positions
+            walkable_position = walkable_position_per_walk_position[walk_position]
+            first_fixed_value_per_walkable_block[walkable_position] = next_fixed_value
+            next_fixed_value +=
+                n_block_cells_per_walkable_block[walkable_position] *
+                n_pertinent_markers_per_walkable_block[walkable_position]
+        end
+        n_buffer_fixed_values = max(n_buffer_fixed_values, next_fixed_value - 1)
+    end
+    work_indices_per_batch = Vector{Int}[
+        Int[
+            work_index for walk_position in walk_positions for work_index in
+            work_item_start_per_walkable_block[walkable_position_per_walk_position[walk_position]]:(work_item_start_per_walkable_block[walkable_position_per_walk_position[walk_position] + 1] - 1)
+        ] for walk_positions in walk_positions_per_batch
+    ]
+    n_block_cells_per_work_item_per_batch =
+        Vector{Int}[n_block_cells_per_work_item[work_indices] for work_indices in work_indices_per_batch]
+    fixed_values_buffer = Vector{Float32}(undef, n_buffer_fixed_values)
+    regularization = Float32(gene_fraction_regularization)
+
+    fixed_per_row_per_pertinent_marker_per_walkable_block = FixedValuesView[
+        fixed_values_view(
+            fixed_values_buffer,
+            first_fixed_value_per_walkable_block[walkable_position],
+            n_block_cells_per_walkable_block[walkable_position],
+            n_pertinent_markers_per_walkable_block[walkable_position],
+        ) for walkable_position in 1:n_walkable_blocks
+    ]
 
     parallel_loop_wo_rng(1:n_prev_blocks; name = "compute_local_clusters.baseline_totals") do prev_block_index
         grouped_for_prev_block = grouped_per_prev_block[prev_block_index]
@@ -1437,44 +1661,75 @@ function compute_local_clusters(;
     while (delta_correlation < -epsilon || epsilon < delta_correlation) && pass_index < 50
         pass_index += 1
 
-        parallel_loop_wo_rng(
-            1:n_work_items;
-            weights = n_block_cells_per_work_item,
-            progress = DebugProgress(
-                sum(n_block_cells_per_work_item);
-                group = :mcs_loops,
-                desc = "pass_$(pass_index).evaluate_options",
-            ),
-            name = "compute_local_clusters.pass_$(pass_index).evaluate_options",
-        ) do work_index
-            walkable_position = walkable_position_per_work_item[work_index]
-            candidate_index = candidate_index_per_work_item[work_index]
-            if candidate_index == chosen_candidate_index_per_walkable_block[walkable_position]
-                delta_per_work_item[work_index] = 0.0
-            else
-                block_index = walkable_block_indices[walkable_position]
-                solution_candidates = solution_candidates_per_block[block_index]
-                candidate = solution_candidates.candidates[candidate_index]
-                delta_context = delta_context_per_worker[current_worker_id(work_index, n_work_items)]
-                delta_context.walkable_block_index = block_index
-                delta_context.block_cell_indices = block_cell_indices_per_block[block_index]
-                delta_context.affected_prev_block_indices =
-                    affected_prev_block_indices_per_walkable_block[walkable_position]
-                delta_context.gene_index_per_pertinent_marker =
-                    gene_index_per_pertinent_marker_per_walkable_block[walkable_position]
-                delta_context.pertinent_marker_position_per_series_per_prev_block =
-                    pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position]
-                delta_context.block_runs = block_runs_per_walkable_block[walkable_position]
-                delta_context.fixed_per_block_cell_per_pertinent_marker =
-                    fixed_per_block_cell_per_pertinent_marker_per_walkable_block[walkable_position]
-                delta_per_work_item[work_index] = compute_delta_correlation(
-                    candidate,
-                    solution_candidates.n_points,
-                    delta_context,
-                    UMI_per_pertinent_marker_per_block_cell_per_walkable_block[walkable_position],
+        for (batch_index, walk_positions) in enumerate(walk_positions_per_batch)
+            n_batch_blocks = length(walk_positions)
+            parallel_loop_wo_rng(
+                1:n_batch_blocks;
+                weights = view(
+                    n_block_cells_per_walkable_block,
+                    view(walkable_position_per_walk_position, walk_positions),
+                ),
+                name = "compute_local_clusters.pass_$(pass_index).fixed_values",
+            ) do batch_position
+                walkable_position = walkable_position_per_walk_position[walk_positions[batch_position]]
+                fill_walkable_block_fixed_values!(
+                    fixed_per_row_per_pertinent_marker_per_walkable_block[walkable_position];
+                    block_cell_indices = block_cell_indices_per_block[walkable_block_indices[walkable_position]],
+                    block_runs = block_runs_per_walkable_block[walkable_position],
+                    first_entry_per_row = first_entry_per_row_per_walkable_block[walkable_position],
+                    pertinent_marker_position_per_entry = walkable_pertinent_marker_position_per_entry,
+                    UMIs_per_entry = walkable_UMIs_per_entry,
+                    total_UMIs_per_cell,
+                    n_pertinent_markers = n_pertinent_markers_per_walkable_block[walkable_position],
+                    regularization,
                 )
+                return nothing
             end
-            return nothing
+
+            work_indices = work_indices_per_batch[batch_index]
+            n_batch_work_items = length(work_indices)
+            parallel_loop_wo_rng(
+                1:n_batch_work_items;
+                weights = n_block_cells_per_work_item_per_batch[batch_index],
+                progress = DebugProgress(
+                    sum(n_block_cells_per_work_item_per_batch[batch_index]);
+                    group = :mcs_loops,
+                    desc = "pass_$(pass_index).evaluate_options",
+                ),
+                name = "compute_local_clusters.pass_$(pass_index).evaluate_options",
+            ) do batch_work_position
+                work_index = work_indices[batch_work_position]
+                walkable_position = walkable_position_per_work_item[work_index]
+                candidate_index = candidate_index_per_work_item[work_index]
+                if candidate_index == chosen_candidate_index_per_walkable_block[walkable_position]
+                    delta_per_work_item[work_index] = 0.0
+                else
+                    block_index = walkable_block_indices[walkable_position]
+                    solution_candidates = solution_candidates_per_block[block_index]
+                    candidate = solution_candidates.candidates[candidate_index]
+                    delta_context = delta_context_per_worker[current_worker_id(batch_work_position, n_batch_work_items)]
+                    set_walkable_block!(
+                        delta_context;
+                        walkable_position,
+                        walkable_block_indices,
+                        block_cell_indices_per_block,
+                        affected_prev_block_indices_per_walkable_block,
+                        gene_index_per_pertinent_marker_per_walkable_block,
+                        pertinent_marker_position_per_series_per_prev_block_per_walkable_block,
+                        block_runs_per_walkable_block,
+                        fixed_per_row_per_pertinent_marker_per_walkable_block,
+                    )
+                    delta_per_work_item[work_index] = compute_delta_correlation(
+                        candidate,
+                        solution_candidates.n_points,
+                        delta_context,
+                        walkable_pertinent_marker_position_per_entry,
+                        walkable_UMIs_per_entry,
+                        first_entry_per_row_per_walkable_block[walkable_position],
+                    )
+                end
+                return nothing
+            end
         end
 
         n_changes = Threads.Atomic{Int}(0)
@@ -1514,53 +1769,87 @@ function compute_local_clusters(;
             if best_candidate_index == previous_candidate_index
                 return nothing
             end
-            chosen = candidates[best_candidate_index]
             Threads.atomic_add!(n_changes, 1)
             is_changed_per_walkable_block[walkable_position] = true
             chosen_candidate_index_per_walkable_block[walkable_position] = best_candidate_index
-            local_clusters_per_block[block_index] =
-                build_local_clusters_from_candidate(chosen, block_cell_indices_per_block[block_index])
-
-            # Populate this worker's variable + mask scratch under the chosen candidate. It is consumed right below.
-            delta_context = delta_context_per_worker[current_worker_id(walkable_position, n_walkable_blocks)]
-            delta_context.walkable_block_index = block_index
-            delta_context.block_cell_indices = block_cell_indices_per_block[block_index]
-            delta_context.affected_prev_block_indices =
-                affected_prev_block_indices_per_walkable_block[walkable_position]
-            delta_context.gene_index_per_pertinent_marker =
-                gene_index_per_pertinent_marker_per_walkable_block[walkable_position]
-            delta_context.pertinent_marker_position_per_series_per_prev_block =
-                pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position]
-            delta_context.block_runs = block_runs_per_walkable_block[walkable_position]
-            delta_context.fixed_per_block_cell_per_pertinent_marker =
-                fixed_per_block_cell_per_pertinent_marker_per_walkable_block[walkable_position]
-            populate_candidate_scratches!(
-                chosen,
-                solution_candidates.n_points,
-                delta_context,
-                UMI_per_pertinent_marker_per_block_cell_per_walkable_block[walkable_position],
-                delta_context.variable_per_block_cell_per_pertinent_marker,
-                delta_context.is_active_per_block_cell,
+            local_clusters_per_block[block_index] = build_local_clusters_from_candidate(
+                candidates[best_candidate_index],
+                block_cell_indices_per_block[block_index],
             )
-
-            # Apply the change to this block's group in each affected prev block's grouped correlations. No other
-            # walkable block changes the same group, so no lock is needed; the totals are updated after the loop.
-            fill_run_sums!(delta_context)
-            for prev_block_index in delta_context.affected_prev_block_indices
-                group_index_in_prev_block = group_index_per_block_per_prev_block[block_index, prev_block_index]
-                @assert group_index_in_prev_block > 0
-                replace_group!(
-                    grouped_per_prev_block[prev_block_index],
-                    group_index_in_prev_block;
-                    prev_block_group_sums!(
-                        delta_context.group_sums_scratch,
-                        delta_context.block_runs,
-                        prev_block_index,
-                        delta_context.pertinent_marker_position_per_series_per_prev_block[prev_block_index],
-                    )...,
-                )
-            end
             return nothing
+        end
+
+        # Apply the changes to the groups of the changed blocks in the grouped correlations of their affected prev
+        # blocks, batch by batch, since this needs their fixed values. No other walkable block changes the same
+        # group, so no lock is needed; the totals are updated after the loop.
+        for walk_positions in walk_positions_per_batch
+            changed_walkable_positions = Int[
+                walkable_position_per_walk_position[walk_position] for walk_position in walk_positions if
+                is_changed_per_walkable_block[walkable_position_per_walk_position[walk_position]]
+            ]
+            n_batch_changes = length(changed_walkable_positions)
+            parallel_loop_wo_rng(
+                1:n_batch_changes;
+                weights = view(n_block_cells_per_walkable_block, changed_walkable_positions),
+                name = "compute_local_clusters.pass_$(pass_index).apply_options",
+            ) do change_position
+                walkable_position = changed_walkable_positions[change_position]
+                block_index = walkable_block_indices[walkable_position]
+                fill_walkable_block_fixed_values!(
+                    fixed_per_row_per_pertinent_marker_per_walkable_block[walkable_position];
+                    block_cell_indices = block_cell_indices_per_block[block_index],
+                    block_runs = block_runs_per_walkable_block[walkable_position],
+                    first_entry_per_row = first_entry_per_row_per_walkable_block[walkable_position],
+                    pertinent_marker_position_per_entry = walkable_pertinent_marker_position_per_entry,
+                    UMIs_per_entry = walkable_UMIs_per_entry,
+                    total_UMIs_per_cell,
+                    n_pertinent_markers = n_pertinent_markers_per_walkable_block[walkable_position],
+                    regularization,
+                )
+
+                # Populate this worker's variable + mask scratch under the chosen candidate.
+                solution_candidates = solution_candidates_per_block[block_index]
+                chosen = solution_candidates.candidates[chosen_candidate_index_per_walkable_block[walkable_position]]
+                delta_context = delta_context_per_worker[current_worker_id(change_position, n_batch_changes)]
+                set_walkable_block!(
+                    delta_context;
+                    walkable_position,
+                    walkable_block_indices,
+                    block_cell_indices_per_block,
+                    affected_prev_block_indices_per_walkable_block,
+                    gene_index_per_pertinent_marker_per_walkable_block,
+                    pertinent_marker_position_per_series_per_prev_block_per_walkable_block,
+                    block_runs_per_walkable_block,
+                    fixed_per_row_per_pertinent_marker_per_walkable_block,
+                )
+                populate_candidate_scratches!(
+                    chosen,
+                    solution_candidates.n_points,
+                    delta_context,
+                    walkable_pertinent_marker_position_per_entry,
+                    walkable_UMIs_per_entry,
+                    first_entry_per_row_per_walkable_block[walkable_position],
+                    delta_context.variable_per_row_per_pertinent_marker,
+                    delta_context.is_active_per_row,
+                )
+
+                fill_run_sums!(delta_context)
+                for prev_block_index in delta_context.affected_prev_block_indices
+                    group_index_in_prev_block = group_index_per_block_per_prev_block[block_index, prev_block_index]
+                    @assert group_index_in_prev_block > 0
+                    replace_group!(
+                        grouped_per_prev_block[prev_block_index],
+                        group_index_in_prev_block;
+                        prev_block_group_sums!(
+                            delta_context.group_sums_scratch,
+                            delta_context.block_runs,
+                            prev_block_index,
+                            delta_context.pertinent_marker_position_per_series_per_prev_block[prev_block_index],
+                        )...,
+                    )
+                end
+                return nothing
+            end
         end
 
         fill!(is_changed_per_prev_block, false)
@@ -1593,6 +1882,46 @@ function compute_local_clusters(;
     end
 
     return local_clusters_per_block
+end
+
+# The most bytes of the fixed values of the walkable blocks of one batch of the passes of the walk.
+const WALK_BATCH_BYTES = 8 * 2^30
+
+# The most bytes of the fixed values of the walkable blocks of one batch of the passes of the walk. The tests override
+# this with `SWEEP_BYTES_OVERRIDE`.
+function max_walk_batch_bytes()::Int
+    bytes_override = SWEEP_BYTES_OVERRIDE[]
+    if bytes_override === nothing
+        return WALK_BATCH_BYTES
+    else
+        return bytes_override
+    end
+end
+
+# Set the walkable block at the `walkable_position` in a worker's `delta_context`.
+function set_walkable_block!(
+    delta_context::DeltaCorrelationContext;
+    walkable_position::Integer,
+    walkable_block_indices::AbstractVector{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
+    affected_prev_block_indices_per_walkable_block::AbstractVector{<:AbstractVector{<:Integer}},
+    gene_index_per_pertinent_marker_per_walkable_block::AbstractVector{<:AbstractVector{<:Integer}},
+    pertinent_marker_position_per_series_per_prev_block_per_walkable_block::AbstractVector{Dict{Int, Vector{Int}}},
+    block_runs_per_walkable_block::AbstractVector{BlockRuns},
+    fixed_per_row_per_pertinent_marker_per_walkable_block::AbstractVector{FixedValuesView},
+)::Nothing
+    block_index = walkable_block_indices[walkable_position]
+    delta_context.walkable_block_index = block_index
+    delta_context.block_cell_indices = block_cell_indices_per_block[block_index]
+    delta_context.affected_prev_block_indices = affected_prev_block_indices_per_walkable_block[walkable_position]
+    delta_context.gene_index_per_pertinent_marker =
+        gene_index_per_pertinent_marker_per_walkable_block[walkable_position]
+    delta_context.pertinent_marker_position_per_series_per_prev_block =
+        pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position]
+    delta_context.block_runs = block_runs_per_walkable_block[walkable_position]
+    delta_context.fixed_per_row_per_pertinent_marker =
+        fixed_per_row_per_pertinent_marker_per_walkable_block[walkable_position]
+    return nothing
 end
 
 # Collect the clusters of all the blocks into a single flat list of the candidate sharp metacells (every clustered cell
@@ -1783,26 +2112,24 @@ end
 
 # The state of the outlier detection that `eject_outliers!` keeps between its passes. The found module instances of the
 # previous round, the instances of each gene, and the buffers of each worker don't change while metacells are dissolved.
-# A worker's module instance sums are those of its last metacell, until it clears them for its next one. Each metacell
-# keeps its total UMIs. Each cell keeps the certificate of its metacell's fold test: the module instance (0 for none),
-# and the expected and actual UMIs of the instance's genes.
+# Each metacell keeps its total UMIs, and its UMIs per gene (a column of `UMIs_per_gene_per_sharp_metacell`, the first
+# columns of which are of the current metacells), each changed under the metacell's lock. Each cell keeps the
+# certificate of its metacell's fold test: the module instance (0 for none), and the expected and actual UMIs of the
+# instance's genes.
 @kwdef struct OutlierCertificatesContext
     prev_total_modules::TotalFoundModules
     chunked_gene_instances::ChunkedGeneInstances
     total_UMIs_per_sharp_metacell::Vector{UInt64}
+    UMIs_per_gene_per_sharp_metacell::Matrix{UInt32}
+    lock_per_sharp_metacell::Vector{SpinLock}
     total_found_module_index_per_cell::Vector{Int}
     expected_UMIs_per_cell::Vector{Float32}
     actual_UMIs_per_cell::Vector{UInt32}
-    UMIs_per_gene_per_worker::Vector{Vector{UInt32}}
-    touched_genes_per_worker::Vector{Vector{Int32}}
-    module_total_UMIs_per_total_found_module_per_worker::Vector{Vector{UInt32}}
-    touched_total_found_modules_per_worker::Vector{Vector{Int32}}
-    n_touched_total_found_modules_per_worker::Vector{Int}
     actual_UMIs_per_chunk_instance_per_worker::Vector{Vector{UInt32}}
 end
 
-# A context for the outlier detection of `n_sharp_metacells` metacells, none of them tested yet. A cell sums its UMIs of
-# at most `max_chunk_instances` module instances at a time.
+# A context for the outlier detection of `n_sharp_metacells` metacells, none of them tested yet, with no UMIs per gene.
+# A cell sums its UMIs of at most `max_chunk_instances` module instances at a time.
 function new_outlier_certificates_context(;
     is_found_per_module_per_block::AbstractMatrix{Bool},
     module_index_per_gene_per_block::AbstractMatrix{<:Integer},
@@ -1834,24 +2161,16 @@ function new_outlier_certificates_context(;
         max_chunk_instances,
     )
 
-    # A later pass tests some of the metacells, so it has no more workers than the first.
-    n_workers = max_worker_id(n_sharp_metacells)
+    n_workers = max_worker_id(n_cells)
     return OutlierCertificatesContext(;
         prev_total_modules,
         chunked_gene_instances,
         total_UMIs_per_sharp_metacell = zeros(UInt64, n_sharp_metacells),
+        UMIs_per_gene_per_sharp_metacell = zeros(UInt32, n_genes, n_sharp_metacells),
+        lock_per_sharp_metacell = SpinLock[SpinLock() for _ in 1:n_sharp_metacells],
         total_found_module_index_per_cell = zeros(Int, n_cells),
         expected_UMIs_per_cell = zeros(Float32, n_cells),
         actual_UMIs_per_cell = zeros(UInt32, n_cells),
-        UMIs_per_gene_per_worker = Vector{UInt32}[zeros(UInt32, n_genes) for _ in 1:n_workers],
-        touched_genes_per_worker = Vector{Int32}[Vector{Int32}(undef, n_genes) for _ in 1:n_workers],
-        module_total_UMIs_per_total_found_module_per_worker = Vector{UInt32}[
-            zeros(UInt32, n_total_found_modules) for _ in 1:n_workers
-        ],
-        touched_total_found_modules_per_worker = Vector{Int32}[
-            Vector{Int32}(undef, n_total_found_modules) for _ in 1:n_workers
-        ],
-        n_touched_total_found_modules_per_worker = zeros(Int, n_workers),
         actual_UMIs_per_chunk_instance_per_worker = Vector{UInt32}[
             zeros(UInt32, chunked_gene_instances.n_chunk_instances) for _ in 1:n_workers
         ],
@@ -1864,7 +2183,87 @@ function forget_dissolved_metacells!(
     context::OutlierCertificatesContext,
     is_dissolved_per_sharp_metacell::BitVector,
 )::Nothing
+    UMIs_per_gene_per_sharp_metacell = context.UMIs_per_gene_per_sharp_metacell
+    n_kept_sharp_metacells = 0
+    for sharp_metacell_index in eachindex(is_dissolved_per_sharp_metacell)
+        if !is_dissolved_per_sharp_metacell[sharp_metacell_index]
+            n_kept_sharp_metacells += 1
+            if n_kept_sharp_metacells < sharp_metacell_index
+                UMIs_per_gene_per_sharp_metacell[:, n_kept_sharp_metacells] .=
+                    @view UMIs_per_gene_per_sharp_metacell[:, sharp_metacell_index]
+            end
+        end
+    end
     keepat!(context.total_UMIs_per_sharp_metacell, .!is_dissolved_per_sharp_metacell)
+    return nothing
+end
+
+# Add the UMIs of a cell to the UMIs per gene of its sharp metacell, or subtract them if `is_subtracted`, under the
+# metacell's lock.
+@inline function add_cell_UMIs_to_sharp_metacell!(
+    context::OutlierCertificatesContext,
+    sharp_metacell_index::Integer,
+    gene_index_per_stored::AbstractVector{<:Integer},
+    UMIs_per_stored::AbstractVector{<:Integer};
+    is_subtracted::Bool = false,
+)::Nothing
+    add_cell_UMIs_to_metacell!(
+        context.UMIs_per_gene_per_sharp_metacell,
+        context.lock_per_sharp_metacell[sharp_metacell_index],
+        sharp_metacell_index,
+        gene_index_per_stored,
+        UMIs_per_stored;
+        is_subtracted,
+    )
+    return nothing
+end
+
+# The metacell of each cell of the `sharp_metacell_indices` of the `cells_of_sharp_metacells` (0 for other cells), and
+# these cells, in ascending order.
+function sharp_metacell_index_of_cells(;
+    cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
+    sharp_metacell_indices::AbstractVector{<:Integer},
+    n_cells::Integer,
+)::Tuple{Vector{UInt32}, Vector{UInt32}}
+    @assert length(cells_of_sharp_metacells) <= typemax(UInt32)
+    sharp_metacell_index_per_cell = zeros(UInt32, n_cells)
+    for sharp_metacell_index in sharp_metacell_indices
+        sharp_metacell_index_per_cell[cells_of_sharp_metacells[sharp_metacell_index]] .= sharp_metacell_index
+    end
+    return sharp_metacell_index_per_cell, indices_of_positive_entries(sharp_metacell_index_per_cell)
+end
+
+# Set the UMIs per gene of the `sharp_metacell_indices` in the `context` to the sums of their cells, in one sweep over
+# their cells in storage order.
+function sum_UMIs_per_gene_per_sharp_metacell!(
+    context::OutlierCertificatesContext;
+    cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
+    sharp_metacell_indices::AbstractVector{<:Integer},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
+)::Nothing
+    @assert UMIs_per_gene_per_cell isa AbstractSparseMatrixCSC
+    UMIs_per_gene_per_sharp_metacell = context.UMIs_per_gene_per_sharp_metacell
+    for sharp_metacell_index in sharp_metacell_indices
+        UMIs_per_gene_per_sharp_metacell[:, sharp_metacell_index] .= 0
+    end
+    sharp_metacell_index_per_cell, indices_of_summed_cells = sharp_metacell_index_of_cells(;
+        cells_of_sharp_metacells,
+        sharp_metacell_indices,
+        n_cells = size(UMIs_per_gene_per_cell, 2),
+    )
+    parallel_foreach_column_wo_rng(
+        UMIs_per_gene_per_cell;
+        columns = indices_of_summed_cells,
+        name = "sum_UMIs_per_gene_per_sharp_metacell",
+    ) do _, cell_index, UMIs_per_gene
+        add_cell_UMIs_to_sharp_metacell!(
+            context,
+            sharp_metacell_index_per_cell[cell_index],
+            SparseArrays.nonzeroinds(UMIs_per_gene),
+            nonzeros(UMIs_per_gene),
+        )
+        return nothing
+    end
     return nothing
 end
 
@@ -1879,33 +2278,35 @@ end
 # module instance of the metacell's block, or `min_foreign_outlier_fold` for a module instance of any other block. A
 # flagged cell's certificate is the flagging module instance that most deviates.
 #
-# A metacell's certificates depend only on its cells, so a metacell whose cells didn't change keeps its certificates
-# from an earlier call. The loop is parallel over the metacells. Each metacell sums the UMIs of each module instance
-# over its cells. Then each of its cells sums its own UMIs of the instances, one chunk of the context's
-# `chunked_gene_instances` at a time, and is tested against every instance of the chunk. A cell's certificate is the
+# The UMIs per gene of the tested metacells in the `context` must be the sums of all their cells. Each outlier, by its
+# certificate or by `is_modules_z_score_outlier_per_cell`, is subtracted from them. A metacell whose cells didn't change
+# keeps its certificates from an earlier call.
+#
+# The metacells are tested in batches whose UMIs per module instance fit in a share of the available memory. Each batch
+# sums the UMIs of each module instance of each of its metacells from their UMIs per gene. Then one sweep over the cells
+# of the batch, in storage order, has each cell sum its own UMIs of the instances, one chunk of the context's
+# `chunked_gene_instances` at a time, and test them against every instance of the chunk. A cell's certificate is the
 # instance with its largest fold. Equal folds go to the lowest instance, so the certificate doesn't depend on the
-# threads or on the order of the metacell's cells.
+# threads or on the order of the cells.
 function compute_outlier_certificates!(
     context::OutlierCertificatesContext;
     cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
     block_index_per_sharp_metacell::AbstractVector{<:Integer},
     sharp_metacell_indices::AbstractVector{<:Integer},
-    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
+    is_modules_z_score_outlier_per_cell::AbstractVector{Bool},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
     total_UMIs_per_cell::AbstractVector{<:Integer},
     min_outlier_fold::AbstractFloat,
     min_foreign_outlier_fold::AbstractFloat,
     outlier_UMIs_regularization::AbstractFloat,
     outlier_min_significant_UMIs::Integer,
 )::Nothing
-    n_tested_sharp_metacells = length(sharp_metacell_indices)
-    chunked_gene_instances = context.chunked_gene_instances
-    offset_in_chunk_per_entry = chunked_gene_instances.offset_in_chunk_per_entry
-    first_entry_per_chunk_per_gene = chunked_gene_instances.first_entry_per_chunk_per_gene
-    block_index_per_total_found_module = context.prev_total_modules.block_index_per_total_found_module
+    if isempty(sharp_metacell_indices)
+        return nothing  # UNTESTED
+    end
+    n_cells = size(UMIs_per_gene_per_cell, 2)
+    n_total_found_modules = context.chunked_gene_instances.n_instances
     total_UMIs_per_sharp_metacell = context.total_UMIs_per_sharp_metacell
-    total_found_module_index_per_cell = context.total_found_module_index_per_cell
-    expected_UMIs_per_cell = context.expected_UMIs_per_cell
-    actual_UMIs_per_cell = context.actual_UMIs_per_cell
 
     # A metacell has at least `min_cells_in_metacell` cells, so each cell has a punctuated baseline to compare against.
     for sharp_metacell_index in sharp_metacell_indices
@@ -1918,169 +2319,215 @@ function compute_outlier_certificates!(
         total_UMIs_per_sharp_metacell[sharp_metacell_index] = metacell_total_UMIs
     end
 
-    # Weight each metacell by the nonzeros of its cells' columns, so the heaviest metacells are dispatched first for
-    # load balance.
-    weight_per_tested_sharp_metacell = Vector{Int}(undef, n_tested_sharp_metacells)
-    for (tested_position, sharp_metacell_index) in enumerate(sharp_metacell_indices)
-        weight = 0
-        for cell_index in cells_of_sharp_metacells[sharp_metacell_index]
-            weight += length(nzrange(UMIs_per_gene_per_cell, cell_index))
-        end
-        weight_per_tested_sharp_metacell[tested_position] = weight
+    n_batch_sharp_metacells =
+        clamp(fld(max_sweep_bytes(), 4 * max(n_total_found_modules, 1)), 1, length(sharp_metacell_indices))
+    module_total_UMIs_per_total_found_module_per_batch_sharp_metacell =
+        Matrix{UInt32}(undef, n_total_found_modules, n_batch_sharp_metacells)
+
+    n_tested_sharp_metacells = length(sharp_metacell_indices)
+    for first_position in 1:n_batch_sharp_metacells:n_tested_sharp_metacells
+        batch_sharp_metacell_indices = view(
+            sharp_metacell_indices,
+            first_position:min(first_position + n_batch_sharp_metacells - 1, n_tested_sharp_metacells),
+        )
+        sum_module_total_UMIs_per_batch_sharp_metacell!(
+            module_total_UMIs_per_total_found_module_per_batch_sharp_metacell,
+            context;
+            batch_sharp_metacell_indices,
+        )
+        test_batch_cells!(
+            context;
+            module_total_UMIs_per_total_found_module_per_batch_sharp_metacell,
+            cells_of_sharp_metacells,
+            block_index_per_sharp_metacell,
+            batch_sharp_metacell_indices,
+            is_modules_z_score_outlier_per_cell,
+            UMIs_per_gene_per_cell,
+            total_UMIs_per_cell,
+            min_outlier_fold,
+            min_foreign_outlier_fold,
+            outlier_UMIs_regularization,
+            outlier_min_significant_UMIs,
+            n_cells,
+        )
     end
 
-    gene_index_per_stored = rowvals(UMIs_per_gene_per_cell)
-    UMIs_per_stored = nonzeros(UMIs_per_gene_per_cell)
+    return nothing
+end
 
-    UMIs_per_gene_per_worker = context.UMIs_per_gene_per_worker
-    touched_genes_per_worker = context.touched_genes_per_worker
-    module_total_UMIs_per_total_found_module_per_worker = context.module_total_UMIs_per_total_found_module_per_worker
-    touched_total_found_modules_per_worker = context.touched_total_found_modules_per_worker
-    n_touched_total_found_modules_per_worker = context.n_touched_total_found_modules_per_worker
+# Sum the UMIs of each module instance of each metacell of a batch, from its UMIs per gene, into its column of
+# `module_total_UMIs_per_total_found_module_per_batch_sharp_metacell`. A module is at most 20% of a cell's UMIs, so its
+# sum over a metacell fits `UInt32`. An unsigned sum that wraps becomes smaller, which is checked for each addition.
+# Such a sum saturates, so it never returns to zero.
+function sum_module_total_UMIs_per_batch_sharp_metacell!(
+    module_total_UMIs_per_total_found_module_per_batch_sharp_metacell::AbstractMatrix{UInt32},
+    context::OutlierCertificatesContext;
+    batch_sharp_metacell_indices::AbstractVector{<:Integer},
+)::Nothing
+    chunked_gene_instances = context.chunked_gene_instances
+    offset_in_chunk_per_entry = chunked_gene_instances.offset_in_chunk_per_entry
+    first_entry_per_chunk_per_gene = chunked_gene_instances.first_entry_per_chunk_per_gene
+    UMIs_per_gene_per_sharp_metacell = context.UMIs_per_gene_per_sharp_metacell
+    n_genes = size(UMIs_per_gene_per_sharp_metacell, 1)
+    n_batch_sharp_metacells = length(batch_sharp_metacell_indices)
+
+    parallel_loop_wo_rng(
+        1:n_batch_sharp_metacells;
+        name = "sum_module_total_UMIs_per_batch_sharp_metacell",
+    ) do batch_position
+        sharp_metacell_index = batch_sharp_metacell_indices[batch_position]
+        module_total_UMIs_per_total_found_module =
+            view(module_total_UMIs_per_total_found_module_per_batch_sharp_metacell, :, batch_position)
+        fill!(module_total_UMIs_per_total_found_module, 0)
+        did_overflow = false
+        @inbounds for gene_index in 1:n_genes
+            gene_UMIs = UMIs_per_gene_per_sharp_metacell[gene_index, sharp_metacell_index]
+            if gene_UMIs > 0
+                for chunk_index in 1:(chunked_gene_instances.n_chunks)
+                    instance_before_chunk = first(chunk_instances(chunked_gene_instances, chunk_index)) - 1
+                    first_entry = first_entry_per_chunk_per_gene[chunk_index, gene_index]
+                    last_entry = first_entry_per_chunk_per_gene[chunk_index + 1, gene_index] - 1
+                    for entry_position in first_entry:last_entry
+                        total_found_module_index = instance_before_chunk + offset_in_chunk_per_entry[entry_position] + 1
+                        module_total_UMIs = module_total_UMIs_per_total_found_module[total_found_module_index]
+                        new_module_total_UMIs = module_total_UMIs + gene_UMIs
+                        is_overflow = new_module_total_UMIs < module_total_UMIs
+                        did_overflow |= is_overflow
+                        module_total_UMIs_per_total_found_module[total_found_module_index] =
+                            ifelse(is_overflow, typemax(UInt32), new_module_total_UMIs)
+                    end
+                end
+            end
+        end
+        if did_overflow
+            error("the UMIs of a found module overflow UInt32\nin the sharp metacell: $(sharp_metacell_index)")
+        end
+        return nothing
+    end
+
+    return nothing
+end
+
+# Test each cell of the metacells of a batch, in one sweep over them in storage order, against the module instance UMIs
+# of its metacell (see `compute_outlier_certificates!`). Subtract each outlier from its metacell's UMIs per gene.
+function test_batch_cells!(
+    context::OutlierCertificatesContext;
+    module_total_UMIs_per_total_found_module_per_batch_sharp_metacell::AbstractMatrix{UInt32},
+    cells_of_sharp_metacells::AbstractVector{<:AbstractVector{<:Integer}},
+    block_index_per_sharp_metacell::AbstractVector{<:Integer},
+    batch_sharp_metacell_indices::AbstractVector{<:Integer},
+    is_modules_z_score_outlier_per_cell::AbstractVector{Bool},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
+    total_UMIs_per_cell::AbstractVector{<:Integer},
+    min_outlier_fold::AbstractFloat,
+    min_foreign_outlier_fold::AbstractFloat,
+    outlier_UMIs_regularization::AbstractFloat,
+    outlier_min_significant_UMIs::Integer,
+    n_cells::Integer,
+)::Nothing
+    @assert UMIs_per_gene_per_cell isa AbstractSparseMatrixCSC
+    chunked_gene_instances = context.chunked_gene_instances
+    block_index_per_total_found_module = context.prev_total_modules.block_index_per_total_found_module
+    total_UMIs_per_sharp_metacell = context.total_UMIs_per_sharp_metacell
+    total_found_module_index_per_cell = context.total_found_module_index_per_cell
+    expected_UMIs_per_cell = context.expected_UMIs_per_cell
+    actual_UMIs_per_cell = context.actual_UMIs_per_cell
     actual_UMIs_per_chunk_instance_per_worker = context.actual_UMIs_per_chunk_instance_per_worker
 
     regularization = Float64(outlier_UMIs_regularization)
     native_min_fold_ratio = exp2(Float64(min_outlier_fold))
     foreign_min_fold_ratio = exp2(Float64(min_foreign_outlier_fold))
 
-    parallel_loop_wo_rng(
-        1:n_tested_sharp_metacells;
-        name = "compute_outlier_certificates",
-        weights = weight_per_tested_sharp_metacell,
-        progress = DebugProgress(
-            sum(weight_per_tested_sharp_metacell; init = 0);
-            group = :mcs_loops,
-            desc = "outlier_certificates",
-        ),
-    ) do tested_position
-        worker_id = current_worker_id(tested_position, n_tested_sharp_metacells)
-        sharp_metacell_index = sharp_metacell_indices[tested_position]
-        UMIs_per_gene = UMIs_per_gene_per_worker[worker_id]
-        touched_genes = touched_genes_per_worker[worker_id]
-        module_total_UMIs_per_total_found_module = module_total_UMIs_per_total_found_module_per_worker[worker_id]
-        touched_total_found_modules = touched_total_found_modules_per_worker[worker_id]
-        actual_UMIs_per_chunk_instance = actual_UMIs_per_chunk_instance_per_worker[worker_id]
+    batch_position_per_cell = zeros(UInt32, n_cells)
+    for (batch_position, sharp_metacell_index) in enumerate(batch_sharp_metacell_indices)
+        batch_position_per_cell[cells_of_sharp_metacells[sharp_metacell_index]] .= batch_position
+    end
+    indices_of_batch_cells = indices_of_positive_entries(batch_position_per_cell)
+    n_batch_cells = length(indices_of_batch_cells)
 
-        cell_indices = cells_of_sharp_metacells[sharp_metacell_index]
-        metacell_total_UMIs = total_UMIs_per_sharp_metacell[sharp_metacell_index]
+    parallel_foreach_column_wo_rng(
+        UMIs_per_gene_per_cell;
+        columns = indices_of_batch_cells,
+        name = "compute_outlier_certificates",
+        progress = DebugProgress(n_batch_cells; group = :mcs_loops, desc = "outlier_certificates"),
+        progress_chunk = 100,
+    ) do position, cell_index, UMIs_per_gene
+        worker_id = current_worker_id(position, n_batch_cells)
+        actual_UMIs_per_chunk_instance = actual_UMIs_per_chunk_instance_per_worker[worker_id]
+        batch_position = batch_position_per_cell[cell_index]
+        sharp_metacell_index = batch_sharp_metacell_indices[batch_position]
+        @views module_total_UMIs_per_total_found_module =
+            module_total_UMIs_per_total_found_module_per_batch_sharp_metacell[:, batch_position]
         metacell_block_index = block_index_per_sharp_metacell[sharp_metacell_index]
 
-        # Clear the module instances of this worker's previous metacell.
-        @inbounds for touched_position in 1:n_touched_total_found_modules_per_worker[worker_id]
-            module_total_UMIs_per_total_found_module[touched_total_found_modules[touched_position]] = 0
-        end
+        cell_total_UMIs = total_UMIs_per_cell[cell_index]
+        punctuated_total_UMIs = total_UMIs_per_sharp_metacell[sharp_metacell_index] - cell_total_UMIs
+        @assert punctuated_total_UMIs > 0
+        cell_fraction_of_punctuated = cell_total_UMIs / punctuated_total_UMIs
 
-        # Sum each gene's UMIs over the metacell's cells, recording each gene once. Stored zeros are skipped, so a
-        # recorded gene's sum is never zero.
-        n_touched_genes = 0
-        @inbounds for cell_index in cell_indices
-            for stored_index in nzrange(UMIs_per_gene_per_cell, cell_index)
-                stored_UMIs = UMIs_per_stored[stored_index]
-                if stored_UMIs > 0
-                    gene_index = gene_index_per_stored[stored_index]
-                    if UMIs_per_gene[gene_index] == 0
-                        n_touched_genes += 1
-                        touched_genes[n_touched_genes] = gene_index
-                    end
-                    UMIs_per_gene[gene_index] += stored_UMIs
-                end
-            end
-        end
+        cell_gene_index_per_stored = SparseArrays.nonzeroinds(UMIs_per_gene)
+        cell_UMIs_per_stored = nonzeros(UMIs_per_gene)
 
-        # Sum each module instance's UMIs over the metacell's cells, recording each instance once. A module is at most
-        # 20% of a cell's UMIs, so its sum over a metacell fits `UInt32`. An unsigned sum that wraps becomes smaller,
-        # which is checked for each addition. Such a sum saturates, so it never returns to zero.
-        n_touched_total_found_modules = 0
-        did_overflow = false
-        @inbounds for touched_gene_position in 1:n_touched_genes
-            gene_index = touched_genes[touched_gene_position]
-            gene_UMIs = UMIs_per_gene[gene_index]
-            UMIs_per_gene[gene_index] = 0
-            for chunk_index in 1:(chunked_gene_instances.n_chunks)
-                instance_before_chunk = first(chunk_instances(chunked_gene_instances, chunk_index)) - 1
-                first_entry = first_entry_per_chunk_per_gene[chunk_index, gene_index]
-                last_entry = first_entry_per_chunk_per_gene[chunk_index + 1, gene_index] - 1
-                for entry_position in first_entry:last_entry
-                    total_found_module_index = instance_before_chunk + offset_in_chunk_per_entry[entry_position] + 1
-                    module_total_UMIs = module_total_UMIs_per_total_found_module[total_found_module_index]
-                    if module_total_UMIs == 0
-                        n_touched_total_found_modules += 1
-                        touched_total_found_modules[n_touched_total_found_modules] = total_found_module_index
-                    end
-                    new_module_total_UMIs = module_total_UMIs + gene_UMIs
-                    is_overflow = new_module_total_UMIs < module_total_UMIs
-                    did_overflow |= is_overflow
-                    module_total_UMIs_per_total_found_module[total_found_module_index] =
-                        ifelse(is_overflow, typemax(UInt32), new_module_total_UMIs)
-                end
-            end
-        end
-        n_touched_total_found_modules_per_worker[worker_id] = n_touched_total_found_modules
-        if did_overflow
-            error("the UMIs of a found module overflow UInt32\nin the sharp metacell: $(sharp_metacell_index)")
-        end
+        certificate_total_found_module_index = 0
+        certificate_fold = 0.0
+        certificate_expected_UMIs = 0.0f0
+        certificate_actual_UMIs = UInt32(0)
 
-        @inbounds for cell_index in cell_indices
-            cell_total_UMIs = total_UMIs_per_cell[cell_index]
-            punctuated_total_UMIs = metacell_total_UMIs - cell_total_UMIs
-            @assert punctuated_total_UMIs > 0
-            cell_fraction_of_punctuated = cell_total_UMIs / punctuated_total_UMIs
+        @inbounds for chunk_index in 1:(chunked_gene_instances.n_chunks)
+            add_chunk_instance_UMIs!(
+                actual_UMIs_per_chunk_instance,
+                chunked_gene_instances;
+                chunk_index,
+                gene_index_per_stored = cell_gene_index_per_stored,
+                UMIs_per_stored = cell_UMIs_per_stored,
+            )
 
-            cell_stored_range = nzrange(UMIs_per_gene_per_cell, cell_index)
-            cell_gene_index_per_stored = view(gene_index_per_stored, cell_stored_range)
-            cell_UMIs_per_stored = view(UMIs_per_stored, cell_stored_range)
-
-            certificate_total_found_module_index = 0
-            certificate_fold = 0.0
-            certificate_expected_UMIs = 0.0f0
-            certificate_actual_UMIs = UInt32(0)
-
-            for chunk_index in 1:(chunked_gene_instances.n_chunks)
-                add_chunk_instance_UMIs!(
-                    actual_UMIs_per_chunk_instance,
-                    chunked_gene_instances;
-                    chunk_index,
-                    gene_index_per_stored = cell_gene_index_per_stored,
-                    UMIs_per_stored = cell_UMIs_per_stored,
+            # Punctuated fold (in either direction) per instance of the chunk, including the ones the cell has no UMIs
+            # of.
+            total_found_module_indices = chunk_instances(chunked_gene_instances, chunk_index)
+            instance_before_chunk = first(total_found_module_indices) - 1
+            for total_found_module_index in total_found_module_indices
+                chunk_position = total_found_module_index - instance_before_chunk
+                actual_UMIs = actual_UMIs_per_chunk_instance[chunk_position]
+                actual_UMIs_per_chunk_instance[chunk_position] = 0
+                punctuated_module_UMIs =
+                    module_total_UMIs_per_total_found_module[total_found_module_index] - actual_UMIs
+                expected_UMIs = punctuated_module_UMIs * cell_fraction_of_punctuated
+                min_fold_ratio = ifelse(
+                    metacell_block_index == block_index_per_total_found_module[total_found_module_index],
+                    native_min_fold_ratio,
+                    foreign_min_fold_ratio,
                 )
-
-                # Punctuated fold (in either direction) per instance of the chunk, including the ones the cell has no
-                # UMIs of.
-                total_found_module_indices = chunk_instances(chunked_gene_instances, chunk_index)
-                instance_before_chunk = first(total_found_module_indices) - 1
-                for total_found_module_index in total_found_module_indices
-                    chunk_position = total_found_module_index - instance_before_chunk
-                    actual_UMIs = actual_UMIs_per_chunk_instance[chunk_position]
-                    actual_UMIs_per_chunk_instance[chunk_position] = 0
-                    punctuated_module_UMIs =
-                        module_total_UMIs_per_total_found_module[total_found_module_index] - actual_UMIs
-                    expected_UMIs = punctuated_module_UMIs * cell_fraction_of_punctuated
-                    min_fold_ratio = ifelse(
-                        metacell_block_index == block_index_per_total_found_module[total_found_module_index],
-                        native_min_fold_ratio,
-                        foreign_min_fold_ratio,
-                    )
-                    if is_outlier_fold(
-                        actual_UMIs,
-                        expected_UMIs,
-                        min_fold_ratio,
-                        regularization,
-                        outlier_min_significant_UMIs,
-                    )
-                        fold = outlier_fold(; actual_UMIs, expected_UMIs, outlier_UMIs_regularization = regularization)
-                        if fold > certificate_fold
-                            certificate_total_found_module_index = total_found_module_index
-                            certificate_fold = fold
-                            certificate_expected_UMIs = Float32(expected_UMIs)
-                            certificate_actual_UMIs = actual_UMIs
-                        end
+                if is_outlier_fold(
+                    actual_UMIs,
+                    expected_UMIs,
+                    min_fold_ratio,
+                    regularization,
+                    outlier_min_significant_UMIs,
+                )
+                    fold = outlier_fold(; actual_UMIs, expected_UMIs, outlier_UMIs_regularization = regularization)
+                    if fold > certificate_fold
+                        certificate_total_found_module_index = total_found_module_index
+                        certificate_fold = fold
+                        certificate_expected_UMIs = Float32(expected_UMIs)
+                        certificate_actual_UMIs = actual_UMIs
                     end
                 end
             end
+        end
 
-            total_found_module_index_per_cell[cell_index] = certificate_total_found_module_index
-            expected_UMIs_per_cell[cell_index] = certificate_expected_UMIs
-            actual_UMIs_per_cell[cell_index] = certificate_actual_UMIs
+        total_found_module_index_per_cell[cell_index] = certificate_total_found_module_index
+        expected_UMIs_per_cell[cell_index] = certificate_expected_UMIs
+        actual_UMIs_per_cell[cell_index] = certificate_actual_UMIs
+
+        if certificate_total_found_module_index > 0 || is_modules_z_score_outlier_per_cell[cell_index]
+            add_cell_UMIs_to_sharp_metacell!(
+                context,
+                sharp_metacell_index,
+                cell_gene_index_per_stored,
+                cell_UMIs_per_stored;
+                is_subtracted = true,
+            )
         end
         return nothing
     end
@@ -2182,8 +2629,8 @@ end
 # nearest surviving metacell of its block (or are left with no metacell if none survives), and the outliers are detected
 # again - so a cell relocated into a metacell it does not fit is caught. This repeats until no metacell is dissolved.
 # Mutates `cells_of_sharp_metacells` (and the
-# parallel `block_index_per_sharp_metacell`) into the final metacells, and returns the certificates of the cells ejected
-# from them.
+# parallel `block_index_per_sharp_metacell`) into the final metacells. Returns the certificates of the cells ejected
+# from them, and the UMIs per gene per final metacell.
 function eject_outliers!(;
     cells_of_sharp_metacells::Vector{Vector{Int}},
     block_index_per_sharp_metacell::Vector{Int},
@@ -2193,46 +2640,35 @@ function eject_outliers!(;
     outlier_UMIs_regularization::AbstractFloat,
     outlier_min_significant_UMIs::Integer,
     max_modules_z_score::AbstractFloat,
-    block_index_per_cell::AbstractVector{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
+    block_position_per_cell::AbstractVector{<:Integer},
+    z_score_per_found_module_per_block_cell_per_block::AbstractVector{<:AbstractMatrix{<:AbstractFloat}},
     is_found_per_module_per_block::AbstractMatrix{Bool},
-    module_index_per_gene_per_block::AbstractMatrix{<:Integer},
-    mean_linear_fraction_in_environment_cells_per_module_per_block::AbstractMatrix{<:AbstractFloat},
-    std_linear_fraction_in_environment_cells_per_module_per_block::AbstractMatrix{<:AbstractFloat},
-    std_fraction_regularization_per_block::AbstractVector{<:AbstractFloat},
-    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
+    scoring::FoundModulesScoring,
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
     total_UMIs_per_cell::AbstractVector{<:Integer},
     name_per_block::AbstractVector{<:AbstractString},
     name_per_module::AbstractVector{<:AbstractString},
     n_cells::Integer,
     n_genes::Integer,
-    n_modules::Integer,
     n_blocks::Integer,
-)::OutlierCertificates
-    # The cells don't change their block while their metacells are dissolved, so their z-scores are computed once.
-    block_cell_indices_per_block, block_position_per_cell, z_score_per_found_module_per_block_cell_per_block =
-        compute_z_score_per_found_module_per_block_cell_per_block(;
-            block_index_per_cell,
-            is_found_per_module_per_block,
-            module_index_per_gene_per_block,
-            mean_linear_fraction_in_environment_cells_per_module_per_block,
-            std_linear_fraction_in_environment_cells_per_module_per_block,
-            std_fraction_regularization_per_block,
-            UMIs_per_gene_per_cell,
-            total_UMIs_per_cell,
-            n_cells,
-            n_genes,
-            n_modules,
-            n_blocks,
-        )
-
+)::Tuple{OutlierCertificates, AbstractMatrix{UInt32}}
     outlier_certificates_context = new_outlier_certificates_context(;
         is_found_per_module_per_block,
-        module_index_per_gene_per_block,
+        module_index_per_gene_per_block = scoring.module_index_per_gene_per_block,
         name_per_block,
         name_per_module,
         n_sharp_metacells = length(cells_of_sharp_metacells),
         n_cells,
         n_genes,
+    )
+
+    # The first pass tests all the metacells, so it sums the UMIs per gene of all of them.
+    sum_UMIs_per_gene_per_sharp_metacell!(
+        outlier_certificates_context;
+        cells_of_sharp_metacells,
+        sharp_metacell_indices = 1:length(cells_of_sharp_metacells),
+        UMIs_per_gene_per_cell,
     )
 
     # The first pass tests all the metacells. Dissolving changes only the metacells of the blocks with a dissolved
@@ -2252,6 +2688,7 @@ function eject_outliers!(;
             cells_of_sharp_metacells,
             block_index_per_sharp_metacell,
             sharp_metacell_indices = tested_sharp_metacell_indices,
+            is_modules_z_score_outlier_per_cell,
             UMIs_per_gene_per_cell,
             total_UMIs_per_cell,
             min_outlier_fold,
@@ -2286,7 +2723,8 @@ function eject_outliers!(;
                 "Ejected outlier cells: $(n_ejected_cells)" *
                 " Remaining metacells: $(length(cells_of_sharp_metacells))"
             ) _group = :mcs_results
-            return outlier_certificates
+            return outlier_certificates,
+            view(outlier_certificates_context.UMIs_per_gene_per_sharp_metacell, :, 1:length(cells_of_sharp_metacells))
         end
 
         has_dissolved_per_block = falses(n_blocks)  # UNTESTED
@@ -2304,89 +2742,77 @@ function eject_outliers!(;
         )
         tested_sharp_metacell_indices =  # UNTESTED
             findall(block_index -> has_dissolved_per_block[block_index], block_index_per_sharp_metacell)  # UNTESTED
+
+        # The outliers of the tested metacells were subtracted, and some of them gained cells.
+        sum_UMIs_per_gene_per_sharp_metacell!(  # UNTESTED
+            outlier_certificates_context;
+            cells_of_sharp_metacells,
+            sharp_metacell_indices = tested_sharp_metacell_indices,
+            UMIs_per_gene_per_cell,
+        )
     end
 end
 
-# The cells of each block (in ascending order), the position of each cell among its block's cells (0 for cells with no
-# block), and the z-scores of the found modules of each block, of the cells of the block.
-function compute_z_score_per_found_module_per_block_cell_per_block(;
+# The position of each cell among its block's cells (0 for cells with no block), and the z-scores and the UMIs of the
+# found modules of each block, of the cells of the block (in the order of `block_cell_indices_per_block`). This is one
+# sweep over the cells, in storage order.
+function compute_z_score_and_module_UMIs_per_found_module_per_block_cell_per_block(;
+    scoring::FoundModulesScoring,
     block_index_per_cell::AbstractVector{<:Integer},
-    is_found_per_module_per_block::AbstractMatrix{Bool},
-    module_index_per_gene_per_block::AbstractMatrix{<:Integer},
-    mean_linear_fraction_in_environment_cells_per_module_per_block::AbstractMatrix{<:AbstractFloat},
-    std_linear_fraction_in_environment_cells_per_module_per_block::AbstractMatrix{<:AbstractFloat},
-    std_fraction_regularization_per_block::AbstractVector{<:AbstractFloat},
-    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
     total_UMIs_per_cell::AbstractVector{<:Integer},
-    n_cells::Integer,
-    n_genes::Integer,
-    n_modules::Integer,
-    n_blocks::Integer,
-)::Tuple{Vector{Vector{UInt32}}, Vector{Int}, Vector{Matrix{Float32}}}
-    block_cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
+)::Tuple{Vector{Int}, Vector{Matrix{Float32}}, Vector{Matrix{UInt32}}}
+    @assert UMIs_per_gene_per_cell isa AbstractSparseMatrixCSC
+    n_cells = length(block_index_per_cell)
     block_position_per_cell = zeros(Int, n_cells)
     for block_cell_indices in block_cell_indices_per_block
         for (block_cell_position, cell_index) in enumerate(block_cell_indices)
             block_position_per_cell[cell_index] = block_cell_position
         end
     end
-    n_block_cells_per_block = length.(block_cell_indices_per_block)
 
+    n_found_modules_per_block = length.(scoring.found_module_indices_per_block)
+    n_cells_per_block = length.(block_cell_indices_per_block)
     z_score_per_found_module_per_block_cell_per_block = Matrix{Float32}[
-        Matrix{Float32}(
-            undef,
-            count(view(is_found_per_module_per_block, :, block_index)),
-            n_block_cells_per_block[block_index],
-        ) for block_index in 1:n_blocks
+        Matrix{Float32}(undef, n_found_modules, n_block_cells) for
+        (n_found_modules, n_block_cells) in zip(n_found_modules_per_block, n_cells_per_block)
+    ]
+    module_UMIs_per_found_module_per_block_cell_per_block = Matrix{UInt32}[
+        Matrix{UInt32}(undef, n_found_modules, n_block_cells) for
+        (n_found_modules, n_block_cells) in zip(n_found_modules_per_block, n_cells_per_block)
     ]
 
-    n_workers = max_worker_id(n_blocks)
-    max_n_block_modules = maximum(sum(is_found_per_module_per_block; dims = 1); init = 0)
-    max_n_block_cells = maximum(n_block_cells_per_block; init = 0)
-    is_found_per_module_per_worker = BitVector[BitVector(undef, n_modules) for _ in 1:n_workers]
-    module_UMIs_per_max_module_per_max_block_cell_per_worker =
-        Matrix{UInt32}[Matrix{UInt32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
-    found_position_per_gene_per_worker = Vector{Int}[Vector{Int}(undef, n_genes) for _ in 1:n_workers]
-
-    parallel_loop_wo_rng(
-        1:n_blocks;
-        weights = n_block_cells_per_block,
-        name = "z_score_per_found_module_per_block_cell_per_block",
+    indices_of_swept_cells = indices_of_positive_entries(block_index_per_cell)
+    n_swept_cells = length(indices_of_swept_cells)
+    parallel_foreach_column_wo_rng(
+        UMIs_per_gene_per_cell;
+        columns = indices_of_swept_cells,
+        name = "z_score_and_module_UMIs_per_found_module_per_block_cell_per_block",
         progress = DebugProgress(
-            sum(n_block_cells_per_block);
+            n_swept_cells;
             group = :mcs_loops,
-            desc = "z_score_per_found_module_per_block_cell_per_block",
+            desc = "z_score_and_module_UMIs_per_found_module_per_block_cell_per_block",
         ),
-    ) do block_index
-        if n_block_cells_per_block[block_index] > 0
-            worker_id = current_worker_id(block_index, n_blocks)
-            z_score_per_found_module_per_block_cell = z_score_per_found_module_per_block_cell_per_block[block_index]
-            @views module_UMIs_per_found_module_per_block_cell =
-                module_UMIs_per_max_module_per_max_block_cell_per_worker[worker_id][
-                    1:size(z_score_per_found_module_per_block_cell, 1),
-                    1:size(z_score_per_found_module_per_block_cell, 2),
-                ]
-            setup_z_score_per_found_module_per_region_cell!(;
-                z_score_per_found_module_per_region_cell = z_score_per_found_module_per_block_cell,
-                module_UMIs_per_found_module_per_region_cell = module_UMIs_per_found_module_per_block_cell,
-                is_found_per_module = is_found_per_module_per_worker[worker_id],
-                found_position_per_gene = found_position_per_gene_per_worker[worker_id],
-                block_index,
-                indices_of_region_cells = block_cell_indices_per_block[block_index],
-                is_found_per_module_per_block,
-                module_index_per_gene_per_block,
-                mean_linear_fraction_in_environment_cells_per_module_per_block,
-                std_linear_fraction_in_environment_cells_per_module_per_block,
-                std_fraction_regularization_per_block,
-                UMIs_per_gene_per_cell,
-                total_UMIs_per_cell,
-                n_genes,
-            )
-        end
+        progress_chunk = 100,
+    ) do _, cell_index, UMIs_per_gene
+        block_index = block_index_per_cell[cell_index]
+        block_cell_position = block_position_per_cell[cell_index]
+        @views compute_cell_z_score_per_found_module!(
+            z_score_per_found_module_per_block_cell_per_block[block_index][:, block_cell_position],
+            module_UMIs_per_found_module_per_block_cell_per_block[block_index][:, block_cell_position],
+            scoring;
+            block_index,
+            gene_index_per_stored = SparseArrays.nonzeroinds(UMIs_per_gene),
+            UMIs_per_stored = nonzeros(UMIs_per_gene),
+            total_UMIs = total_UMIs_per_cell[cell_index],
+        )
         return nothing
     end
 
-    return block_cell_indices_per_block, block_position_per_cell, z_score_per_found_module_per_block_cell_per_block
+    return block_position_per_cell,
+    z_score_per_found_module_per_block_cell_per_block,
+    module_UMIs_per_found_module_per_block_cell_per_block
 end
 
 # The cells whose punctuated modules z score in their sharp metacell (see
@@ -2598,14 +3024,98 @@ function relocate_dissolved_metacell_cells!(;
     return nothing
 end
 
+# New vectors of the position of the gene of each of `n_entries` entries among the pertinent markers of the cell's
+# block, and of its UMIs. Their entries are undefined until written.
+function new_entries_vectors(n_entries::Integer, ::Type{T})::Tuple{Vector{UInt16}, Vector{T}} where {T <: Integer}
+    return (Vector{UInt16}(undef, n_entries), Vector{T}(undef, n_entries))
+end
+
+# Fill the fixed values of the cell at the `row` of a block, `log2(marker_UMIs / cell_total + reg)` per pertinent
+# marker, from the cell's `entries` of the UMIs of its pertinent markers.
+@inline function fill_cell_fixed_values!(
+    fixed_per_row_per_pertinent_marker::AbstractMatrix{Float32},
+    row::Integer;
+    cell_total::Integer,
+    entries::AbstractUnitRange{<:Integer},
+    pertinent_marker_position_per_entry::AbstractVector{<:Integer},
+    UMIs_per_entry::AbstractVector{<:Integer},
+    n_pertinent_markers::Integer,
+    regularization::Float32,
+)::Nothing
+    fixed_of_no_UMIs = Float32(regularized_log_fraction(0, cell_total, regularization))
+    @inbounds for pertinent_marker_position in 1:n_pertinent_markers
+        fixed_per_row_per_pertinent_marker[row, pertinent_marker_position] = fixed_of_no_UMIs
+    end
+    @inbounds for entry_index in entries
+        fixed_per_row_per_pertinent_marker[row, Int(pertinent_marker_position_per_entry[entry_index])] =
+            regularized_log_fraction(Int(UMIs_per_entry[entry_index]), cell_total, regularization)
+    end
+    return nothing
+end
+
+# Fill the fixed values of the cells of a walkable block, in the order of their rows, from their walkable entries.
+function fill_walkable_block_fixed_values!(
+    fixed_per_row_per_pertinent_marker::AbstractMatrix{Float32};
+    block_cell_indices::AbstractVector{<:Integer},
+    block_runs::BlockRuns,
+    first_entry_per_row::AbstractVector{<:Integer},
+    pertinent_marker_position_per_entry::AbstractVector{<:Integer},
+    UMIs_per_entry::AbstractVector{<:Integer},
+    total_UMIs_per_cell::AbstractVector{<:Integer},
+    n_pertinent_markers::Integer,
+    regularization::Float32,
+)::Nothing
+    for (row, block_cell_position) in enumerate(block_runs.block_cell_position_per_row)
+        fill_cell_fixed_values!(
+            fixed_per_row_per_pertinent_marker,
+            row;
+            cell_total = Int(total_UMIs_per_cell[block_cell_indices[block_cell_position]]),
+            entries = first_entry_per_row[row]:(first_entry_per_row[row + 1] - 1),
+            pertinent_marker_position_per_entry,
+            UMIs_per_entry,
+            n_pertinent_markers,
+            regularization,
+        )
+    end
+    return nothing
+end
+
+# The prev block holding most of the cells of a block with these `block_runs` (the first of these), or 0 if none of its
+# cells has a prev block.
+function main_prev_block_index(
+    block_runs::BlockRuns,
+    block_cell_indices::AbstractVector{<:Integer},
+    prev_block_index_per_cell::AbstractVector{<:Integer},
+)::Int
+    main_prev_block = 0
+    max_n_run_cells = 0
+    first_run_cell_per_run = block_runs.first_run_cell_per_run
+    for run_index in 1:(length(first_run_cell_per_run) - 1)
+        n_run_cells = first_run_cell_per_run[run_index + 1] - first_run_cell_per_run[run_index]
+        if n_run_cells > max_n_run_cells
+            max_n_run_cells = n_run_cells
+            block_cell_position = block_runs.block_cell_position_per_row[first_run_cell_per_run[run_index]]
+            main_prev_block = Int(prev_block_index_per_cell[block_cell_indices[block_cell_position]])
+        end
+    end
+    return main_prev_block
+end
+
 # Fill the baseline grouped correlations of each prev block. A prev block has one group per block whose cells are in its
 # neighborhood, in block order, and a group's points are these cells, in the block's cell order. Each block's values are
 # computed once per (cell, pertinent marker) and fill all the block's groups. The fixed side is the cell's
 # `log2(marker_UMIs / total_UMIs + reg)`. The variable side is the punctuated baseline metacell's
 # `log2((baseline_metacell_marker_UMIs - cell_marker_UMIs) / (baseline_metacell_total - cell_total) + reg)`, and the
 # cell is inactive when it has no baseline metacell or the punctuated total isn't positive. The baseline metacells
-# encode Phase 1's choice of K per block. Returns the fixed values of each walkable block (its cells by its pertinent
-# markers), which the later replacements of its groups read. The other blocks' values are scratch.
+# encode Phase 1's choice of K per block.
+#
+# One sweep over the cells of the filled blocks, in storage order, keeps the UMIs of each cell's pertinent markers in
+# the all entries vectors, and adds them to the sums of its baseline metacell. Then each block fills its groups from its
+# cells' entries, and the cells of each walkable block copy theirs to the walkable entries vectors: the blocks in the
+# order of their `walkable_position_per_walk_position`, and the cells of each in its cell order.
+#
+# Returns the first entry of each cell of each walkable block in the walkable entries (and one past the last entry of
+# its last cell), and their vectors of the pertinent marker positions and of the UMIs.
 function fill_grouped_correlations!(;
     grouped_per_prev_block::AbstractVector{GroupedSeriesCorrelations},
     group_index_per_block_per_prev_block::AbstractMatrix{<:Integer},
@@ -2614,17 +3124,19 @@ function fill_grouped_correlations!(;
     is_in_prev_neighborhood_per_other_prev_block_per_prev_block::Union{AbstractMatrix{Bool}, BitMatrix},
     pertinent_neighborhood_marker_gene_indices_per_prev_block::AbstractVector{<:AbstractVector{<:Integer}},
     walkable_block_indices::AbstractVector{<:Integer},
+    walkable_position_per_walk_position::AbstractVector{<:Integer},
     gene_index_per_pertinent_marker_per_walkable_block::AbstractVector{<:AbstractVector{<:Integer}},
     pertinent_marker_position_per_series_per_prev_block_per_walkable_block::AbstractVector{Dict{Int, Vector{Int}}},
     block_runs_per_walkable_block::AbstractVector{BlockRuns},
     baseline_metacell_index_per_cell::AbstractVector{<:Integer},
     total_UMIs_per_baseline_metacell::AbstractVector{<:Integer},
     first_baseline_metacell_per_block::AbstractVector{<:Integer},
-    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
+    UMIs_per_gene_per_cell::AbstractMatrix{T},
     total_UMIs_per_cell::AbstractVector{<:Integer},
     gene_fraction_regularization::AbstractFloat,
-)::Vector{Matrix{Float32}}
-    n_genes = size(UMIs_per_gene_per_cell, 1)
+)::Tuple{Vector{Vector{Int}}, Vector{UInt16}, Vector{T}} where {T <: Integer}
+    @assert UMIs_per_gene_per_cell isa AbstractSparseMatrixCSC
+    n_genes, n_cells = size(UMIs_per_gene_per_cell)
     n_blocks = length(block_cell_indices_per_block)
     n_prev_blocks = length(grouped_per_prev_block)
 
@@ -2664,10 +3176,9 @@ function fill_grouped_correlations!(;
         )
     end
 
+    n_walkable_blocks = length(walkable_block_indices)
     walkable_position_per_block = zeros(Int, n_blocks)
-    walkable_position_per_block[walkable_block_indices] .= 1:length(walkable_block_indices)
-    fixed_per_block_cell_per_pertinent_marker_per_walkable_block =
-        Vector{Matrix{Float32}}(undef, length(walkable_block_indices))
+    walkable_position_per_block[walkable_block_indices] .= 1:n_walkable_blocks
 
     filled_block_indices = Int[
         block_index for block_index in 1:n_blocks if any(>(0), view(n_points_per_block_per_prev_block, block_index, :))
@@ -2681,18 +3192,166 @@ function fill_grouped_correlations!(;
     is_affected_prev_block_per_worker = BitVector[BitVector(undef, n_prev_blocks) for _ in 1:n_workers]
     is_pertinent_marker_for_block_per_worker = BitVector[BitVector(undef, n_genes) for _ in 1:n_workers]
     pertinent_marker_position_per_gene_per_worker = Vector{Int}[zeros(Int, n_genes) for _ in 1:n_workers]
-    # These grow to the largest block each worker fills.
+    # These grow to the largest block, before the block loop.
     UMIs_per_pertinent_marker_per_worker = Vector{UInt32}[UInt32[] for _ in 1:n_workers]
-    UMIs_per_pertinent_marker_per_cluster_per_worker = Matrix{UInt32}[Matrix{UInt32}(undef, 0, 0) for _ in 1:n_workers]
-    is_active_per_block_cell_per_worker = Vector{Bool}[Bool[] for _ in 1:n_workers]
-    fixed_per_block_cell_per_pertinent_marker_per_worker =
-        Matrix{Float32}[Matrix{Float32}(undef, 0, 0) for _ in 1:n_workers]
-    variable_per_block_cell_per_pertinent_marker_per_worker =
+    is_active_per_row_per_worker = Vector{Bool}[Bool[] for _ in 1:n_workers]
+    fixed_per_row_per_pertinent_marker_per_worker = Matrix{Float32}[Matrix{Float32}(undef, 0, 0) for _ in 1:n_workers]
+    variable_per_row_per_pertinent_marker_per_worker =
         Matrix{Float32}[Matrix{Float32}(undef, 0, 0) for _ in 1:n_workers]
     group_sums_scratch_per_worker = GroupSumsScratch[GroupSumsScratch(0, 0) for _ in 1:n_workers]
 
+    # The indirection of each filled block into the grouped correlations, and the UMIs of its pertinent markers in each
+    # of its clusters.
+    gene_index_per_pertinent_marker_per_filled_block = Vector{Vector{Int}}(undef, n_filled_blocks)
+    pertinent_marker_position_per_series_per_prev_block_per_filled_block =
+        Vector{Dict{Int, Vector{Int}}}(undef, n_filled_blocks)
+    block_runs_per_filled_block = Vector{BlockRuns}(undef, n_filled_blocks)
+    parallel_loop_wo_rng(
+        1:n_filled_blocks;
+        weights = n_cells_per_filled_block,
+        name = "fill_grouped_correlations.indirection",
+    ) do filled_position
+        block_index = filled_block_indices[filled_position]
+        walkable_position = walkable_position_per_block[block_index]
+        if walkable_position > 0
+            gene_index_per_pertinent_marker_per_filled_block[filled_position] =
+                gene_index_per_pertinent_marker_per_walkable_block[walkable_position]
+            pertinent_marker_position_per_series_per_prev_block_per_filled_block[filled_position] =
+                pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position]
+            block_runs_per_filled_block[filled_position] = block_runs_per_walkable_block[walkable_position]
+        else
+            worker_id = current_worker_id(filled_position, n_filled_blocks)
+            (
+                _,
+                gene_index_per_pertinent_marker_per_filled_block[filled_position],
+                pertinent_marker_position_per_series_per_prev_block_per_filled_block[filled_position],
+                block_runs_per_filled_block[filled_position],
+            ) = compute_block_indirection(;
+                block_cell_indices = block_cell_indices_per_block[block_index],
+                prev_block_index_per_cell,
+                is_in_prev_neighborhood_per_other_prev_block_per_prev_block,
+                pertinent_neighborhood_marker_gene_indices_per_prev_block,
+                is_prev_block_of_block = is_prev_block_of_block_per_worker[worker_id],
+                is_affected_prev_block = is_affected_prev_block_per_worker[worker_id],
+                is_pertinent_marker_for_block = is_pertinent_marker_for_block_per_worker[worker_id],
+                pertinent_marker_position_per_gene = pertinent_marker_position_per_gene_per_worker[worker_id],
+            )
+        end
+        return nothing
+    end
+    UMIs_per_pertinent_marker_per_cluster_per_filled_block = Matrix{UInt32}[
+        zeros(
+            UInt32,
+            length(gene_index_per_pertinent_marker_per_filled_block[filled_position]),
+            first_baseline_metacell_per_block[block_index + 1] - first_baseline_metacell_per_block[block_index],
+        ) for (filled_position, block_index) in enumerate(filled_block_indices)
+    ]
+
+    # Each worker's scratch fits the largest block, so the block loop allocates nothing.
+    max_n_block_cells = maximum(n_cells_per_filled_block; init = 0)
+    max_n_pertinent_markers = maximum(length, gene_index_per_pertinent_marker_per_filled_block; init = 0)
+    max_n_runs =
+        maximum(block_runs -> length(block_runs.first_run_cell_per_run) - 1, block_runs_per_filled_block; init = 0)
+    @assert max_n_pertinent_markers <= typemax(UInt16)
+    for worker_id in 1:n_workers
+        grown_scratch_vector!(UMIs_per_pertinent_marker_per_worker, worker_id, max_n_pertinent_markers)
+        grown_scratch_vector!(is_active_per_row_per_worker, worker_id, max_n_block_cells)
+        grown_scratch_matrix!(
+            fixed_per_row_per_pertinent_marker_per_worker,
+            worker_id,
+            max_n_block_cells,
+            max_n_pertinent_markers,
+        )
+        grown_scratch_matrix!(
+            variable_per_row_per_pertinent_marker_per_worker,
+            worker_id,
+            max_n_block_cells,
+            max_n_pertinent_markers,
+        )
+        grown_group_sums_scratch!(group_sums_scratch_per_worker, worker_id, max_n_pertinent_markers, max_n_runs)
+    end
+
+    # The all entries vectors hold the UMIs of the pertinent markers of the filled cells, which are at most their
+    # stored entries.
+    filled_cell_position_per_cell = zeros(UInt32, n_cells)
+    indices_of_filled_cells, filled_block_position_per_filled_cell =
+        batch_cells_of_blocks!(filled_cell_position_per_cell, view(block_cell_indices_per_block, filled_block_indices))
+    n_filled_cells = length(indices_of_filled_cells)
+    n_stored_entries =
+        sum(cell_index -> length(nzrange(UMIs_per_gene_per_cell, cell_index)), indices_of_filled_cells; init = 0)
+    max_column_entries =
+        maximum(cell_index -> length(nzrange(UMIs_per_gene_per_cell, cell_index)), indices_of_filled_cells; init = 0)
+    n_sweep_workers = max_worker_id(n_filled_cells)
+    chunk_entries, n_chunks =
+        column_entries_pool_chunks(; n_stored_entries, max_column_entries, n_workers = n_sweep_workers)
+    lock_per_baseline_metacell = SpinLock[SpinLock() for _ in 1:length(total_UMIs_per_baseline_metacell)]
+
+    all_pertinent_marker_position_per_entry, all_UMIs_per_entry = new_entries_vectors(chunk_entries * n_chunks, T)
+    pool = ColumnEntriesPool{T}(;
+        n_columns = n_filled_cells,
+        n_stored_entries,
+        max_column_entries,
+        n_workers = n_sweep_workers,
+        row_position_type = UInt16,
+        row_position_per_entry = all_pertinent_marker_position_per_entry,
+        value_per_entry = all_UMIs_per_entry,
+    )
+
+    # One sweep over the filled cells keeps the UMIs of the pertinent markers of each cell's block, and adds them to
+    # the sums of the cell's baseline metacell, if it has one.
+    sweep_column_entries_into_pool!(
+        pool,
+        UMIs_per_gene_per_cell;
+        columns = indices_of_filled_cells,
+        row_set_per_column_position = filled_block_position_per_filled_cell,
+        rows_per_row_set = gene_index_per_pertinent_marker_per_filled_block,
+        name = "fill_grouped_correlations.pertinent_markers",
+    ) do filled_cell_position, cell_index, entries
+        baseline_metacell_index = baseline_metacell_index_per_cell[cell_index]
+        if baseline_metacell_index > 0
+            filled_position = filled_block_position_per_filled_cell[filled_cell_position]
+            block_index = filled_block_indices[filled_position]
+            cluster_index = baseline_metacell_index - first_baseline_metacell_per_block[block_index] + 1
+            UMIs_per_pertinent_marker_per_cluster =
+                UMIs_per_pertinent_marker_per_cluster_per_filled_block[filled_position]
+            baseline_metacell_lock = lock_per_baseline_metacell[baseline_metacell_index]
+            lock(baseline_metacell_lock)
+            try
+                @inbounds for entry_index in entries
+                    pertinent_marker_position = pool.row_position_per_entry[entry_index]
+                    UMIs_per_pertinent_marker_per_cluster[pertinent_marker_position, cluster_index] +=
+                        pool.value_per_entry[entry_index]
+                end
+            finally
+                unlock(baseline_metacell_lock)
+            end
+        end
+        return nothing
+    end
+    first_entry_per_filled_cell = pool.first_entry_per_column_position
+    n_entries_per_filled_cell = pool.n_entries_per_column_position
+
+    # The place of each cell of each walkable block in the walkable entries.
+    first_entry_per_row_per_walkable_block = Vector{Vector{Int}}(undef, n_walkable_blocks)
+    next_walkable_entry = 1
+    for walkable_position in walkable_position_per_walk_position
+        block_cell_indices = block_cell_indices_per_block[walkable_block_indices[walkable_position]]
+        first_entry_per_row = Vector{Int}(undef, length(block_cell_indices) + 1)
+        for (row, block_cell_position) in
+            enumerate(block_runs_per_walkable_block[walkable_position].block_cell_position_per_row)
+            filled_cell_position = filled_cell_position_per_cell[block_cell_indices[block_cell_position]]
+            @assert filled_cell_position > 0
+            first_entry_per_row[row] = next_walkable_entry
+            next_walkable_entry += n_entries_per_filled_cell[filled_cell_position]
+        end
+        first_entry_per_row[end] = next_walkable_entry
+        first_entry_per_row_per_walkable_block[walkable_position] = first_entry_per_row
+    end
+
     regularization = Float32(gene_fraction_regularization)
 
+    walkable_pertinent_marker_position_per_entry, walkable_UMIs_per_entry =
+        new_entries_vectors(next_walkable_entry - 1, T)
     parallel_loop_wo_rng(
         1:n_filled_blocks;
         weights = n_cells_per_filled_block,
@@ -2703,133 +3362,93 @@ function fill_grouped_correlations!(;
         block_cell_indices = block_cell_indices_per_block[block_index]
         n_block_cells = length(block_cell_indices)
         worker_id = current_worker_id(filled_position, n_filled_blocks)
-        pertinent_marker_position_per_gene = pertinent_marker_position_per_gene_per_worker[worker_id]
-
-        walkable_position = walkable_position_per_block[block_index]
-        if walkable_position > 0
-            gene_index_per_pertinent_marker = gene_index_per_pertinent_marker_per_walkable_block[walkable_position]
-            pertinent_marker_position_per_series_per_prev_block =
-                pertinent_marker_position_per_series_per_prev_block_per_walkable_block[walkable_position]
-            block_runs = block_runs_per_walkable_block[walkable_position]
-            pertinent_marker_position_per_gene[gene_index_per_pertinent_marker] .=
-                1:length(gene_index_per_pertinent_marker)
-        else
-            (_, gene_index_per_pertinent_marker, pertinent_marker_position_per_series_per_prev_block, block_runs) =
-                compute_block_indirection(;
-                    block_cell_indices,
-                    prev_block_index_per_cell,
-                    is_in_prev_neighborhood_per_other_prev_block_per_prev_block,
-                    pertinent_neighborhood_marker_gene_indices_per_prev_block,
-                    is_prev_block_of_block = is_prev_block_of_block_per_worker[worker_id],
-                    is_affected_prev_block = is_affected_prev_block_per_worker[worker_id],
-                    is_pertinent_marker_for_block = is_pertinent_marker_for_block_per_worker[worker_id],
-                    pertinent_marker_position_per_gene,
-                )
-        end
+        gene_index_per_pertinent_marker = gene_index_per_pertinent_marker_per_filled_block[filled_position]
+        pertinent_marker_position_per_series_per_prev_block =
+            pertinent_marker_position_per_series_per_prev_block_per_filled_block[filled_position]
+        block_runs = block_runs_per_filled_block[filled_position]
         n_pertinent_markers = length(gene_index_per_pertinent_marker)
 
-        if walkable_position > 0
-            fixed_per_block_cell_per_pertinent_marker = Matrix{Float32}(undef, n_block_cells, n_pertinent_markers)
-            fixed_per_block_cell_per_pertinent_marker_per_walkable_block[walkable_position] =
-                fixed_per_block_cell_per_pertinent_marker
-        else
-            fixed_per_block_cell_per_pertinent_marker = grown_scratch_matrix!(
-                fixed_per_block_cell_per_pertinent_marker_per_worker,
-                worker_id,
-                n_block_cells,
-                n_pertinent_markers,
-            )
-        end
-        variable_per_block_cell_per_pertinent_marker = grown_scratch_matrix!(
-            variable_per_block_cell_per_pertinent_marker_per_worker,
-            worker_id,
-            n_block_cells,
-            n_pertinent_markers,
-        )
-        is_active_per_block_cell = grown_scratch_vector!(is_active_per_block_cell_per_worker, worker_id, n_block_cells)
-        UMIs_per_max_pertinent_marker =
-            grown_scratch_vector!(UMIs_per_pertinent_marker_per_worker, worker_id, n_pertinent_markers)
+        walkable_position = walkable_position_per_block[block_index]
+        fixed_per_row_per_pertinent_marker = fixed_per_row_per_pertinent_marker_per_worker[worker_id]
+        variable_per_row_per_pertinent_marker = variable_per_row_per_pertinent_marker_per_worker[worker_id]
+        is_active_per_row = is_active_per_row_per_worker[worker_id]
+        UMIs_per_max_pertinent_marker = UMIs_per_pertinent_marker_per_worker[worker_id]
         @views UMIs_per_pertinent_marker = UMIs_per_max_pertinent_marker[1:n_pertinent_markers]
 
         # The baseline metacells of the block's cells are the block's own clusters.
         first_baseline_metacell = first_baseline_metacell_per_block[block_index]
-        n_clusters = first_baseline_metacell_per_block[block_index + 1] - first_baseline_metacell
-        @views UMIs_per_pertinent_marker_per_cluster = grown_scratch_matrix!(
-            UMIs_per_pertinent_marker_per_cluster_per_worker,
-            worker_id,
-            n_pertinent_markers,
-            n_clusters,
-        )[
-            1:n_pertinent_markers,
-            1:n_clusters,
-        ]
-        fill!(UMIs_per_pertinent_marker_per_cluster, 0)
-        for cell_index in block_cell_indices
-            baseline_metacell_index = Int(baseline_metacell_index_per_cell[cell_index])
-            if baseline_metacell_index > 0
-                cluster_index = baseline_metacell_index - first_baseline_metacell + 1
-                @assert 1 <= cluster_index <= n_clusters
-                @views add_cell_UMIs_per_position!(
-                    UMIs_per_pertinent_marker_per_cluster[:, cluster_index],
-                    UMIs_per_gene_per_cell,
-                    pertinent_marker_position_per_gene,
-                    cell_index,
-                )
-            end
-        end
+        UMIs_per_pertinent_marker_per_cluster = UMIs_per_pertinent_marker_per_cluster_per_filled_block[filled_position]
 
-        for block_cell_position in 1:n_block_cells
-            cell_index = block_cell_indices[block_cell_position]
+        for row in 1:n_block_cells
+            cell_index = block_cell_indices[block_runs.block_cell_position_per_row[row]]
             cell_total = Int(total_UMIs_per_cell[cell_index])
             baseline_metacell_index = Int(baseline_metacell_index_per_cell[cell_index])
             baseline_metacell_total =
                 baseline_metacell_index > 0 ? Int(total_UMIs_per_baseline_metacell[baseline_metacell_index]) : 0
             is_active = baseline_metacell_index > 0 && baseline_metacell_total > cell_total
-            is_active_per_block_cell[block_cell_position] = is_active
+            is_active_per_row[row] = is_active
 
-            sum_cell_UMIs_per_position!(
-                UMIs_per_pertinent_marker,
-                UMIs_per_gene_per_cell,
-                pertinent_marker_position_per_gene,
-                cell_index,
+            filled_cell_position = filled_cell_position_per_cell[cell_index]
+            first_entry = first_entry_per_filled_cell[filled_cell_position]
+            n_entries = Int(n_entries_per_filled_cell[filled_cell_position])
+            entries = first_entry:(first_entry + n_entries - 1)
+            if walkable_position > 0
+                first_walkable_entry = first_entry_per_row_per_walkable_block[walkable_position][row]
+                copyto!(
+                    walkable_pertinent_marker_position_per_entry,
+                    first_walkable_entry,
+                    all_pertinent_marker_position_per_entry,
+                    first_entry,
+                    n_entries,
+                )
+                copyto!(walkable_UMIs_per_entry, first_walkable_entry, all_UMIs_per_entry, first_entry, n_entries)
+            end
+
+            fill_cell_fixed_values!(
+                fixed_per_row_per_pertinent_marker,
+                row;
+                cell_total,
+                entries,
+                pertinent_marker_position_per_entry = all_pertinent_marker_position_per_entry,
+                UMIs_per_entry = all_UMIs_per_entry,
+                n_pertinent_markers,
+                regularization,
             )
-            for pertinent_marker_position in 1:n_pertinent_markers
-                cell_marker_UMIs = Int(UMIs_per_pertinent_marker[pertinent_marker_position])
-                fixed_per_block_cell_per_pertinent_marker[block_cell_position, pertinent_marker_position] =
-                    regularized_log_fraction(cell_marker_UMIs, cell_total, regularization)
-                if is_active
+
+            if is_active
+                fill!(UMIs_per_pertinent_marker, 0)
+                for entry_index in entries
+                    UMIs_per_pertinent_marker[all_pertinent_marker_position_per_entry[entry_index]] =
+                        all_UMIs_per_entry[entry_index]
+                end
+                for pertinent_marker_position in 1:n_pertinent_markers
+                    cell_marker_UMIs = Int(UMIs_per_pertinent_marker[pertinent_marker_position])
                     baseline_metacell_marker_UMIs = Int(
                         UMIs_per_pertinent_marker_per_cluster[
                             pertinent_marker_position,
                             baseline_metacell_index - first_baseline_metacell + 1,
                         ],
                     )
-                    variable_per_block_cell_per_pertinent_marker[block_cell_position, pertinent_marker_position] =
-                        regularized_log_fraction(
-                            baseline_metacell_marker_UMIs - cell_marker_UMIs,
-                            baseline_metacell_total - cell_total,
-                            regularization,
-                        )
-                else
-                    variable_per_block_cell_per_pertinent_marker[block_cell_position, pertinent_marker_position] = 0.0f0  # UNTESTED
+                    variable_per_row_per_pertinent_marker[row, pertinent_marker_position] = regularized_log_fraction(
+                        baseline_metacell_marker_UMIs - cell_marker_UMIs,
+                        baseline_metacell_total - cell_total,
+                        regularization,
+                    )
                 end
+            else
+                @views variable_per_row_per_pertinent_marker[row, 1:n_pertinent_markers] .=  # UNTESTED
+                    0.0f0
             end
         end
-        pertinent_marker_position_per_gene[gene_index_per_pertinent_marker] .= 0
 
-        group_sums_scratch = grown_group_sums_scratch!(
-            group_sums_scratch_per_worker,
-            worker_id,
-            n_pertinent_markers,
-            length(block_runs.first_run_cell_per_run) - 1,
-        )
+        group_sums_scratch = group_sums_scratch_per_worker[worker_id]
         fill_run_sums!(;
             group_sums_scratch,
             block_runs,
             n_pertinent_markers,
-            fixed_per_block_cell_per_pertinent_marker,
-            variable_per_block_cell_per_pertinent_marker,
-            is_active_per_block_cell,
+            fixed_per_row_per_pertinent_marker,
+            variable_per_row_per_pertinent_marker,
+            is_active_per_row,
         )
         for (prev_block_index, run_indices) in block_runs.run_indices_per_prev_block
             group_index = group_index_per_block_per_prev_block[block_index, prev_block_index]
@@ -2854,11 +3473,15 @@ function fill_grouped_correlations!(;
         return nothing
     end
 
-    return fixed_per_block_cell_per_pertinent_marker_per_walkable_block
+    return (
+        first_entry_per_row_per_walkable_block,
+        walkable_pertinent_marker_position_per_entry,
+        walkable_UMIs_per_entry,
+    )
 end
 
 # The worker's scratch vector, replaced by a larger one if it has fewer than `n_entries` entries.
-function grown_scratch_vector!(  # UNTESTED
+function grown_scratch_vector!(
     vector_per_worker::AbstractVector{Vector{T}},
     worker_id::Integer,
     n_entries::Integer,
@@ -2872,7 +3495,7 @@ function grown_scratch_vector!(  # UNTESTED
 end
 
 # The worker's scratch matrix, replaced by a larger one if it has fewer than `n_rows` rows or `n_columns` columns.
-function grown_scratch_matrix!(  # UNTESTED
+function grown_scratch_matrix!(
     matrix_per_worker::AbstractVector{Matrix{T}},
     worker_id::Integer,
     n_rows::Integer,
@@ -3082,6 +3705,12 @@ function compute_block_indirection(;
             is_in_prev_neighborhood_per_other_prev_block_per_prev_block[prev_block_of_run, prev_block_index]
         ]
     end
+    for block_cell_position in 1:n_block_cells
+        if prev_block_index_per_cell[block_cell_indices[block_cell_position]] == 0
+            push!(block_cell_position_per_run_cell, block_cell_position)
+        end
+    end
+    @assert length(block_cell_position_per_run_cell) == n_block_cells
     block_runs = BlockRuns(block_cell_position_per_run_cell, first_run_cell_per_run, run_indices_per_prev_block)
 
     return (
@@ -3240,46 +3869,47 @@ function compute_changed_dispersions!(
     return nothing
 end
 
-# Fill `variable_per_block_cell_per_pertinent_marker` and `is_active_per_block_cell` with `candidate`'s punctuated
+# Fill `variable_per_row_per_pertinent_marker` and `is_active_per_row` with `candidate`'s punctuated
 # cluster-mean log-fractions over the walkable block's cells x pertinent markers; cells in single-cell or
 # zero-punctuated-total clusters are masked off and their variable values zeroed. Uses `delta_context`'s per-worker
-# cluster-aggregate scratches and reads the walkable block's UMIs out of the pre-filled per-walkable sparse
-# `UMI_per_pertinent_marker_per_block_cell` cache (a column per block cell) - no scattered indexing into the global UMI
-# matrix on each call. Allocation-free; the supplied output buffers are the thread's `delta_context`
-# scratches, overwritten by each call.
+# cluster-aggregate scratches and reads the walkable block's UMIs from its cells' walkable entries
+# (`pertinent_marker_position_per_entry` and `UMIs_per_entry`, from `first_entry_per_row`) - no scattered
+# indexing into the global UMI matrix on each call. Allocation-free; the supplied output buffers are the thread's
+# `delta_context` scratches, overwritten by each call.
 function populate_candidate_scratches!(
     candidate::SolutionCandidate,
     n_block_cells::Integer,
     delta_context::DeltaCorrelationContext,
-    UMI_per_pertinent_marker_per_block_cell::SparseMatrixCSC{<:Integer},
-    variable_per_block_cell_per_pertinent_marker::AbstractMatrix{Float32},
-    is_active_per_block_cell::AbstractVector{Bool},
+    pertinent_marker_position_per_entry::AbstractVector{<:Integer},
+    UMIs_per_entry::AbstractVector{<:Integer},
+    first_entry_per_row::AbstractVector{<:Integer},
+    variable_per_row_per_pertinent_marker::AbstractMatrix{Float32},
+    is_active_per_row::AbstractVector{Bool},
 )::Nothing
     n_pertinent_markers = length(delta_context.gene_index_per_pertinent_marker)
     k = candidate.k
+    block_cell_position_per_row = delta_context.block_runs.block_cell_position_per_row
 
     total_UMIs_per_max_cluster = delta_context.total_UMIs_per_max_cluster
     UMIs_per_pertinent_marker_per_max_cluster = delta_context.UMIs_per_pertinent_marker_per_max_cluster
-    punctuated_total_per_block_cell = delta_context.punctuated_total_per_block_cell
+    punctuated_total_per_row = delta_context.punctuated_total_per_row
     @views fill!(total_UMIs_per_max_cluster[1:k], 0)
     @views fill!(UMIs_per_pertinent_marker_per_max_cluster[1:n_pertinent_markers, 1:k], 0)
-
-    pertinent_marker_position_per_stored = rowvals(UMI_per_pertinent_marker_per_block_cell)
-    UMIs_per_stored = nonzeros(UMI_per_pertinent_marker_per_block_cell)
 
     # Per K-candidate cluster: total UMIs of the block's cells in the cluster + per-pertinent-marker UMI sums (only over
     # the walkable block's pertinent-marker subspace, not the full relevant gene set), walking each cell's non-zero
     # pertinent markers. A cluster may hold the whole block, so a marker's `UInt32` sum may overflow. An unsigned sum
     # that wraps becomes smaller, which is checked for each addition.
     did_overflow = false
-    @inbounds for block_cell_position in 1:n_block_cells
+    @inbounds for row in 1:n_block_cells
+        block_cell_position = block_cell_position_per_row[row]
         cluster_index = candidate.assignments[block_cell_position]
         cell_index = delta_context.block_cell_indices[block_cell_position]
         total_UMIs_per_max_cluster[cluster_index] += delta_context.total_UMIs_per_cell[cell_index]
-        for stored_index in nzrange(UMI_per_pertinent_marker_per_block_cell, block_cell_position)
-            pertinent_marker_position = pertinent_marker_position_per_stored[stored_index]
+        for entry_index in first_entry_per_row[row]:(first_entry_per_row[row + 1] - 1)
+            pertinent_marker_position = Int(pertinent_marker_position_per_entry[entry_index])
             cluster_marker_UMIs = UMIs_per_pertinent_marker_per_max_cluster[pertinent_marker_position, cluster_index]
-            new_cluster_marker_UMIs = cluster_marker_UMIs + UInt32(UMIs_per_stored[stored_index])
+            new_cluster_marker_UMIs = cluster_marker_UMIs + UInt32(UMIs_per_entry[entry_index])
             did_overflow |= new_cluster_marker_UMIs < cluster_marker_UMIs
             UMIs_per_pertinent_marker_per_max_cluster[pertinent_marker_position, cluster_index] =
                 new_cluster_marker_UMIs
@@ -3294,40 +3924,40 @@ function populate_candidate_scratches!(
 
     # Pre-pass per block cell: is_active + a safe `punctuated_total` (=1 when inactive, so the inner @turbo loop can
     # divide unconditionally without producing NaN/Inf for inactive cells - the `ifelse` then zeroes those entries).
-    @inbounds for block_cell_position in 1:n_block_cells
+    @inbounds for row in 1:n_block_cells
+        block_cell_position = block_cell_position_per_row[row]
         cluster_index = candidate.assignments[block_cell_position]
         cell_index = delta_context.block_cell_indices[block_cell_position]
         cell_total = delta_context.total_UMIs_per_cell[cell_index]
         cluster_total_UMIs = total_UMIs_per_max_cluster[cluster_index]
         punctuated_total = cluster_total_UMIs - cell_total
         is_active = candidate.counts[cluster_index] >= 2 && punctuated_total > 0
-        is_active_per_block_cell[block_cell_position] = is_active
-        punctuated_total_per_block_cell[block_cell_position] = is_active ? Float32(punctuated_total) : 1.0f0
+        is_active_per_row[row] = is_active
+        punctuated_total_per_row[row] = is_active ? Float32(punctuated_total) : 1.0f0
     end
 
     # Punctuated cluster-mean log-fraction per (block cell, pertinent marker). First assume the cell has no UMIs of each
-    # pertinent marker (writing strided into `variable_per_block_cell_per_pertinent_marker` - @turbo SIMDs the
+    # pertinent marker (writing strided into `variable_per_row_per_pertinent_marker` - @turbo SIMDs the
     # branchless arithmetic with `ifelse` selecting 0 for inactive cells), then redo the cell's non-zero pertinent
     # markers.
     regularization = delta_context.gene_fraction_regularization
-    @inbounds for block_cell_position in 1:n_block_cells
-        cluster_index = candidate.assignments[block_cell_position]
-        is_active = is_active_per_block_cell[block_cell_position]
-        punctuated_total = punctuated_total_per_block_cell[block_cell_position]
+    @inbounds for row in 1:n_block_cells
+        cluster_index = candidate.assignments[block_cell_position_per_row[row]]
+        is_active = is_active_per_row[row]
+        punctuated_total = punctuated_total_per_row[row]
         @checked_turbo for pertinent_marker_position in 1:n_pertinent_markers
             cluster_pertinent_marker_UMIs =
                 UMIs_per_pertinent_marker_per_max_cluster[pertinent_marker_position, cluster_index]
             result = regularized_log_fraction(cluster_pertinent_marker_UMIs, punctuated_total, regularization)
-            variable_per_block_cell_per_pertinent_marker[block_cell_position, pertinent_marker_position] =
-                ifelse(is_active, result, 0.0f0)
+            variable_per_row_per_pertinent_marker[row, pertinent_marker_position] = ifelse(is_active, result, 0.0f0)
         end
         if is_active
-            for stored_index in nzrange(UMI_per_pertinent_marker_per_block_cell, block_cell_position)
-                pertinent_marker_position = pertinent_marker_position_per_stored[stored_index]
+            for entry_index in first_entry_per_row[row]:(first_entry_per_row[row + 1] - 1)
+                pertinent_marker_position = Int(pertinent_marker_position_per_entry[entry_index])
                 punctuated_pertinent_marker =
                     UMIs_per_pertinent_marker_per_max_cluster[pertinent_marker_position, cluster_index] -
-                    UMIs_per_stored[stored_index]
-                variable_per_block_cell_per_pertinent_marker[block_cell_position, pertinent_marker_position] =
+                    UMIs_per_entry[entry_index]
+                variable_per_row_per_pertinent_marker[row, pertinent_marker_position] =
                     regularized_log_fraction(punctuated_pertinent_marker, punctuated_total, regularization)
             end
         end
@@ -3344,17 +3974,21 @@ function compute_delta_correlation(  # UNTESTED
     candidate::SolutionCandidate,
     n_block_cells::Integer,
     delta_context::DeltaCorrelationContext,
-    UMI_per_pertinent_marker_per_block_cell::SparseMatrixCSC{<:Integer},
+    pertinent_marker_position_per_entry::AbstractVector{<:Integer},
+    UMIs_per_entry::AbstractVector{<:Integer},
+    first_entry_per_row::AbstractVector{<:Integer},
 )::Float64
-    variable_per_block_cell_per_pertinent_marker = delta_context.variable_per_block_cell_per_pertinent_marker
-    is_active_per_block_cell = delta_context.is_active_per_block_cell
+    variable_per_row_per_pertinent_marker = delta_context.variable_per_row_per_pertinent_marker
+    is_active_per_row = delta_context.is_active_per_row
     populate_candidate_scratches!(
         candidate,
         n_block_cells,
         delta_context,
-        UMI_per_pertinent_marker_per_block_cell,
-        variable_per_block_cell_per_pertinent_marker,
-        is_active_per_block_cell,
+        pertinent_marker_position_per_entry,
+        UMIs_per_entry,
+        first_entry_per_row,
+        variable_per_row_per_pertinent_marker,
+        is_active_per_row,
     )
     return query_delta_correlation_from_scratches(delta_context)
 end
@@ -3398,9 +4032,9 @@ function fill_run_sums!(;
     group_sums_scratch::GroupSumsScratch,
     block_runs::BlockRuns,
     n_pertinent_markers::Integer,
-    fixed_per_block_cell_per_pertinent_marker::AbstractMatrix{Float32},
-    variable_per_block_cell_per_pertinent_marker::AbstractMatrix{Float32},
-    is_active_per_block_cell::AbstractVector{Bool},
+    fixed_per_row_per_pertinent_marker::AbstractMatrix{Float32},
+    variable_per_row_per_pertinent_marker::AbstractMatrix{Float32},
+    is_active_per_row::AbstractVector{Bool},
 )::Nothing
     first_run_cell_per_run = block_runs.first_run_cell_per_run
     for run_index in 1:(length(first_run_cell_per_run) - 1)
@@ -3427,10 +4061,10 @@ function fill_run_sums!(;
                 1:n_pertinent_markers,
                 run_index,
             ],
-            fixed_per_source_per_series_position = fixed_per_block_cell_per_pertinent_marker,
-            variable_per_source_per_series_position = variable_per_block_cell_per_pertinent_marker,
-            is_active_per_source = is_active_per_block_cell,
-            source_index_per_point = block_runs.block_cell_position_per_run_cell[first_run_cell:last_run_cell],
+            fixed_per_source_per_series_position = fixed_per_row_per_pertinent_marker,
+            variable_per_source_per_series_position = variable_per_row_per_pertinent_marker,
+            is_active_per_source = is_active_per_row,
+            source_index_per_point = first_run_cell:last_run_cell,
             series_position_per_series = 1:n_pertinent_markers,
         )
         group_sums_scratch.n_active_per_run[run_index] = n_active
@@ -3445,9 +4079,9 @@ function fill_run_sums!(delta_context::DeltaCorrelationContext)::Nothing
         delta_context.group_sums_scratch,
         delta_context.block_runs,
         n_pertinent_markers = length(delta_context.gene_index_per_pertinent_marker),
-        delta_context.fixed_per_block_cell_per_pertinent_marker,
-        delta_context.variable_per_block_cell_per_pertinent_marker,
-        delta_context.is_active_per_block_cell,
+        delta_context.fixed_per_row_per_pertinent_marker,
+        delta_context.variable_per_row_per_pertinent_marker,
+        delta_context.is_active_per_row,
     )
     return nothing
 end
