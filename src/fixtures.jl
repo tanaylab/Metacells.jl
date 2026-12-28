@@ -111,10 +111,10 @@ Base.@nospecializeinfer function add_cells!(@nospecialize(daf::DafWriter))::Noth
     is_excluded_per_cell = sparse_mask(N_CELLS, Int[], UInt32)
     is_excluded_per_gene = sparse_mask(N_GENES, [EXCLUDED_GENE], UInt16)
     is_lateral_per_gene = sparse_mask(N_GENES, [LATERAL_GENE], UInt16)
-    set_matrix!(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)  # NOJET
+    set_matrix!(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
     set_vector!(daf, "cell", "total_UMIs", UInt32.(vec(sum(UMIs_per_gene_per_cell; dims = 1))))
-    set_vector!(daf, "cell", "is_excluded", is_excluded_per_cell)  # NOJET
-    set_vector!(daf, "gene", "is_excluded", is_excluded_per_gene)  # NOJET
+    set_vector!(daf, "cell", "is_excluded", is_excluded_per_cell)
+    set_vector!(daf, "gene", "is_excluded", is_excluded_per_gene)
     set_vector!(daf, "gene", "is_lateral", is_lateral_per_gene)
     set_vector!(daf, "gene", "is_forbidden", gene_mask(gene_index -> gene_index == LATERAL_GENE))
     set_vector!(daf, "gene", "is_regulator", gene_mask(gene_index -> gene_index in (1, 6)))
@@ -149,7 +149,7 @@ end
 Base.@nospecializeinfer function sparsify_metacells_UMIs!(@nospecialize(daf::DafWriter))::Nothing
     UMIs_per_gene_per_metacell = Fixtures.UMIs_per_gene_per_metacell(cells_UMIs())
     sparse_UMIs_per_gene_per_metacell = SparseMatrixCSC{UInt32, UInt32}(sparse(UMIs_per_gene_per_metacell))
-    set_matrix!(daf, "gene", "metacell", "UMIs", sparse_UMIs_per_gene_per_metacell; overwrite = true)  # NOJET
+    set_matrix!(daf, "gene", "metacell", "UMIs", sparse_UMIs_per_gene_per_metacell; overwrite = true)
     return nothing
 end
 
@@ -168,7 +168,7 @@ Base.@nospecializeinfer function add_markers!(@nospecialize(daf::DafWriter))::No
         end
     end
     correlation_between_markers = SparseMatrixCSC{Float32, UInt32}(sparse(correlation_per_gene_per_gene))
-    set_matrix!(daf, "gene", "gene", "correlation_between_markers", correlation_between_markers)  # NOJET
+    set_matrix!(daf, "gene", "gene", "correlation_between_markers", correlation_between_markers)
     return nothing
 end
 
@@ -243,7 +243,7 @@ Base.@nospecializeinfer function add_neighborhoods!(@nospecialize(daf::DafWriter
         "is_environment_distinct",
         "is_correlated_with_skeleton_in_environment",
     )
-        set_matrix!(daf, "gene", "block", name, is_marker_per_gene_per_block)  # NOJET
+        set_matrix!(daf, "gene", "block", name, is_marker_per_gene_per_block)
     end
     return nothing
 end
@@ -265,8 +265,8 @@ Base.@nospecializeinfer function add_modules!(@nospecialize(daf::DafWriter))::No
     mean_fraction = SparseMatrixCSC{Float32, UInt16}(sparse(fill(0.4f0, n_modules, N_BLOCKS)))
     std_fraction = SparseMatrixCSC{Float32, UInt16}(sparse(fill(0.1f0, n_modules, N_BLOCKS)))
     cells_dispersion = SparseMatrixCSC{Float32, UInt16}(sparse(fill(1.5f0, n_modules, N_METACELLS)))
-    set_matrix!(daf, "module", "block", "n_genes", n_genes)  # NOJET
-    set_matrix!(daf, "module", "block", "mean_linear_fraction_in_environment_cells", mean_fraction)  # NOJET
+    set_matrix!(daf, "module", "block", "n_genes", n_genes)
+    set_matrix!(daf, "module", "block", "mean_linear_fraction_in_environment_cells", mean_fraction)
     set_matrix!(daf, "module", "block", "std_linear_fraction_in_environment_cells", std_fraction)
     set_matrix!(daf, "module", "metacell", "cells_dispersion", cells_dispersion)
     for (block_index, block_name) in enumerate(BLOCK_NAMES)

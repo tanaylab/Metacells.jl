@@ -301,8 +301,6 @@ function own_block_punctuated_correlation_per_gene_per_block!(
     sums = CorrelationSums(n_positions, n_own_blocks)
     items_per_band = log_fraction_items_per_band(positions_per_band)
     background = regularized_log_fraction(0, 1, regularization)
-    # The bands read the cells' total UMIs in cell order, so a memory-mapped vector is first read by all workers.
-    touch_mapped_pages(total_UMIs_per_cell)
     sweep_columns_in_bands(
         UMIs_per_gene_per_cell;
         rows_per_band,
@@ -830,8 +828,6 @@ function own_block_reference_correlation_per_gene_per_block!(
     sums = CorrelationSums(n_positions, n_own_blocks)
     items_per_band = log_fraction_items_per_band(positions_per_band)
     background = regularized_log_fraction(0, 1, regularization)
-    # The bands read the cells' total UMIs in cell order, so a memory-mapped vector is first read by all workers.
-    touch_mapped_pages(total_UMIs_per_cell)
     sweep_columns_in_bands(
         UMIs_per_gene_per_cell;
         rows_per_band,

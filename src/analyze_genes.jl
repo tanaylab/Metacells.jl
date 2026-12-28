@@ -219,43 +219,55 @@ function fill_is_marker_per_region_per_gene!(;
     max_n_region_metacells = maximum(length, indices_of_metacells_per_region)
 
     n_workers = max_worker_id(n_positions)
-    linear_fraction_reader_per_worker = new_column_reader_per_worker(linear_fraction_per_metacell_per_gene; n_positions)
-    log_linear_fraction_reader_per_worker =
-        new_column_reader_per_worker(log_linear_fraction_per_metacell_per_gene; n_positions)
     UMIs_per_metacell_per_worker = undef_vectors_per_worker(Float32, n_metacells, n_workers)
     linear_fraction_per_metacell_per_worker = undef_vectors_per_worker(F, n_metacells, n_workers)
     region_log_linear_fraction_per_worker = undef_vectors_per_worker(L, max_n_region_metacells, n_workers)
 
-    parallel_foreach_column_wo_rng(
-        UMIs_per_metacell_per_gene;
+    with_column_reader_per_worker(
+        linear_fraction_per_metacell_per_gene;
+        n_positions = n_positions,
         columns = indices_of_genes,
-        name = progress_desc,
-        progress = DebugProgress(n_positions; group = :mcs_loops, desc = progress_desc),
-    ) do position, gene_index, UMIs_per_metacell_column
-        worker_id = current_worker_id(position, n_positions)
-        UMIs_per_metacell = UMIs_per_metacell_per_worker[worker_id]
-        linear_fraction_per_metacell = linear_fraction_per_metacell_per_worker[worker_id]
-        fill_dense_column!(UMIs_per_metacell, UMIs_per_metacell_column)
-        fill_dense_column!(
-            linear_fraction_per_metacell,
-            read_column(linear_fraction_reader_per_worker[worker_id], gene_index),
-        )
-        log_linear_fraction_per_metacell = read_column(log_linear_fraction_reader_per_worker[worker_id], gene_index)
-        region_log_linear_fraction = region_log_linear_fraction_per_worker[worker_id]
-        for (region_index, indices_of_region_metacells) in enumerate(indices_of_metacells_per_region)
-            is_marker_per_region_per_gene[region_index, position] = is_region_marker_gene(;
-                indices_of_region_metacells,
-                total_UMIs_per_metacell,
-                UMIs_per_metacell,
-                linear_fraction_per_metacell,
-                log_linear_fraction_per_metacell,
-                region_log_linear_fraction,
-                min_marker_gene_max_fraction,
-                min_marker_gene_range_fold,
-                min_marker_quantile,
-                min_significant_gene_UMIs,
-                gene_fraction_regularization,
-            )
+    ) do linear_fraction_reader_per_worker
+        with_column_reader_per_worker(
+            log_linear_fraction_per_metacell_per_gene;
+            n_positions = n_positions,
+            columns = indices_of_genes,
+        ) do log_linear_fraction_reader_per_worker
+            parallel_foreach_column_wo_rng(
+                UMIs_per_metacell_per_gene;
+                columns = indices_of_genes,
+                name = progress_desc,
+                progress = DebugProgress(n_positions; group = :mcs_loops, desc = progress_desc),
+            ) do position, gene_index, UMIs_per_metacell_column
+                worker_id = current_worker_id(position, n_positions)
+                UMIs_per_metacell = UMIs_per_metacell_per_worker[worker_id]
+                linear_fraction_per_metacell = linear_fraction_per_metacell_per_worker[worker_id]
+                fill_dense_column!(UMIs_per_metacell, UMIs_per_metacell_column)
+                fill_dense_column!(
+                    linear_fraction_per_metacell,
+                    read_column(linear_fraction_reader_per_worker[worker_id], gene_index),
+                )
+                log_linear_fraction_per_metacell =
+                    read_column(log_linear_fraction_reader_per_worker[worker_id], gene_index)
+                region_log_linear_fraction = region_log_linear_fraction_per_worker[worker_id]
+                for (region_index, indices_of_region_metacells) in enumerate(indices_of_metacells_per_region)
+                    is_marker_per_region_per_gene[region_index, position] = is_region_marker_gene(;
+                        indices_of_region_metacells,
+                        total_UMIs_per_metacell,
+                        UMIs_per_metacell,
+                        linear_fraction_per_metacell,
+                        log_linear_fraction_per_metacell,
+                        region_log_linear_fraction,
+                        min_marker_gene_max_fraction,
+                        min_marker_gene_range_fold,
+                        min_marker_quantile,
+                        min_significant_gene_UMIs,
+                        gene_fraction_regularization,
+                    )
+                end
+                return nothing
+            end
+            return nothing
         end
         return nothing
     end

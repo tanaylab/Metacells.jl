@@ -438,7 +438,7 @@ $(CONTRACT)
         neighbor_index_per_edge,
         distance_per_edge,
     )
-    set_matrix!(  # NOJET
+    set_matrix!(
         daf,
         "metacell",
         "metacell",
