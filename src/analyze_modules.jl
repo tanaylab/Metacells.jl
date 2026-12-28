@@ -25,11 +25,13 @@ using ..AnalyzeMetacells
 using ..Contracts
 using ..Defaults
 
+import ..AnalyzeCells.indices_of_positive_entries
+import ..AnalyzeCells.indices_where
+import ..AnalyzeCells.items_per_batch_by_bytes
 import ..AnalyzeCells.sum_cell_UMIs_per_position!
-import ..Contracts.get_sparse_matrix
 import ..Contracts.require_sparse_matrix
 import Random.default_rng
-import TanayLabUtilities.ParallelLoops.is_stored_in_bits
+import SparseArrays.AbstractSparseMatrixCSC
 
 # Needed because of JET:
 import Metacells.Contracts.block_axis
@@ -205,7 +207,6 @@ $(CONTRACT)
     n_metacells = axis_length(daf, "metacell")
     n_blocks = axis_length(daf, "block")
     n_modules = axis_length(daf, "module")
-    n_genes = axis_length(daf, "gene")
     name_per_block = axis_vector(daf, "block")
 
     stored_block_index_per_metacell = get_query(daf, "@ metacell : block : index")
@@ -218,7 +219,7 @@ $(CONTRACT)
     stored_std_linear_fraction_in_environment_cells_per_module_per_block =
         get_matrix(daf, "module", "block", "std_linear_fraction_in_environment_cells")
     stored_is_in_neighborhood_per_other_block_per_base_block = get_matrix(daf, "block", "block", "is_in_neighborhood")
-    UMIs_per_gene_per_cell = get_sparse_matrix(daf, "gene", "cell", "UMIs")
+    stored_UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs")
     stored_total_UMIs_per_cell = get_vector(daf, "cell", "total_UMIs")
     std_fraction_regularization_per_block = compute_std_fraction_regularization_per_block(daf; std_UMIs_regularization)
 
@@ -235,12 +236,21 @@ $(CONTRACT)
         is_in_neighborhood_per_other_block_per_base_block =
             plain_array(stored_is_in_neighborhood_per_other_block_per_base_block)
         total_UMIs_per_cell = plain_array(stored_total_UMIs_per_cell)
+        # The cell UMIs are read one column at a time, in storage order, so all of them are never held.
+        UMIs_per_gene_per_cell = canonical_array(stored_UMIs_per_gene_per_cell.array)
+        require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
+        scoring = FoundModulesScoring(;
+            is_found_per_module_per_block,
+            module_index_per_gene_per_block,
+            mean_linear_fraction_in_environment_cells_per_module_per_block,
+            std_linear_fraction_in_environment_cells_per_module_per_block,
+            std_fraction_regularization_per_block,
+        )
 
         block_index_per_cell = block_indices_of_cells(block_index_per_metacell, metacell_index_per_cell)
         cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
         n_cells_per_block = length.(cell_indices_per_block)
         n_region_cells_per_block = vec(transpose(is_in_neighborhood_per_other_block_per_base_block) * n_cells_per_block)
-        max_n_region_cells = maximum(n_region_cells_per_block)
         max_n_block_modules = maximum(n_modules_per_block)
         n_metacells_per_block = zeros(Int, n_blocks)
         for block_index in block_index_per_metacell
@@ -250,114 +260,110 @@ $(CONTRACT)
             maximum(vec(transpose(is_in_neighborhood_per_other_block_per_base_block) * n_metacells_per_block))
 
         n_workers = max_worker_id(n_blocks)
-        z_score_per_max_module_per_max_region_cell_per_worker =
-            Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_region_cells) for _ in 1:n_workers]
-        module_UMIs_per_max_module_per_max_region_cell_per_worker =
-            Matrix{UInt32}[Matrix{UInt32}(undef, max_n_block_modules, max_n_region_cells) for _ in 1:n_workers]
         mean_cells_z_score_per_max_module_per_max_region_metacell_per_worker =
             Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_region_metacells) for _ in 1:n_workers]
         metacell_index_per_max_region_metacell_per_worker =
             Vector{Int}[Vector{Int}(undef, max_n_region_metacells) for _ in 1:n_workers]
-        is_found_per_module_per_worker = BitVector[BitVector(undef, n_modules) for _ in 1:n_workers]
-        found_position_per_gene_per_worker = Vector{Int}[Vector{Int}(undef, n_genes) for _ in 1:n_workers]
         mean_cells_z_score_per_metacell_per_module_per_block = Vector{AbstractMatrix{Float32}}(undef, n_blocks)
 
-        parallel_loop_wo_rng(
-            1:n_blocks;
-            weights = n_region_cells_per_block,
-            progress = DebugProgress(
-                sum(n_region_cells_per_block);
-                group = :mcs_loops,
-                desc = "mean_cells_z_score_per_block_per_module_per_metacell",
-            ),
-        ) do block_index
-            worker_id = current_worker_id(block_index, n_blocks)
-            @views is_in_neighborhood_per_other_block =
-                is_in_neighborhood_per_other_block_per_base_block[:, block_index]
-            indices_of_region_cells = members_of_groups(cell_indices_per_block, is_in_neighborhood_per_other_block)
-            n_region_cells = length(indices_of_region_cells)
-            @assert n_region_cells == n_region_cells_per_block[block_index]
+        # The blocks are done in batches, whose region cells, their z-scores, and their places in the z-scores fit the
+        # memory of a sweep.
+        bytes_per_block = bytes_per_neighborhood_block(scoring.found_modules, n_region_cells_per_block)
+        for batch_block_indices in items_per_batch_by_bytes(bytes_per_block)
+            indices_of_region_cells_per_batch_block, z_score_per_found_module_per_region_cell_per_batch_block =
+                compute_z_score_per_found_module_per_neighborhood_cell_per_batch_block(;
+                    batch_block_indices,
+                    block_index_per_cell,
+                    block_cell_indices_per_block = cell_indices_per_block,
+                    is_in_neighborhood_per_other_block_per_block = is_in_neighborhood_per_other_block_per_base_block,
+                    UMIs_per_gene_per_cell,
+                    total_UMIs_per_cell,
+                    scoring,
+                    sort_key_per_cell = metacell_index_per_cell,
+                )
 
-            # Order the cells by their metacell, so the cells of each metacell are a contiguous range of columns below.
-            indices_of_region_cells =
-                indices_of_region_cells[sortperm(metacell_index_per_cell[indices_of_region_cells])]
+            # The batch's results are bound here, so the loop's closure captures them unboxed.
+            let indices_of_region_cells_per_batch_block = indices_of_region_cells_per_batch_block,
+                z_score_per_found_module_per_region_cell_per_batch_block =
+                    z_score_per_found_module_per_region_cell_per_batch_block
 
-            n_block_modules = n_modules_per_block[block_index]
-            is_found_per_module = is_found_per_module_per_worker[worker_id]
-            @views z_score_per_found_module_per_region_cell =
-                z_score_per_max_module_per_max_region_cell_per_worker[worker_id][1:n_block_modules, 1:n_region_cells]
-            @views module_UMIs_per_found_module_per_region_cell =
-                module_UMIs_per_max_module_per_max_region_cell_per_worker[worker_id][
-                    1:n_block_modules,
-                    1:n_region_cells,
-                ]
-
-            setup_z_score_per_found_module_per_region_cell!(;
-                z_score_per_found_module_per_region_cell,
-                module_UMIs_per_found_module_per_region_cell,
-                is_found_per_module,
-                found_position_per_gene = found_position_per_gene_per_worker[worker_id],
-                block_index,
-                indices_of_region_cells,
-                is_found_per_module_per_block,
-                module_index_per_gene_per_block,
-                mean_linear_fraction_in_environment_cells_per_module_per_block,
-                std_linear_fraction_in_environment_cells_per_module_per_block,
-                std_fraction_regularization_per_block,
-                UMIs_per_gene_per_cell,
-                total_UMIs_per_cell,
-                n_genes,
-            )
-            @assert n_block_modules == sum(is_found_per_module)
-            indices_of_found_modules = findall(is_found_per_module)
-
-            # The region's metacells are visited in index order, each with the contiguous range of its cells.
-            mean_cells_z_score_per_found_module_per_region_metacell =
-                mean_cells_z_score_per_max_module_per_max_region_metacell_per_worker[worker_id]
-            metacell_index_per_region_metacell = metacell_index_per_max_region_metacell_per_worker[worker_id]
-            metacell_index_per_region_cell = metacell_index_per_cell[indices_of_region_cells]
-            n_region_metacells = 0
-            first_position = 1
-            while first_position <= n_region_cells
-                metacell_index = metacell_index_per_region_cell[first_position]
-                last_position = first_position
-                while last_position < n_region_cells &&
-                      metacell_index_per_region_cell[last_position + 1] == metacell_index
-                    last_position += 1
-                end
-                n_region_metacells += 1
-                metacell_index_per_region_metacell[n_region_metacells] = metacell_index
-
-                n_metacell_cells = last_position - first_position + 1
-                @views mean_cells_z_score_per_found_module =
-                    mean_cells_z_score_per_found_module_per_region_metacell[1:n_block_modules, n_region_metacells]
-                @checked_turbo for found_module_position in 1:n_block_modules
-                    sum_of_z_scores = 0.0
-                    for position in first_position:last_position
-                        sum_of_z_scores +=
-                            Float64(z_score_per_found_module_per_region_cell[found_module_position, position])
-                    end
-                    mean_cells_z_score_per_found_module[found_module_position] =
-                        Float32(sum_of_z_scores / n_metacell_cells)
-                end
-
-                first_position = last_position + 1
-            end
-
-            mean_cells_z_score_per_metacell_per_module_per_block[block_index] = bestify(
-                sparse_mean_cells_z_score_per_metacell_per_module(;
-                    mean_cells_z_score_per_found_module_per_region_metacell = view(
-                        mean_cells_z_score_per_found_module_per_region_metacell,
-                        1:n_block_modules,
-                        1:n_region_metacells,
+                parallel_loop_wo_rng(
+                    batch_block_indices;
+                    weights = view(n_region_cells_per_block, batch_block_indices),
+                    progress = DebugProgress(
+                        sum(view(n_region_cells_per_block, batch_block_indices));
+                        group = :mcs_loops,
+                        desc = "mean_cells_z_score_per_block_per_module_per_metacell",
                     ),
-                    metacell_index_per_region_metacell = view(metacell_index_per_region_metacell, 1:n_region_metacells),
-                    module_index_per_found_module = indices_of_found_modules,
-                    n_metacells,
-                    n_modules,
-                ),
-            )
-            return nothing
+                ) do block_index
+                    batch_position = block_index - first(batch_block_indices) + 1
+                    worker_id = current_worker_id(batch_position, length(batch_block_indices))
+                    # The region's cells are ordered by their metacell, so the cells of each metacell are a contiguous
+                    # range of columns below.
+                    indices_of_region_cells = indices_of_region_cells_per_batch_block[batch_position]
+                    n_region_cells = length(indices_of_region_cells)
+                    @assert n_region_cells == n_region_cells_per_block[block_index]
+                    z_score_per_found_module_per_region_cell =
+                        z_score_per_found_module_per_region_cell_per_batch_block[batch_position]
+                    indices_of_found_modules = scoring.found_modules.found_module_indices_per_block[block_index]
+                    n_block_modules = length(indices_of_found_modules)
+                    @assert n_block_modules == n_modules_per_block[block_index]
+
+                    # The region's metacells are visited in index order, each with the contiguous range of its cells.
+                    mean_cells_z_score_per_found_module_per_region_metacell =
+                        mean_cells_z_score_per_max_module_per_max_region_metacell_per_worker[worker_id]
+                    metacell_index_per_region_metacell = metacell_index_per_max_region_metacell_per_worker[worker_id]
+                    metacell_index_per_region_cell = metacell_index_per_cell[indices_of_region_cells]
+                    n_region_metacells = 0
+                    first_position = 1
+                    while first_position <= n_region_cells
+                        metacell_index = metacell_index_per_region_cell[first_position]
+                        last_position = first_position
+                        while last_position < n_region_cells &&
+                              metacell_index_per_region_cell[last_position + 1] == metacell_index
+                            last_position += 1
+                        end
+                        n_region_metacells += 1
+                        metacell_index_per_region_metacell[n_region_metacells] = metacell_index
+
+                        n_metacell_cells = last_position - first_position + 1
+                        @views mean_cells_z_score_per_found_module =
+                            mean_cells_z_score_per_found_module_per_region_metacell[
+                                1:n_block_modules,
+                                n_region_metacells,
+                            ]
+                        @checked_turbo for found_module_position in 1:n_block_modules
+                            sum_of_z_scores = 0.0
+                            for position in first_position:last_position
+                                sum_of_z_scores +=
+                                    Float64(z_score_per_found_module_per_region_cell[found_module_position, position])
+                            end
+                            mean_cells_z_score_per_found_module[found_module_position] =
+                                Float32(sum_of_z_scores / n_metacell_cells)
+                        end
+
+                        first_position = last_position + 1
+                    end
+
+                    mean_cells_z_score_per_metacell_per_module_per_block[block_index] = bestify(
+                        sparse_mean_cells_z_score_per_metacell_per_module(;
+                            mean_cells_z_score_per_found_module_per_region_metacell = view(
+                                mean_cells_z_score_per_found_module_per_region_metacell,
+                                1:n_block_modules,
+                                1:n_region_metacells,
+                            ),
+                            metacell_index_per_region_metacell = view(
+                                metacell_index_per_region_metacell,
+                                1:n_region_metacells,
+                            ),
+                            module_index_per_found_module = indices_of_found_modules,
+                            n_metacells,
+                            n_modules,
+                        ),
+                    )
+                    return nothing
+                end
+            end
         end
 
         # Writing into a packed repository runs a parallel loop of its own, so the matrices are written after the loop.
@@ -793,8 +799,6 @@ $(CONTRACT)
     n_cells = axis_length(daf, "cell")
     n_metacells = axis_length(daf, "metacell")
     n_blocks = axis_length(daf, "block")
-    n_modules = axis_length(daf, "module")
-    n_genes = axis_length(daf, "gene")
 
     stored_block_index_per_metacell = get_query(daf, "@ metacell : block : index")
     stored_metacell_index_per_cell = get_query(daf, "@ cell : metacell ?? 0 : index")
@@ -805,7 +809,7 @@ $(CONTRACT)
         get_matrix(daf, "module", "block", "mean_linear_fraction_in_environment_cells")
     stored_std_linear_fraction_in_environment_cells_per_module_per_block =
         get_matrix(daf, "module", "block", "std_linear_fraction_in_environment_cells")
-    UMIs_per_gene_per_cell = get_sparse_matrix(daf, "gene", "cell", "UMIs")
+    stored_UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs")
     stored_total_UMIs_per_cell = get_vector(daf, "cell", "total_UMIs")
     std_fraction_regularization_per_block = compute_std_fraction_regularization_per_block(daf; std_UMIs_regularization)
 
@@ -820,6 +824,16 @@ $(CONTRACT)
         std_linear_fraction_in_environment_cells_per_module_per_block =
             plain_array(stored_std_linear_fraction_in_environment_cells_per_module_per_block)
         total_UMIs_per_cell = plain_array(stored_total_UMIs_per_cell)
+        # The cell UMIs are read one column at a time, in storage order, so all of them are never held.
+        UMIs_per_gene_per_cell = canonical_array(stored_UMIs_per_gene_per_cell.array)
+        require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
+        scoring = FoundModulesScoring(;
+            is_found_per_module_per_block,
+            module_index_per_gene_per_block,
+            mean_linear_fraction_in_environment_cells_per_module_per_block,
+            std_linear_fraction_in_environment_cells_per_module_per_block,
+            std_fraction_regularization_per_block,
+        )
 
         block_index_per_cell = block_indices_of_cells(block_index_per_metacell, metacell_index_per_cell)
         cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks)
@@ -839,17 +853,21 @@ $(CONTRACT)
         # A cell with no metacell keeps the `Inf` (approved, and documented in the contract).
         z_score_per_cell = fill(Inf32, n_cells)
 
+        z_score_per_found_module_per_block_cell_per_block = compute_z_score_per_found_module_per_block_cell_per_block(;
+            scoring,
+            block_index_per_cell,
+            block_cell_indices_per_block = cell_indices_per_block,
+            UMIs_per_gene_per_cell,
+            total_UMIs_per_cell,
+        )
+
         n_workers = max_worker_id(n_blocks)
-        z_score_per_max_module_per_max_block_cell_per_worker =
-            Matrix{Float32}[Matrix{Float32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
+        metacell_order_per_max_block_cell_per_worker =
+            Vector{Int}[Vector{Int}(undef, max_n_block_cells) for _ in 1:n_workers]
         punctuated_distance_buffers_per_worker = PunctuatedDistanceBuffers[
             PunctuatedDistanceBuffers(; max_n_dims = max_n_block_modules, max_n_points = max_n_metacell_cells) for
             _ in 1:n_workers
         ]
-        is_found_per_module_per_worker = BitVector[BitVector(undef, n_modules) for _ in 1:n_workers]
-        module_UMIs_per_max_module_per_max_block_cell_per_worker =
-            Matrix{UInt32}[Matrix{UInt32}(undef, max_n_block_modules, max_n_block_cells) for _ in 1:n_workers]
-        found_position_per_gene_per_worker = Vector{Int}[Vector{Int}(undef, n_genes) for _ in 1:n_workers]
 
         parallel_loop_wo_rng(
             1:n_blocks;
@@ -867,51 +885,33 @@ $(CONTRACT)
                 return nothing  # UNTESTED
             end
 
-            # Order the cells by their metacell, so the cells of each metacell are a contiguous range of columns below.
-            indices_of_block_cells = indices_of_block_cells[sortperm(metacell_index_per_cell[indices_of_block_cells])]
-
-            n_block_modules = n_modules_per_block[block_index]
-            is_found_per_module = is_found_per_module_per_worker[worker_id]
-            @views z_score_per_found_module_per_block_cell =
-                z_score_per_max_module_per_max_block_cell_per_worker[worker_id][1:n_block_modules, 1:n_block_cells]
-            @views module_UMIs_per_found_module_per_block_cell =
-                module_UMIs_per_max_module_per_max_block_cell_per_worker[worker_id][1:n_block_modules, 1:n_block_cells]
-
-            setup_z_score_per_found_module_per_region_cell!(;
-                z_score_per_found_module_per_region_cell = z_score_per_found_module_per_block_cell,
-                module_UMIs_per_found_module_per_region_cell = module_UMIs_per_found_module_per_block_cell,
-                is_found_per_module,
-                found_position_per_gene = found_position_per_gene_per_worker[worker_id],
-                block_index,
-                indices_of_region_cells = indices_of_block_cells,
-                is_found_per_module_per_block,
-                module_index_per_gene_per_block,
-                mean_linear_fraction_in_environment_cells_per_module_per_block,
-                std_linear_fraction_in_environment_cells_per_module_per_block,
-                std_fraction_regularization_per_block,
-                UMIs_per_gene_per_cell,
-                total_UMIs_per_cell,
-                n_genes,
-            )
-            @assert n_block_modules == sum(is_found_per_module)
+            # The block's cells in the order of their metacell, so the cells of each metacell are a contiguous range of
+            # it. These are the columns of the block's z-scores.
+            @views metacell_order_per_block_cell =
+                metacell_order_per_max_block_cell_per_worker[worker_id][1:n_block_cells]
+            sortperm!(metacell_order_per_block_cell, view(metacell_index_per_cell, indices_of_block_cells))
+            z_score_per_found_module_per_block_cell = z_score_per_found_module_per_block_cell_per_block[block_index]
+            @assert size(z_score_per_found_module_per_block_cell, 1) == n_modules_per_block[block_index]
 
             # The center of a metacell's cells is its mean cells z-score in the block (see
             # `compute_tensor_of_mean_cells_z_score_per_block_per_module_per_metacell!`), so the distances are from it.
             punctuated_distance_buffers = punctuated_distance_buffers_per_worker[worker_id]
-            metacell_index_per_block_cell = metacell_index_per_cell[indices_of_block_cells]
             first_position = 1
             while first_position <= n_block_cells
-                metacell_index = metacell_index_per_block_cell[first_position]
+                metacell_index =
+                    metacell_index_per_cell[indices_of_block_cells[metacell_order_per_block_cell[first_position]]]
                 last_position = first_position
                 while last_position < n_block_cells &&
-                      metacell_index_per_block_cell[last_position + 1] == metacell_index
+                      metacell_index_per_cell[indices_of_block_cells[metacell_order_per_block_cell[last_position + 1]]] ==
+                      metacell_index
                     last_position += 1
                 end
 
+                @views block_cell_positions = metacell_order_per_block_cell[first_position:last_position]
                 squared_distance_per_metacell_cell = compute_punctuated_distance_z_score_per_point!(
-                    view(z_score_per_cell, view(indices_of_block_cells, first_position:last_position)),
+                    view(z_score_per_cell, view(indices_of_block_cells, block_cell_positions)),
                     z_score_per_found_module_per_block_cell,
-                    first_position:last_position;
+                    block_cell_positions;
                     buffers = punctuated_distance_buffers,
                 )
 
@@ -1103,7 +1103,7 @@ $(CONTRACT)
     @assert 0 <= normalized_UMIs_quantile <= 1
     @assert min_module_UMIs >= 0
 
-    n_genes = axis_length(daf, "gene")
+    n_blocks = axis_length(daf, "block")
     n_metacells = axis_length(daf, "metacell")
     n_modules = axis_length(daf, "module")
 
@@ -1112,7 +1112,7 @@ $(CONTRACT)
     stored_module_index_per_gene_per_block = get_query(daf, "@ gene @ block :: module ?? 0 : index")
     stored_is_found_per_module_per_block = get_matrix(daf, "module", "block", "is_found")
 
-    UMIs_per_gene_per_cell = get_sparse_matrix(daf, "gene", "cell", "UMIs")
+    stored_UMIs_per_gene_per_cell = get_matrix(daf, "gene", "cell", "UMIs")
     stored_total_UMIs_per_cell = get_vector(daf, "cell", "total_UMIs")
     stored_n_cells_per_metacell = get_vector(daf, "metacell", "n_cells")
 
@@ -1124,12 +1124,24 @@ $(CONTRACT)
         total_UMIs_per_cell = plain_array(densify(stored_total_UMIs_per_cell))
         n_cells_per_metacell = plain_array(stored_n_cells_per_metacell)
         max_n_metacell_cells = maximum(n_cells_per_metacell)
-        max_n_block_modules = maximum(sum(is_found_per_module_per_block; dims = 1); init = 0)
+        # The cell UMIs are read one column at a time, in storage order, so all of them are never held.
+        UMIs_per_gene_per_cell = canonical_array(stored_UMIs_per_gene_per_cell.array)
+        require_sparse_matrix(daf, "gene", "cell", "UMIs", UMIs_per_gene_per_cell)
 
         max_cells_dispersion_per_per_metacell = zeros(Float32, n_metacells)
         cells_dispersion_per_module_per_metacell = zeros(Float32, n_modules, n_metacells)
 
         cell_indices_per_metacell = collect_group_members(metacell_index_per_cell; n_groups = n_metacells)
+
+        # The module UMIs of each cell in the found modules of its metacell's block, in one sweep over the cells.
+        block_index_per_cell = block_indices_of_cells(block_index_per_metacell, metacell_index_per_cell)
+        block_position_per_cell, module_UMIs_per_found_module_per_block_cell_per_block =
+            compute_module_UMIs_per_found_module_per_block_cell_per_block(;
+                found_modules = FoundModules(; is_found_per_module_per_block, module_index_per_gene_per_block),
+                block_index_per_cell,
+                block_cell_indices_per_block = collect_group_members(block_index_per_cell; n_groups = n_blocks),
+                UMIs_per_gene_per_cell,
+            )
 
         n_workers = max_worker_id(n_metacells)
         total_UMIs_per_max_metacell_cell_per_worker =
@@ -1137,12 +1149,6 @@ $(CONTRACT)
         normalized_factor_per_max_metacell_cell_per_worker =
             Vector{Float32}[Vector{Float32}(undef, max_n_metacell_cells) for _ in 1:n_workers]
         mean_normalized_per_module_per_worker = Vector{Float32}[Vector{Float32}(undef, n_modules) for _ in 1:n_workers]
-        module_UMIs_per_max_module_per_max_metacell_cell_per_worker =
-            Matrix{UInt32}[Matrix{UInt32}(undef, max_n_block_modules, max_n_metacell_cells) for _ in 1:n_workers]
-        found_position_per_gene_per_worker = Vector{Int}[zeros(Int, n_genes) for _ in 1:n_workers]
-
-        gene_indices_per_module_per_block =
-            collect_gene_indices_per_module_per_block(module_index_per_gene_per_block, n_modules)
 
         parallel_loop_wo_rng(
             1:n_metacells;
@@ -1170,41 +1176,14 @@ $(CONTRACT)
             @views is_found_per_module = is_found_per_module_per_block[:, block_index]
             @views cells_dispersion_per_module = cells_dispersion_per_module_per_metacell[:, metacell_index]
 
-            # The found positions are set on the genes of the found modules only, and reset after the sums.
-            gene_indices_per_module = gene_indices_per_module_per_block[block_index]
-            found_position_per_gene = found_position_per_gene_per_worker[worker_id]
-            n_found_modules = 0
-            for module_index in 1:n_modules
-                if is_found_per_module[module_index]
-                    n_found_modules += 1
-                    found_position_per_gene[gene_indices_per_module[module_index]] .= n_found_modules
-                end
-            end
-            @views module_UMIs_per_found_module_per_metacell_cell =
-                module_UMIs_per_max_module_per_max_metacell_cell_per_worker[worker_id][
-                    1:n_found_modules,
-                    1:n_metacell_cells,
-                ]
-            for (cell_position, cell_index) in enumerate(indices_of_metacell_cells)
-                sum_cell_UMIs_per_position!(
-                    view(module_UMIs_per_found_module_per_metacell_cell, :, cell_position),
-                    UMIs_per_gene_per_cell,
-                    found_position_per_gene,
-                    cell_index,
-                )
-            end
-            for module_index in 1:n_modules
-                if is_found_per_module[module_index]
-                    found_position_per_gene[gene_indices_per_module[module_index]] .= 0
-                end
-            end
-
+            module_UMIs_per_found_module_per_block_cell =
+                module_UMIs_per_found_module_per_block_cell_per_block[block_index]
             max_cells_dispersion_per_per_metacell[metacell_index] = maximal_cells_dispersion_of_modules!(;
                 cells_dispersion_per_module,
                 mean_normalized_per_module = mean_normalized_per_module_per_worker[worker_id],
                 indices_of_cells = indices_of_metacell_cells,
-                module_UMIs_per_found_module_per_region_cell = module_UMIs_per_found_module_per_metacell_cell,
-                region_positions_of_cells = 1:n_metacell_cells,
+                module_UMIs_per_found_module_per_region_cell = module_UMIs_per_found_module_per_block_cell,
+                region_positions_of_cells = view(block_position_per_cell, indices_of_metacell_cells),
                 total_UMIs_per_cell,
                 is_found_per_module,
                 total_UMIs_per_max_cells = total_UMIs_per_max_metacell_cell,
@@ -1230,25 +1209,6 @@ $(CONTRACT)
     end
 
     return nothing
-end
-
-# The indices of the genes of each module in each block, given the module of each gene in each block (zero for none).
-function collect_gene_indices_per_module_per_block(
-    module_index_per_gene_per_block::AbstractMatrix{<:Integer},
-    n_modules::Integer,
-)::Vector{Vector{Vector{Int}}}
-    n_genes, n_blocks = size(module_index_per_gene_per_block)
-    gene_indices_per_module_per_block = Vector{Vector{Int}}[Vector{Int}[Int[] for _ in 1:n_modules] for _ in 1:n_blocks]
-    for block_index in 1:n_blocks
-        gene_indices_per_module = gene_indices_per_module_per_block[block_index]
-        for gene_index in 1:n_genes
-            module_index = module_index_per_gene_per_block[gene_index, block_index]
-            if module_index > 0
-                push!(gene_indices_per_module[module_index], gene_index)
-            end
-        end
-    end
-    return gene_indices_per_module_per_block
 end
 
 # The block of the metacell of each cell, and zero for the cells which have no metacell.
@@ -1278,112 +1238,6 @@ Base.@nospecializeinfer function compute_std_fraction_regularization_per_block(
     end
 end
 
-# Fill `z_score_per_found_module_per_region_cell` (rows = the block's found modules in `findall(is_found_per_module)`
-# order, columns = the given region cells) with the environment-normalized z-score of each found module's linear
-# fraction - the space cells are clustered in, and `module_UMIs_per_found_module_per_region_cell` (in the same layout)
-# with the module UMIs the z-scores are computed from. Fills the caller's `is_found_per_module` and
-# `found_position_per_gene` buffers from the block. This is the shared setup around
-# [`compute_z_score_per_found_module_per_region_cell!`](@ref); the caller owns (and sizes) the reused buffers.
-function setup_z_score_per_found_module_per_region_cell!(;
-    z_score_per_found_module_per_region_cell::AbstractMatrix{<:AbstractFloat},
-    module_UMIs_per_found_module_per_region_cell::AbstractMatrix{UInt32},
-    is_found_per_module::BitVector,
-    found_position_per_gene::AbstractVector{<:Integer},
-    block_index::Integer,
-    indices_of_region_cells::AbstractVector{<:Integer},
-    is_found_per_module_per_block::Union{AbstractMatrix{Bool}, BitMatrix},
-    module_index_per_gene_per_block::AbstractMatrix{<:Integer},
-    mean_linear_fraction_in_environment_cells_per_module_per_block::AbstractMatrix{<:AbstractFloat},
-    std_linear_fraction_in_environment_cells_per_module_per_block::AbstractMatrix{<:AbstractFloat},
-    std_fraction_regularization_per_block::AbstractVector{<:AbstractFloat},
-    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
-    total_UMIs_per_cell::AbstractVector{<:Integer},
-    n_genes::Integer,
-)::Nothing
-    is_found_per_module .= @view is_found_per_module_per_block[:, block_index]
-
-    # The group of each gene for summing the module UMIs: the position of its module among the found modules, or 0.
-    found_position_per_module = cumsum(is_found_per_module)
-    @views module_index_per_gene = module_index_per_gene_per_block[:, block_index]
-    for gene_index in 1:n_genes
-        module_index = module_index_per_gene[gene_index]
-        found_position_per_gene[gene_index] =
-            module_index > 0 && is_found_per_module[module_index] ? found_position_per_module[module_index] : 0
-    end
-
-    @views mean_linear_fraction_in_environment_cells_per_module =
-        mean_linear_fraction_in_environment_cells_per_module_per_block[:, block_index]
-    @views std_linear_fraction_in_environment_cells_per_module =
-        std_linear_fraction_in_environment_cells_per_module_per_block[:, block_index]
-
-    compute_z_score_per_found_module_per_region_cell!(;
-        z_score_per_found_module_per_region_cell,
-        module_UMIs_per_found_module_per_region_cell,
-        UMIs_per_gene_per_cell,
-        total_UMIs_per_cell,
-        is_found_per_module,
-        found_position_per_gene,
-        indices_of_region_cells,
-        mean_linear_fraction_in_environment_cells_per_module,
-        std_linear_fraction_in_environment_cells_per_module,
-        std_fraction_regularization = std_fraction_regularization_per_block[block_index],
-    )
-
-    return nothing
-end
-
-function compute_z_score_per_found_module_per_region_cell!(;
-    z_score_per_found_module_per_region_cell::AbstractMatrix{<:AbstractFloat},
-    module_UMIs_per_found_module_per_region_cell::AbstractMatrix{UInt32},
-    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
-    total_UMIs_per_cell::AbstractVector{<:Integer},
-    is_found_per_module::BitVector,
-    found_position_per_gene::AbstractVector{<:Integer},
-    indices_of_region_cells::AbstractVector{<:Integer},
-    mean_linear_fraction_in_environment_cells_per_module::AbstractVector{<:AbstractFloat},
-    std_linear_fraction_in_environment_cells_per_module::AbstractVector{<:AbstractFloat},
-    std_fraction_regularization::AbstractFloat,
-)::Nothing
-    n_region_cells = length(indices_of_region_cells)
-    found_module_indices = findall(is_found_per_module)
-    n_found_modules = length(found_module_indices)
-    @assert size(z_score_per_found_module_per_region_cell) == (n_found_modules, n_region_cells)
-    @assert size(module_UMIs_per_found_module_per_region_cell) == (n_found_modules, n_region_cells)
-    @assert !is_stored_in_bits(total_UMIs_per_cell) "the gathered total_UMIs_per_cell can't be stored in bits"
-    if n_found_modules == 0
-        return nothing  # UNTESTED
-    end
-
-    # Each region cell's stored (gene) values are read once, and added to the sum of the gene's found module.
-    compute_grouped_reduction!(
-        module_UMIs_per_found_module_per_region_cell,
-        Sum(; type = UInt32),
-        view(UMIs_per_gene_per_cell, :, indices_of_region_cells),
-        found_position_per_gene,
-        n_found_modules,
-    )
-
-    for (found_module_position, module_index) in enumerate(found_module_indices)
-        mean_linear_fraction = mean_linear_fraction_in_environment_cells_per_module[module_index]
-        std_linear_fraction = std_linear_fraction_in_environment_cells_per_module[module_index]
-        @assert std_linear_fraction > 0
-        @checked_turbo for region_cell_position in 1:n_region_cells
-            # `@turbo` would sign extend a narrow unsigned index.
-            cell_index = Int(indices_of_region_cells[region_cell_position])
-            z_score_per_found_module_per_region_cell[found_module_position, region_cell_position] =
-                regularized_module_z_score(
-                    module_UMIs_per_found_module_per_region_cell[found_module_position, region_cell_position],
-                    total_UMIs_per_cell[cell_index],
-                    mean_linear_fraction,
-                    std_linear_fraction,
-                    std_fraction_regularization,
-                )
-        end
-    end
-
-    return nothing
-end
-
 # The regularized z-score of a cell's module UMIs, against the module's linear fraction in the environment cells. The
 # arithmetic is in `Float64`. The types are `Real` because `@turbo` calls this with SIMD vectors.
 @inline function regularized_module_z_score(  # UNTESTED
@@ -1396,6 +1250,457 @@ end
     delta_fraction = Float64(module_UMIs) / total_UMIs - Float64(mean_linear_fraction)
     return (delta_fraction + copysign(Float64(std_fraction_regularization), delta_fraction)) /
            (Float64(std_linear_fraction) + Float64(std_fraction_regularization))
+end
+
+# The found modules of each block (in ascending order), the position of each gene's module among its block's found
+# modules (0 if the gene is in no module, or its module isn't found in the block), and the module of each gene in each
+# block. This is what summing the UMIs of a cell in the found modules of a block takes. The found positions are one
+# lookup per stored UMI, of the smallest unsigned type that holds them, so a sweep over cells of many blocks keeps more
+# of them in cache.
+struct FoundModules{P <: Unsigned, G <: AbstractMatrix{<:Integer}}
+    found_module_indices_per_block::Vector{Vector{UInt32}}
+    found_position_per_gene_per_block::Matrix{P}
+    module_index_per_gene_per_block::G
+end
+
+function FoundModules(;
+    is_found_per_module_per_block::AbstractMatrix{Bool},
+    module_index_per_gene_per_block::AbstractMatrix{<:Integer},
+)::FoundModules
+    n_modules, n_blocks = size(is_found_per_module_per_block)
+    @assert n_modules <= typemax(UInt32)
+    @assert size(module_index_per_gene_per_block, 2) == n_blocks
+    found_module_indices_per_block = Vector{UInt32}[
+        Vector{UInt32}(findall(view(is_found_per_module_per_block, :, block_index))) for block_index in 1:n_blocks
+    ]
+    found_position_per_module_per_block = zeros(UInt32, size(is_found_per_module_per_block))
+    for (block_index, found_module_indices) in enumerate(found_module_indices_per_block)
+        found_position_per_module_per_block[found_module_indices, block_index] .= 1:length(found_module_indices)
+    end
+
+    max_n_found_modules = maximum(length, found_module_indices_per_block; init = 0)
+    found_position_type = if max_n_found_modules <= typemax(UInt8)
+        UInt8
+    elseif max_n_found_modules <= typemax(UInt16)
+        UInt16
+    else
+        UInt32
+    end
+    found_position_per_gene_per_block = zeros(found_position_type, size(module_index_per_gene_per_block))
+    fill_found_position_per_gene_per_block!(
+        found_position_per_gene_per_block,
+        module_index_per_gene_per_block,
+        found_position_per_module_per_block,
+    )
+
+    return FoundModules(
+        found_module_indices_per_block,
+        found_position_per_gene_per_block,
+        module_index_per_gene_per_block,
+    )
+end
+
+# Set the found position of each gene in each block, from the module of the gene in the block and the found position of
+# the module in the block (0 for no module).
+function fill_found_position_per_gene_per_block!(
+    found_position_per_gene_per_block::Matrix{<:Unsigned},
+    module_index_per_gene_per_block::AbstractMatrix{<:Integer},
+    found_position_per_module_per_block::AbstractMatrix{<:Integer},
+)::Nothing
+    n_genes, n_blocks = size(found_position_per_gene_per_block)
+    parallel_loop_wo_rng(1:n_blocks; name = "found_position_per_gene_per_block") do block_index
+        for gene_index in 1:n_genes
+            module_index = module_index_per_gene_per_block[gene_index, block_index]
+            if module_index > 0
+                found_position_per_gene_per_block[gene_index, block_index] =
+                    found_position_per_module_per_block[module_index, block_index]
+            end
+        end
+        return nothing
+    end
+    return nothing
+end
+
+# What the z-scores of a cell in the found modules of a block take: the `found_modules`, and the environment's
+# statistics of each module in each block.
+struct FoundModulesScoring{
+    P <: Unsigned,
+    G <: AbstractMatrix{<:Integer},
+    M <: AbstractMatrix{<:AbstractFloat},
+    S <: AbstractMatrix{<:AbstractFloat},
+    R <: AbstractVector{<:AbstractFloat},
+}
+    found_modules::FoundModules{P, G}
+    mean_linear_fraction_in_environment_cells_per_module_per_block::M
+    std_linear_fraction_in_environment_cells_per_module_per_block::S
+    std_fraction_regularization_per_block::R
+end
+
+function FoundModulesScoring(;
+    is_found_per_module_per_block::AbstractMatrix{Bool},
+    module_index_per_gene_per_block::AbstractMatrix{<:Integer},
+    mean_linear_fraction_in_environment_cells_per_module_per_block::AbstractMatrix{<:AbstractFloat},
+    std_linear_fraction_in_environment_cells_per_module_per_block::AbstractMatrix{<:AbstractFloat},
+    std_fraction_regularization_per_block::AbstractVector{<:AbstractFloat},
+)::FoundModulesScoring
+    return FoundModulesScoring(
+        FoundModules(; is_found_per_module_per_block, module_index_per_gene_per_block),
+        mean_linear_fraction_in_environment_cells_per_module_per_block,
+        std_linear_fraction_in_environment_cells_per_module_per_block,
+        std_fraction_regularization_per_block,
+    )
+end
+
+# Sum the UMIs of a cell in each found module of the `block_index`, from its stored genes and their UMIs, in the start
+# of the `module_UMIs_per_max_found_module`. Return the number of the block's found modules.
+@inline function sum_cell_UMIs_per_found_module!(
+    module_UMIs_per_max_found_module::AbstractVector{UInt32},
+    found_modules::FoundModules;
+    block_index::Integer,
+    gene_index_per_stored::AbstractVector{<:Integer},
+    UMIs_per_stored::AbstractVector{<:Integer},
+)::Int
+    n_found_modules = length(found_modules.found_module_indices_per_block[block_index])
+    @views module_UMIs_per_found_module = module_UMIs_per_max_found_module[1:n_found_modules]
+    fill!(module_UMIs_per_found_module, 0)
+
+    found_position_per_gene_per_block = found_modules.found_position_per_gene_per_block
+    @inbounds for stored_index in eachindex(gene_index_per_stored)
+        found_position = found_position_per_gene_per_block[gene_index_per_stored[stored_index], block_index]
+        if found_position > 0
+            module_UMIs_per_found_module[found_position] += UMIs_per_stored[stored_index]
+        end
+    end
+
+    return n_found_modules
+end
+
+# Set the z-scores of a cell in the found modules of the `block_index`, from its stored genes, their UMIs, and its total
+# UMIs. The cell's UMIs of each found module are summed in the start of the `module_UMIs_per_max_found_module`.
+@inline function compute_cell_z_score_per_found_module!(
+    z_score_per_found_module::AbstractVector{<:AbstractFloat},
+    module_UMIs_per_max_found_module::AbstractVector{UInt32},
+    scoring::FoundModulesScoring;
+    block_index::Integer,
+    gene_index_per_stored::AbstractVector{<:Integer},
+    UMIs_per_stored::AbstractVector{<:Integer},
+    total_UMIs::Integer,
+)::Nothing
+    n_found_modules = sum_cell_UMIs_per_found_module!(
+        module_UMIs_per_max_found_module,
+        scoring.found_modules;
+        block_index,
+        gene_index_per_stored,
+        UMIs_per_stored,
+    )
+    @assert length(z_score_per_found_module) == n_found_modules
+
+    std_fraction_regularization = scoring.std_fraction_regularization_per_block[block_index]
+    @inbounds for (found_position, module_index) in
+                  enumerate(scoring.found_modules.found_module_indices_per_block[block_index])
+        std_linear_fraction =
+            scoring.std_linear_fraction_in_environment_cells_per_module_per_block[module_index, block_index]
+        @assert std_linear_fraction > 0
+        z_score_per_found_module[found_position] = regularized_module_z_score(
+            module_UMIs_per_max_found_module[found_position],
+            total_UMIs,
+            scoring.mean_linear_fraction_in_environment_cells_per_module_per_block[module_index, block_index],
+            std_linear_fraction,
+            std_fraction_regularization,
+        )
+    end
+
+    return nothing
+end
+
+# The bytes of each block's neighborhood cells, their z-scores in the block's found modules, and their places in the
+# z-scores, as `compute_z_score_per_found_module_per_neighborhood_cell_per_batch_block` takes them, given the number of
+# the neighborhood cells of each block.
+function bytes_per_neighborhood_block(
+    found_modules::FoundModules,
+    n_neighborhood_cells_per_block::AbstractVector{<:Integer},
+)::Vector{Int}
+    return Int[
+        (4 * length(found_module_indices) + 12) * n_neighborhood_cells for
+        (found_module_indices, n_neighborhood_cells) in
+        zip(found_modules.found_module_indices_per_block, n_neighborhood_cells_per_block)
+    ]
+end
+
+# The neighborhood cells of each of the `batch_block_indices` (in ascending order), and their z-scores of the block's
+# found modules. A block's neighborhood cells are the cells of the blocks in its neighborhood. The z-scores are computed
+# in one sweep over the cells in storage order. Each cell's places in the z-scores are its (batch block, column) pairs,
+# in the order of the batch blocks. Given a `sort_key_per_cell`, the neighborhood cells of each block are sorted by it
+# (stably), so the cells of the same key are a contiguous range of columns.
+function compute_z_score_per_found_module_per_neighborhood_cell_per_batch_block(;
+    batch_block_indices::AbstractUnitRange{<:Integer},
+    block_index_per_cell::AbstractVector{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{UInt32}},
+    is_in_neighborhood_per_other_block_per_block::Union{AbstractMatrix{Bool}, BitMatrix},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
+    total_UMIs_per_cell::AbstractVector{<:Integer},
+    scoring::FoundModulesScoring,
+    sort_key_per_cell::Maybe{AbstractVector{<:Integer}} = nothing,
+)::Tuple{Vector{Vector{UInt32}}, Vector{Matrix{Float32}}}
+    @assert UMIs_per_gene_per_cell isa AbstractSparseMatrixCSC
+    n_cells = length(block_index_per_cell)
+    n_blocks = length(block_cell_indices_per_block)
+    n_batch_blocks = length(batch_block_indices)
+    @assert n_batch_blocks <= typemax(UInt32)
+
+    # The positions of the batch blocks whose neighborhood holds each block, in ascending order.
+    batch_positions_per_block = Vector{UInt32}[UInt32[] for _ in 1:n_blocks]
+    for (batch_position, block_index) in enumerate(batch_block_indices)
+        for other_block_index in findall(view(is_in_neighborhood_per_other_block_per_block, :, block_index))
+            push!(batch_positions_per_block[other_block_index], batch_position)
+        end
+    end
+
+    indices_of_neighborhood_cells_per_batch_block = Vector{Vector{UInt32}}(undef, n_batch_blocks)
+    parallel_loop_wo_rng(1:n_batch_blocks; name = "neighborhood_cells_per_batch_block") do batch_position
+        block_index = batch_block_indices[batch_position]
+        indices_of_neighborhood_cells = members_of_groups(
+            block_cell_indices_per_block,
+            view(is_in_neighborhood_per_other_block_per_block, :, block_index),
+        )
+        if sort_key_per_cell !== nothing
+            indices_of_neighborhood_cells =
+                indices_of_neighborhood_cells[sortperm(sort_key_per_cell[indices_of_neighborhood_cells])]
+        end
+        indices_of_neighborhood_cells_per_batch_block[batch_position] = indices_of_neighborhood_cells
+        return nothing
+    end
+    z_score_per_found_module_per_neighborhood_cell_per_batch_block = Matrix{Float32}[
+        Matrix{Float32}(
+            undef,
+            length(scoring.found_modules.found_module_indices_per_block[block_index]),
+            length(indices_of_neighborhood_cells_per_batch_block[batch_position]),
+        ) for (batch_position, block_index) in enumerate(batch_block_indices)
+    ]
+
+    # The (batch block, column) pairs of each cell are from its first pair to just before the first pair of the next.
+    first_pair_per_cell = Vector{Int}(undef, n_cells + 1)
+    first_pair_per_cell[1] = 1
+    for cell_index in 1:n_cells
+        block_index = block_index_per_cell[cell_index]
+        n_cell_pairs = block_index == 0 ? 0 : length(batch_positions_per_block[block_index])
+        first_pair_per_cell[cell_index + 1] = first_pair_per_cell[cell_index] + n_cell_pairs
+    end
+    n_pairs = first_pair_per_cell[n_cells + 1] - 1
+    batch_position_per_pair = Vector{UInt32}(undef, n_pairs)
+    column_per_pair = Vector{UInt32}(undef, n_pairs)
+
+    # A cell's pair of a batch block is at the position of the batch block among those whose neighborhood holds the
+    # cell's block, so each batch block fills its own pairs.
+    parallel_loop_wo_rng(
+        1:n_batch_blocks;
+        weights = length.(indices_of_neighborhood_cells_per_batch_block),
+        name = "neighborhood_pairs_per_cell",
+    ) do batch_position
+        for (column, cell_index) in enumerate(indices_of_neighborhood_cells_per_batch_block[batch_position])
+            batch_positions = batch_positions_per_block[block_index_per_cell[cell_index]]
+            pair_index = first_pair_per_cell[cell_index] + searchsortedfirst(batch_positions, batch_position) - 1
+            batch_position_per_pair[pair_index] = batch_position
+            column_per_pair[pair_index] = column
+        end
+        return nothing
+    end
+
+    indices_of_swept_cells =
+        indices_where(cell_index -> first_pair_per_cell[cell_index + 1] > first_pair_per_cell[cell_index], n_cells)
+    n_swept_cells = length(indices_of_swept_cells)
+    max_n_block_modules = maximum(length, scoring.found_modules.found_module_indices_per_block; init = 0)
+    module_UMIs_per_max_found_module_per_worker =
+        Vector{UInt32}[Vector{UInt32}(undef, max_n_block_modules) for _ in 1:max_worker_id(n_swept_cells)]
+
+    parallel_foreach_column_wo_rng(
+        UMIs_per_gene_per_cell;
+        columns = indices_of_swept_cells,
+        name = "z_score_per_found_module_per_neighborhood_cell_per_batch_block",
+        progress = DebugProgress(
+            n_swept_cells;
+            group = :mcs_loops,
+            desc = "z_score_per_found_module_per_neighborhood_cell_per_batch_block",
+        ),
+        progress_chunk = 100,
+    ) do position, cell_index, UMIs_per_gene
+        gene_index_per_stored = SparseArrays.nonzeroinds(UMIs_per_gene)
+        UMIs_per_stored = nonzeros(UMIs_per_gene)
+        module_UMIs_per_max_found_module =
+            module_UMIs_per_max_found_module_per_worker[current_worker_id(position, n_swept_cells)]
+        total_UMIs = total_UMIs_per_cell[cell_index]
+        for pair_index in first_pair_per_cell[cell_index]:(first_pair_per_cell[cell_index + 1] - 1)
+            batch_position = batch_position_per_pair[pair_index]
+            z_score_per_found_module_per_neighborhood_cell =
+                z_score_per_found_module_per_neighborhood_cell_per_batch_block[batch_position]
+            column = column_per_pair[pair_index]
+            @views z_score_per_found_module = z_score_per_found_module_per_neighborhood_cell[:, column]
+            compute_cell_z_score_per_found_module!(
+                z_score_per_found_module,
+                module_UMIs_per_max_found_module,
+                scoring;
+                block_index = batch_block_indices[batch_position],
+                gene_index_per_stored,
+                UMIs_per_stored,
+                total_UMIs,
+            )
+        end
+        return nothing
+    end
+
+    return indices_of_neighborhood_cells_per_batch_block, z_score_per_found_module_per_neighborhood_cell_per_batch_block
+end
+
+# One sweep over the cells, in storage order, which sums the UMIs of each cell in the found modules of its block, and,
+# given a `FoundModulesScoring`, computes its z-scores in them. Returns the position of each cell among its block's
+# cells (0 for cells with no block), and, of each block, the z-scores (if computed) and the module UMIs (if
+# `module_UMIs`) of the found modules of the block's cells, in the order of `block_cell_indices_per_block`. What isn't
+# computed is empty.
+function sweep_found_modules_of_block_cells(
+    scoring::Union{FoundModules, FoundModulesScoring};
+    block_index_per_cell::AbstractVector{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
+    total_UMIs_per_cell::Maybe{AbstractVector{<:Integer}},
+    module_UMIs::Bool,
+)::Tuple{Vector{Int}, Vector{Matrix{Float32}}, Vector{Matrix{UInt32}}}
+    @assert UMIs_per_gene_per_cell isa AbstractSparseMatrixCSC
+    found_modules = scoring isa FoundModulesScoring ? scoring.found_modules : scoring
+    n_cells = length(block_index_per_cell)
+    block_position_per_cell = zeros(Int, n_cells)
+    for block_cell_indices in block_cell_indices_per_block
+        for (block_cell_position, cell_index) in enumerate(block_cell_indices)
+            block_position_per_cell[cell_index] = block_cell_position
+        end
+    end
+
+    n_found_modules_per_block = length.(found_modules.found_module_indices_per_block)
+    n_cells_per_block = length.(block_cell_indices_per_block)
+    z_score_per_found_module_per_block_cell_per_block = if scoring isa FoundModulesScoring
+        Matrix{Float32}[
+            Matrix{Float32}(undef, n_found_modules, n_block_cells) for
+            (n_found_modules, n_block_cells) in zip(n_found_modules_per_block, n_cells_per_block)
+        ]
+    else
+        Matrix{Float32}[]
+    end
+    module_UMIs_per_found_module_per_block_cell_per_block = if module_UMIs
+        Matrix{UInt32}[
+            Matrix{UInt32}(undef, n_found_modules, n_block_cells) for
+            (n_found_modules, n_block_cells) in zip(n_found_modules_per_block, n_cells_per_block)
+        ]
+    else
+        Matrix{UInt32}[]
+    end
+
+    indices_of_swept_cells = indices_of_positive_entries(block_index_per_cell)
+    n_swept_cells = length(indices_of_swept_cells)
+    max_n_block_modules = maximum(n_found_modules_per_block; init = 0)
+    module_UMIs_per_max_found_module_per_worker = Vector{UInt32}[
+        Vector{UInt32}(undef, module_UMIs ? 0 : max_n_block_modules) for _ in 1:max_worker_id(n_swept_cells)
+    ]
+    parallel_foreach_column_wo_rng(
+        UMIs_per_gene_per_cell;
+        columns = indices_of_swept_cells,
+        name = "sweep_found_modules_of_block_cells",
+        progress = DebugProgress(n_swept_cells; group = :mcs_loops, desc = "sweep_found_modules_of_block_cells"),
+        progress_chunk = 100,
+    ) do position, cell_index, UMIs_per_gene
+        block_index = block_index_per_cell[cell_index]
+        block_cell_position = block_position_per_cell[cell_index]
+        gene_index_per_stored = SparseArrays.nonzeroinds(UMIs_per_gene)
+        UMIs_per_stored = nonzeros(UMIs_per_gene)
+        module_UMIs_per_max_found_module = if module_UMIs
+            view(module_UMIs_per_found_module_per_block_cell_per_block[block_index], :, block_cell_position)
+        else
+            view(module_UMIs_per_max_found_module_per_worker[current_worker_id(position, n_swept_cells)], :)
+        end
+        if scoring isa FoundModulesScoring
+            @views compute_cell_z_score_per_found_module!(
+                z_score_per_found_module_per_block_cell_per_block[block_index][:, block_cell_position],
+                module_UMIs_per_max_found_module,
+                scoring;
+                block_index,
+                gene_index_per_stored,
+                UMIs_per_stored,
+                total_UMIs = total_UMIs_per_cell[cell_index],
+            )
+        else
+            sum_cell_UMIs_per_found_module!(
+                module_UMIs_per_max_found_module,
+                scoring;
+                block_index,
+                gene_index_per_stored,
+                UMIs_per_stored,
+            )
+        end
+        return nothing
+    end
+
+    return block_position_per_cell,
+    z_score_per_found_module_per_block_cell_per_block,
+    module_UMIs_per_found_module_per_block_cell_per_block
+end
+
+# The position of each cell among its block's cells (0 for cells with no block), and the z-scores and the UMIs of the
+# found modules of each block, of the cells of the block (in the order of `block_cell_indices_per_block`). This is one
+# sweep over the cells, in storage order.
+function compute_z_score_and_module_UMIs_per_found_module_per_block_cell_per_block(;
+    scoring::FoundModulesScoring,
+    block_index_per_cell::AbstractVector{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
+    total_UMIs_per_cell::AbstractVector{<:Integer},
+)::Tuple{Vector{Int}, Vector{Matrix{Float32}}, Vector{Matrix{UInt32}}}
+    return sweep_found_modules_of_block_cells(
+        scoring;
+        block_index_per_cell,
+        block_cell_indices_per_block,
+        UMIs_per_gene_per_cell,
+        total_UMIs_per_cell,
+        module_UMIs = true,
+    )
+end
+
+# The z-scores of the found modules of each block, of the cells of the block (in the order of
+# `block_cell_indices_per_block`). This is one sweep over the cells, in storage order.
+function compute_z_score_per_found_module_per_block_cell_per_block(;
+    scoring::FoundModulesScoring,
+    block_index_per_cell::AbstractVector{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
+    total_UMIs_per_cell::AbstractVector{<:Integer},
+)::Vector{Matrix{Float32}}
+    _, z_score_per_found_module_per_block_cell_per_block, _ = sweep_found_modules_of_block_cells(
+        scoring;
+        block_index_per_cell,
+        block_cell_indices_per_block,
+        UMIs_per_gene_per_cell,
+        total_UMIs_per_cell,
+        module_UMIs = false,
+    )
+    return z_score_per_found_module_per_block_cell_per_block
+end
+
+# The position of each cell among its block's cells (0 for cells with no block), and the UMIs of the found modules of
+# each block, of the cells of the block (in the order of `block_cell_indices_per_block`). This is one sweep over the
+# cells, in storage order.
+function compute_module_UMIs_per_found_module_per_block_cell_per_block(;
+    found_modules::FoundModules,
+    block_index_per_cell::AbstractVector{<:Integer},
+    block_cell_indices_per_block::AbstractVector{<:AbstractVector{<:Integer}},
+    UMIs_per_gene_per_cell::AbstractMatrix{<:Integer},
+)::Tuple{Vector{Int}, Vector{Matrix{UInt32}}}
+    block_position_per_cell, _, module_UMIs_per_found_module_per_block_cell_per_block =
+        sweep_found_modules_of_block_cells(
+            found_modules;
+            block_index_per_cell,
+            block_cell_indices_per_block,
+            UMIs_per_gene_per_cell,
+            total_UMIs_per_cell = nothing,
+            module_UMIs = true,
+        )
+    return block_position_per_cell, module_UMIs_per_found_module_per_block_cell_per_block
 end
 
 # Fill `z_score_per_point` with the punctuated z score of the distance of each point of a group from the group's center,

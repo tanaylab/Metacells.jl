@@ -1115,19 +1115,6 @@ end
     return nothing
 end
 
-# Set `UMIs_per_position` to the sums of the UMIs of the cell `cell_index` (a column of `UMIs_per_gene_per_cell`) per
-# position of its genes in `position_per_gene`. A gene whose position is zero isn't summed.
-@inline function sum_cell_UMIs_per_position!(
-    UMIs_per_position::AbstractVector{<:Unsigned},
-    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
-    position_per_gene::AbstractVector{<:Integer},
-    cell_index::Integer,
-)::Nothing
-    fill!(UMIs_per_position, 0)
-    add_cell_UMIs_per_position!(UMIs_per_position, UMIs_per_gene_per_cell, position_per_gene, cell_index)
-    return nothing
-end
-
 # Set `UMIs_per_position` to the sums of the UMIs of a cell's sparse `column` per position of its genes in
 # `position_per_gene`. A gene whose position is zero isn't summed.
 @inline function sum_cell_UMIs_per_position!(
@@ -1140,24 +1127,6 @@ end
         UMIs_per_position,
         SparseArrays.nonzeroinds(column),
         nonzeros(column),
-        position_per_gene,
-    )
-    return nothing
-end
-
-# Add to `UMIs_per_position` the UMIs of the cell `cell_index` (a column of `UMIs_per_gene_per_cell`) per position of
-# its genes in `position_per_gene`. A gene whose position is zero isn't added.
-@inline function add_cell_UMIs_per_position!(
-    UMIs_per_position::AbstractVector{<:Unsigned},
-    UMIs_per_gene_per_cell::SparseMatrixCSC{<:Integer},
-    position_per_gene::AbstractVector{<:Integer},
-    cell_index::Integer,
-)::Nothing
-    stored_indices = nzrange(UMIs_per_gene_per_cell, cell_index)
-    add_cell_UMIs_per_position!(
-        UMIs_per_position,
-        view(rowvals(UMIs_per_gene_per_cell), stored_indices),
-        view(nonzeros(UMIs_per_gene_per_cell), stored_indices),
         position_per_gene,
     )
     return nothing

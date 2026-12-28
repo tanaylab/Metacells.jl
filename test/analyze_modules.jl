@@ -1,6 +1,10 @@
 import Metacells.AnalyzeModules.compute_punctuated_distance_z_score_per_point!
 import Metacells.AnalyzeModules.compute_stats_of_linear_fraction_in_region_cells_per_module_per_block
-import Metacells.AnalyzeModules.compute_z_score_per_found_module_per_region_cell!
+import Metacells.AnalyzeModules.compute_module_UMIs_per_found_module_per_block_cell_per_block
+import Metacells.AnalyzeModules.compute_z_score_and_module_UMIs_per_found_module_per_block_cell_per_block
+import Metacells.AnalyzeModules.FoundModules
+import Metacells.AnalyzeModules.FoundModulesScoring
+import Metacells.AnalyzeModules.regularized_module_z_score
 import Metacells.AnalyzeModules.PunctuatedDistanceBuffers
 import Metacells.AnalyzeModules.sparse_mean_cells_z_score_per_metacell_per_module
 
@@ -194,35 +198,96 @@ nested_test("analyze_modules") do
                      """) compute_matrix_of_cells_dispersion_per_metacell_per_module!(daf; overwrite = true)
     end
 
-    # `UInt8` indices from 128 up are gathered as they are, not as negative numbers.
-    nested_test("compute_z_score_per_found_module_per_region_cell takes narrow unsigned indices") do
+    # The sweep of the cells of each block gives each cell the z-scores and the UMIs of its block's found modules.
+    # `UInt8` block indices give the same, for cells from index 128 up as well.
+    nested_test("sweep_found_modules_of_block_cells") do
         rng = MersenneTwister(123)
         n_cells = 250
+        n_blocks = 2
         UMIs_per_gene_per_cell = sparse(UInt32.(rand(rng, 0:5, 6, n_cells)))
         total_UMIs_per_cell = UInt32.(vec(sum(UMIs_per_gene_per_cell; dims = 1))) .+ UInt32(10)
-        # Of the three modules, the second isn't found. The fifth gene is in no found module.
-        is_found_per_module = BitVector([true, false, true])
-        found_position_per_gene = [1, 1, 2, 2, 0, 1]
-        indices_of_region_cells = collect(UInt32, 2:2:n_cells)
-        z_score_per_found_module_per_region_cell_per_index_type = Matrix{Float32}[]
-        for indices in (indices_of_region_cells, UInt8.(indices_of_region_cells))
-            z_score_per_found_module_per_region_cell = Matrix{Float32}(undef, 2, length(indices))
-            compute_z_score_per_found_module_per_region_cell!(;
-                z_score_per_found_module_per_region_cell,
-                module_UMIs_per_found_module_per_region_cell = Matrix{UInt32}(undef, 2, length(indices)),
+        # Every third cell has no block.
+        block_index_per_cell = [cell_index % 3 == 0 ? 0 : 1 + cell_index % 2 for cell_index in 1:n_cells]
+        # Of the three modules, the second isn't found in the first block. The fifth gene is in no module.
+        is_found_per_module_per_block = Bool[1 1; 0 1; 1 1]
+        module_index_per_gene_per_block = UInt8[1 1; 1 2; 3 2; 3 3; 0 0; 2 1]
+        mean_linear_fraction_in_environment_cells_per_module_per_block = Float32[0.3 0.2; 0.5 0.4; 0.2 0.1]
+        std_linear_fraction_in_environment_cells_per_module_per_block = Float32[0.1 0.2; 0.2 0.1; 0.05 0.3]
+        std_fraction_regularization_per_block = Float32[0.01, 0.02]
+        scoring = FoundModulesScoring(;
+            is_found_per_module_per_block,
+            module_index_per_gene_per_block,
+            mean_linear_fraction_in_environment_cells_per_module_per_block,
+            std_linear_fraction_in_environment_cells_per_module_per_block,
+            std_fraction_regularization_per_block,
+        )
+        block_cell_indices_per_block = [findall(block_index_per_cell .== block_index) for block_index in 1:n_blocks]
+
+        results_per_index_type = map((block_index_per_cell, UInt8.(block_index_per_cell))) do block_index_per_cell
+            return compute_z_score_and_module_UMIs_per_found_module_per_block_cell_per_block(;
+                scoring,
+                block_index_per_cell,
+                block_cell_indices_per_block,
                 UMIs_per_gene_per_cell,
                 total_UMIs_per_cell,
-                is_found_per_module,
-                found_position_per_gene,
-                indices_of_region_cells = indices,
-                mean_linear_fraction_in_environment_cells_per_module = Float32[0.3, 0.5, 0.2],
-                std_linear_fraction_in_environment_cells_per_module = Float32[0.1, 0.2, 0.05],
-                std_fraction_regularization = 0.01,
             )
-            push!(z_score_per_found_module_per_region_cell_per_index_type, z_score_per_found_module_per_region_cell)
         end
-        @test z_score_per_found_module_per_region_cell_per_index_type[2] ==
-              z_score_per_found_module_per_region_cell_per_index_type[1]
+        @test results_per_index_type[2] == results_per_index_type[1]
+
+        block_position_per_cell,
+        z_score_per_found_module_per_block_cell_per_block,
+        module_UMIs_per_found_module_per_block_cell_per_block = results_per_index_type[1]
+        for block_index in 1:n_blocks
+            found_module_indices = findall(is_found_per_module_per_block[:, block_index])
+            for (block_cell_position, cell_index) in enumerate(block_cell_indices_per_block[block_index])
+                @test block_position_per_cell[cell_index] == block_cell_position
+                for (found_position, module_index) in enumerate(found_module_indices)
+                    module_UMIs = sum(
+                        UMIs_per_gene_per_cell[gene_index, cell_index] for gene_index in 1:6 if
+                        module_index_per_gene_per_block[gene_index, block_index] == module_index
+                    )
+                    @test module_UMIs_per_found_module_per_block_cell_per_block[block_index][
+                        found_position,
+                        block_cell_position,
+                    ] == module_UMIs
+                    @test z_score_per_found_module_per_block_cell_per_block[block_index][
+                        found_position,
+                        block_cell_position,
+                    ] == Float32(
+                        regularized_module_z_score(
+                            module_UMIs,
+                            total_UMIs_per_cell[cell_index],
+                            mean_linear_fraction_in_environment_cells_per_module_per_block[module_index, block_index],
+                            std_linear_fraction_in_environment_cells_per_module_per_block[module_index, block_index],
+                            std_fraction_regularization_per_block[block_index],
+                        ),
+                    )
+                end
+            end
+        end
+        @test all(block_position_per_cell[block_index_per_cell .== 0] .== 0)
+
+        # Summing the module UMIs alone gives the same UMIs.
+        @test compute_module_UMIs_per_found_module_per_block_cell_per_block(;
+            found_modules = FoundModules(; is_found_per_module_per_block, module_index_per_gene_per_block),
+            block_index_per_cell,
+            block_cell_indices_per_block,
+            UMIs_per_gene_per_cell,
+        ) == (block_position_per_cell, module_UMIs_per_found_module_per_block_cell_per_block)
+
+        # The found position of each gene in each block, of the smallest unsigned type that holds them.
+        found_modules = FoundModules(; is_found_per_module_per_block, module_index_per_gene_per_block)
+        found_position_per_gene_per_block = found_modules.found_position_per_gene_per_block
+        @test eltype(found_position_per_gene_per_block) == UInt8
+        @test found_position_per_gene_per_block == [1 1; 1 2; 2 2; 2 3; 0 0; 0 1]
+        for (n_modules, found_position_type) in ((256, UInt16), (65_536, UInt32))
+            found_position_per_gene_per_block = FoundModules(;
+                is_found_per_module_per_block = fill(true, n_modules, 1),
+                module_index_per_gene_per_block = reshape(collect(n_modules:-1:1), n_modules, 1),
+            ).found_position_per_gene_per_block
+            @test eltype(found_position_per_gene_per_block) == found_position_type
+            @test vec(found_position_per_gene_per_block) == n_modules:-1:1
+        end
     end
 
     nested_test("compute_punctuated_distance_z_score_per_point") do

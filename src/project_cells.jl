@@ -699,7 +699,7 @@ function fill_found_module_position_per_module_gene!(
 end
 
 # The z-scores of the query cell in the found modules of a block. This is the formula of
-# `compute_z_score_per_found_module_per_region_cell!`, for a single cell.
+# `compute_cell_z_score_per_found_module!`, for a query cell.
 function compute_z_score_per_found_module_of_query_cell!(
     projection_atlas::ProjectionAtlas;
     block_index::Integer,
