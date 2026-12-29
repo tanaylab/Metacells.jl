@@ -1,0 +1,1179 @@
+
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="referrer" content="no-referrer"/>
+<title>Sharpen Metacells · Metacells.jl v0.1.0
+</title>
+<meta name="title" content="Sharpen Metacells · Metacells.jl v0.1.0"/>
+<meta property="og:title" content="Sharpen Metacells · Metacells.jl v0.1.0"/>
+<meta property="twitter:title" content="Sharpen Metacells · Metacells.jl v0.1.0"/>
+<meta name="description" content="Documentation for Metacells.jl v0.1.0."/>
+<meta property="og:description" content="Documentation for Metacells.jl v0.1.0."/>
+<meta property="twitter:description" content="Documentation for Metacells.jl v0.1.0."/>
+<script data-outdated-warner src="assets/warner.js">
+</script>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/>
+<script>documenterBaseURL="."
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="assets/documenter.js">
+</script>
+<script src="search_index.js">
+</script>
+<script src="siteinfo.js">
+</script>
+<script src="../versions.js">
+</script>
+<link class="docs-theme-link" rel="stylesheet" type="text/css" href="assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/>
+<link class="docs-theme-link" rel="stylesheet" type="text/css" href="assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/>
+<link class="docs-theme-link" rel="stylesheet" type="text/css" href="assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/>
+<link class="docs-theme-link" rel="stylesheet" type="text/css" href="assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/>
+<link class="docs-theme-link" rel="stylesheet" type="text/css" href="assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/>
+<link class="docs-theme-link" rel="stylesheet" type="text/css" href="assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/>
+<script src="assets/themeswap.js">
+</script>
+</head>
+<body>
+<div id="documenter">
+<nav class="docs-sidebar">
+<div class="docs-package-name">
+<span class="docs-autofit">
+<a href="index.html">Metacells.jl v0.1.0
+</a>
+</span>
+</div>
+<button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)
+</button>
+<ul class="docs-menu">
+<li>
+<a class="tocitem" href="index.html">Metacells
+</a>
+</li>
+<li>
+<a class="tocitem" href="gmara.html">Gmara
+</a>
+</li>
+<li>
+<a class="tocitem" href="contracts.html">Contracts
+</a>
+</li>
+<li>
+<a class="tocitem" href="analyze_cells.html">Analyze Cells
+</a>
+</li>
+<li>
+<a class="tocitem" href="analyze_metacells.html">Analyze Metacells
+</a>
+</li>
+<li>
+<a class="tocitem" href="analyze_genes.html">Analyze Genes
+</a>
+</li>
+<li>
+<a class="tocitem" href="compute_blocks.html">Compute Blocks
+</a>
+</li>
+<li>
+<a class="tocitem" href="analyze_blocks.html">Analyze Blocks
+</a>
+</li>
+<li>
+<a class="tocitem" href="compute_modules.html">Compute Modules
+</a>
+</li>
+<li>
+<a class="tocitem" href="analyze_modules.html">Analyze Modules
+</a>
+</li>
+<li class="is-active">
+<a class="tocitem" href="sharpen_metacells.html">Sharpen Metacells
+</a>
+<ul class="internal">
+<li>
+<a class="tocitem" href="#Index">
+<span>Index
+</span>
+</a>
+</li>
+</ul>
+</li>
+<li>
+<a class="tocitem" href="project_cells.html">Project Cells
+</a>
+</li>
+<li>
+<a class="tocitem" href="focus.html">Focus
+</a>
+</li>
+<li>
+<a class="tocitem" href="pipeline.html">Pipeline
+</a>
+</li>
+<li>
+<a class="tocitem" href="anndata_format.html">AnnData Format
+</a>
+</li>
+<li>
+<a class="tocitem" href="defaults.html">Defaults
+</a>
+</li>
+</ul>
+<div class="docs-version-selector field has-addons">
+<div class="control">
+<span class="docs-label button is-static is-size-7">Version
+</span>
+</div>
+<div class="docs-selector control is-expanded">
+<div class="select is-fullwidth is-size-7">
+<select id="documenter-version-selector">
+</select>
+</div>
+</div>
+</div>
+</nav>
+<div class="docs-main">
+<header class="docs-navbar">
+<a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#">
+</a>
+<nav class="breadcrumb">
+<ul class="is-hidden-mobile">
+<li class="is-active">
+<a href="sharpen_metacells.html">Sharpen Metacells
+</a>
+</li>
+</ul>
+<ul class="is-hidden-tablet">
+<li class="is-active">
+<a href="sharpen_metacells.html">Sharpen Metacells
+</a>
+</li>
+</ul>
+</nav>
+<div class="docs-right">
+<a class="docs-navbar-link" href="https://github.com/tanaylab/Metacells.jl/blob/main{path}?plain=1#L{line}" title="View the repository on GitHub">
+<span class="docs-icon fa-brands">
+</span>
+<span class="docs-label is-hidden-touch">GitHub
+</span>
+</a>
+<a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings">
+</a>
+<a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings">
+</a>
+</div>
+</header>
+<article class="content" id="documenter-page">
+<h1 id="Sharpen-Metacells">
+<a class="docs-heading-anchor" href="#Sharpen-Metacells">Sharpen Metacells
+</a>
+<a id="Sharpen-Metacells-1">
+</a>
+<a class="docs-heading-anchor-permalink" href="#Sharpen-Metacells" title="Permalink">
+</a>
+</h1>
+<article>
+<details class="docstring" open="true">
+<summary id="Metacells.SharpenMetacells">
+<a class="docstring-binding" href="#Metacells.SharpenMetacells">
+<code>Metacells.SharpenMetacells
+</code>
+</a> — 
+<span class="docstring-category">Module
+</span>
+</summary>
+<section>
+<div>
+<p>Compute &quot;better&quot; metacells based on the local linear model approximating the manifold.
+</p>
+</div>
+</section>
+</details>
+</article>
+<article>
+<details class="docstring" open="true">
+<summary id="Metacells.SharpenMetacells.sharpen_metacells!">
+<a class="docstring-binding" href="#Metacells.SharpenMetacells.sharpen_metacells!">
+<code>Metacells.SharpenMetacells.sharpen_metacells!
+</code>
+</a> — 
+<span class="docstring-category">Function
+</span>
+</summary>
+<section>
+<div>
+<pre>
+<code class="language-julia hljs">function sharpen_metacells!(;
+    sharp_daf::DafWriter,
+    prev_daf::DafReader,
+    prefix::AbstractString = ```&quot;M&quot;```,
+    min_cells_in_metacell::Integer = ```12```,
+    max_cells_in_metacell::Integer = ```800```,
+    target_cell_total_UMIs_quantile::AbstractFloat = ```0.25```,
+    min_metacell_total_UMIs::Integer = ```40000```,
+    min_migration_likelihood::AbstractFloat = ```1.5```,
+    max_cells_dispersion_in_metacell::AbstractFloat = ```3.0```,
+    min_cells_dispersion_in_metacell::AbstractFloat = ```1.0```,
+    normalized_UMIs_quantile::AbstractFloat = ```0.25```,
+    min_module_UMIs::Integer = ```9```,
+    kmeans_rounds::Integer = ```10```,
+    sharpening_round::Integer,
+    improvement_half_life::Maybe{Integer} = ```2```,
+    gene_fraction_regularization::AbstractFloat = ```0.0001```,
+    std_UMIs_regularization::AbstractFloat = ```2.0```,
+    min_outlier_fold::AbstractFloat = ```2.0```,
+    min_foreign_outlier_fold::AbstractFloat = ```3.0```,
+    outlier_UMIs_regularization::AbstractFloat = ```2.0```,
+    outlier_min_significant_UMIs::Integer = ```40```,
+    max_modules_z_score::AbstractFloat = ```4.0```,
+    rng::AbstractRNG = default_rng(),
+    overwrite::Bool = ```false```,
+)::Nothing
+</code>
+</pre>
+<p>Given a 
+<code>prev_daf
+</code> metacells repository with a blocks structure and local gene modules that describe the cell state manifold, compute a 
+<code>sharp_daf
+</code> metacells repository, which hopefully more faithfully captures this manifold.
+</p>
+<ol>
+<li>We cluster using K-means all the cells in each neighborhood using the z-score of the expression of the modules of that neighborhood. The z-score compares the module&#39;s linear fraction in the cell to the mean and the standard deviation of the module&#39;s linear fraction in the cells of the block&#39;s environment. It is regularized - we move the difference from the mean away from zero by 
+<code>std_fraction_regularization
+</code>, and increase the standard deviation by it - so that modules with a tiny standard deviation will not turn single-UMI noise into a large z-score. This regularization is specified in UMIs (
+<code>std_UMIs_regularization
+</code>) and is converted to a linear fraction by dividing it by the mean total UMIs of a cell in the block&#39;s neighborhood. The number of clusters is the number of previous round&#39;s metacells in that neighborhood.
+</li>
+<li>We assign to each cluster the previous round&#39;s block which is most frequent in the cluster cells. Cells of the block whose neighborhood this is, which belong to a cluster that is assigned to a different block, and which also belong to a cluster of that block in the neighborhood of that block, are migrated to that block, but only if the enrichment of the cells of that block in the cluster is at least 
+<code>min_migration_likelihood
+</code> times what would be expected assuming random clustering based on the relative sizes of the two blocks.
+</li>
+<li>Having finalized the block to which each cell belongs to, we cluster all the cells in each block using K-means using the modules of the neighborhood of that block. We start with the expected number of metacells in that block (based on the mean number of cells per metacell in the previous round&#39;s block) and adjust the number of clusters to try and enforce the sizes of the clusters - not more than twice that mean, no more than 
+<code>max_cells_in_metacell
+</code>, and no less than 
+<code>min_cells_in_metacell
+</code>. A cluster is also considered too-large if it is larger than 
+<code>max_cells_in_metacell
+</code>, if its maximal 
+<code>cells_dispersion
+</code> (across the block&#39;s modules) is above 
+<code>max_cells_dispersion_in_metacell
+</code>, and too-small if its maximal 
+<code>cells_dispersion
+</code> is below 
+<code>min_cells_dispersion_in_metacell
+</code>. In edge cases we dissolve too-small clusters, relocating each of their cells to the nearest surviving cluster, by the distance to the cluster&#39;s center in the same module z-score space K-means clustered them in. A block&#39;s last cluster is never dissolved, so every clustered cell always ends up in some cluster. We increase the number of target metacells for every input metacell whose maximal 
+<code>cells_dispersion
+</code> is above 
+<code>max_cells_dispersion_in_metacell
+</code>. This still leaves us with multiple possible numbers of clusters for the block; we break the tie using a prediction of the mean correlation, across the pertinent (non-lateral) marker genes of each (previous round&#39;s) neighborhood, between each cell&#39;s log gene fraction and the punctuated (leave-one-out) log fraction of the same gene in the metacell we are considering placing the cell in. This is the measure reported by 
+<a href="contracts.html#Metacells.Contracts.matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block">
+<code>matrix_of_correlation_between_neighborhood_cells_and_punctuated_metacells_per_gene_per_block
+</code>
+</a>, evaluated against the previous round&#39;s neighborhoods. To stabilize the choice as sharpening proceeds, a candidate whose number of clusters differs from the expected number must improve this prediction by an extra 
+<code>cooldown_margin
+</code> for each cluster of difference. The 
+<code>sharpening_round
+</code> is 1-based: the first sharpening round (
+<code>sharpening_round == 1
+</code>) applies no cooldown (the plain correlation tie-break), and for each later round the margin&#39;s distance from its maximum halves every 
+<code>improvement_half_life
+</code> rounds. Passing 
+<code>improvement_half_life == nothing
+</code> disables the cooldown entirely.
+</li>
+<li>We detect the outlier cells and eject them from their metacell. For each cell in each metacell, and for every found module instance in the previous round&#39;s repository (across all blocks, not just the modules of the cell&#39;s own region), we compare the actual UMIs of the module&#39;s genes in the cell to the expected UMIs. The expectation is punctuated - the module&#39;s linear fraction in the cell&#39;s metacell excluding the cell itself, times the cell&#39;s total UMIs - so a strong outlier cannot inflate its own baseline. The comparison is a fold factor 
+<code>log2((actual + outlier_UMIs_regularization) / (expected + outlier_UMIs_regularization))
+</code>, using a strong UMIs regularization so low-count modules do not trigger. The fold is absolute, so a cell with too few UMIs of a module is an outlier as well as a cell with too many. A fold counts only if the actual plus the expected UMIs are at least 
+<code>outlier_min_significant_UMIs
+</code>. A counted fold flags the cell if it exceeds 
+<code>min_outlier_fold
+</code> for a module instance of the block of the cell&#39;s metacell, or 
+<code>min_foreign_outlier_fold
+</code> for a module instance of any other block. A flagged cell is an outlier: it loses its metacell, and we record the certificate (the metacell it was ejected from, the previous round&#39;s block and module that flagged it, and the expected and actual UMIs) of the flagging module instance that most deviates. A cell is also an outlier if its modules z score exceeds 
+<code>max_modules_z_score
+</code>. This is the distance of the cell from its metacell&#39;s center, in the module z-score space of its block, compared with the mean and standard deviation of the distances of the metacell&#39;s other cells. It is punctuated too: the center is that of the metacell&#39;s other cells. A cell flagged only by its modules z score has no module certificate (the previous round&#39;s block and module that flagged it are empty, and its expected and actual UMIs are zero). Ejecting the outliers can drop a metacell below 
+<code>min_cells_in_metacell
+</code>; we dissolve such a metacell, relocate all its cells to the nearest surviving metacell of its block (by the same module z-score distance used above), and detect the outliers again - so a cell forced into a metacell it does not fit is caught. This repeats until no metacell is dissolved. When all the metacells of a block would be dissolved, the largest gets one chance to absorb the others&#39; cells; a block&#39;s single metacell below 
+<code>min_cells_in_metacell
+</code> is dissolved, leaving the block&#39;s cells with no metacell. So every final metacell has at least 
+<code>min_cells_in_metacell
+</code> cells, and every outlier&#39;s certificate names a metacell that survives.
+</li>
+<li>The final clusters are the sharp metacells. We name them using the 
+<code>prefix
+</code>. The prefixes 
+<a href="pipeline.html#Metacells.Pipeline.sharpening_rounds">
+<code>sharpening_rounds
+</code>
+</a> gives each round are one way to choose it.
+</li>
+</ol>
+<p>Whenever we call K-means we repeat the call 
+<code>kmeans_rounds
+</code> times and pick the best result.
+</p>
+<p>Choosing between the candidate clusterings of the blocks reads the UMIs of the cells&#39; pertinent markers many times. One sweep over the UMIs of the cells keeps these in memory.
+</p>
+<p>
+<strong>Sharpened Metacells
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>gene
+</strong> (required): Sequenced genes.
+</p>
+<p>
+<strong>Outputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>metacell
+</strong> (created): Minimal-sized groups of cells for robust point estimates.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ metacell
+</strong>::AbstractString (created): The unique metacell each cell belongs to.
+</p>
+<p>
+<strong>metacell @ prev_block
+</strong>::AbstractString (created): The unique previous round&#39;s block each sharpened metacell belongs to.
+</p>
+<p>
+<strong>cell @ prev
+<em>block.outlier
+</em>in
+</strong>::AbstractString (created): The previous round&#39;s block each outlier cell was clustered in.
+</p>
+<p>
+<strong>cell @ metacell.outlier_in
+</strong>::AbstractString (created): The metacell each outlier cell was ejected from.
+</p>
+<p>
+<strong>cell @ prev
+<em>block.outlier
+</em>by
+</strong>::AbstractString (created): The previous round&#39;s block whose found module most strongly deviates in each outlier cell.
+</p>
+<p>
+<strong>cell @ prev
+<em>module.outlier
+</em>by
+</strong>::AbstractString (created): The found module that most strongly deviates in each outlier cell.
+</p>
+<p>
+<strong>cell @ outlier
+<em>expected
+</em>UMIs
+</strong>::Union{Float32, Float64} (created): The expected UMIs of the outlier module&#39;s genes in each outlier cell.
+</p>
+<p>
+<strong>cell @ outlier
+<em>actual
+</em>UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The actual UMIs of the outlier module&#39;s genes in each outlier cell.
+</p>
+<p>
+<strong>Matrices
+</strong>
+</p>
+<p>
+<strong>gene, metacell @ UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The total number of UMIs of each gene in the cells of each metacell.
+</p>
+<p>
+<strong>Original Metacells
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>metacell
+</strong> (required): Minimal-sized groups of cells for robust point estimates.
+</p>
+<p>
+<strong>block
+</strong> (required): Distinct groups of metacells with &quot;very close&quot; cell state.
+</p>
+<p>
+<strong>gene
+</strong> (required): Sequenced genes.
+</p>
+<p>
+<strong>module
+</strong> (required): Groups of non-lateral genes that together predict the rest of the genes at a specific region of the manifold.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ total_UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of UMIs of all the non-excluded genes in each cell.
+</p>
+<p>
+<strong>cell @ is
+<em>base
+</em>outlier
+</strong>::Bool (required): A mask of cells that were outliers at the original input.
+</p>
+<p>
+<strong>cell @ is_excluded
+</strong>::Bool (required): A mask of cells that are totally excluded from the analysis.
+</p>
+<p>
+<strong>cell @ metacell
+</strong>::AbstractString (required): The unique metacell each cell belongs to.
+</p>
+<p>
+<strong>cell @ block.closest
+<em>by
+</em>pertinent_markers
+</strong>::AbstractString (required): The block each cell is closest to considering only the non-lateral marker genes.
+</p>
+<p>
+<strong>metacell @ block
+</strong>::AbstractString (required): The unique block each metacell belongs to.
+</p>
+<p>
+<strong>block @ n_cells
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of cells in each block.
+</p>
+<p>
+<strong>block @ n_metacells
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of metacells in each block.
+</p>
+<p>
+<strong>block @ n_modules
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of found modules in each block.
+</p>
+<p>
+<strong>block @ n
+<em>neighborhood
+</em>cells
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of cells in the metacells in each block&#39;s neighborhood.
+</p>
+<p>
+<strong>block @ total
+<em>neighborhood
+</em>UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The total number of non-excluded gene UMIs in the cells in the metacells in each block&#39;s neighborhood.
+</p>
+<p>
+<strong>gene @ is_lateral
+</strong>::Bool (required): A mask of genes that are lateral to the biological behaviors of interest.
+</p>
+<p>
+<strong>Matrices
+</strong>
+</p>
+<p>
+<strong>gene, cell @ UMIs
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of UMIs collected for each gene for each cell. It must be stored sparse.
+</p>
+<p>
+<strong>module, metacell @ cells_dispersion
+</strong>::Union{Float32, Float64} (required): The ratio between the actual standard deviation of the (normalized) UMIs of each gene module in the cells of each metacell, and the expected standard deviation assuming all the noise is technical multinomial sampling noise.
+</p>
+<p>
+<strong>block, gene @ module
+</strong>::AbstractString (required): The module each gene belongs to in each block.
+</p>
+<p>
+<strong>block, module @ is_found
+</strong>::Bool (required): A mask of the modules that were found for each block.
+</p>
+<p>
+<strong>block, block @ is
+<em>in
+</em>neighborhood
+</strong>::Bool (required): For each (column) block, whether each (row) block is in its immediate neighborhood.
+</p>
+<p>
+<strong>gene, block @ is
+<em>neighborhood
+</em>marker
+</strong>::Bool (required): A mask of genes that distinguish between cell states in each block&#39;s neighborhood.
+</p>
+<p>
+<strong>block, module @ mean
+<em>linear
+</em>fraction
+<em>in
+</em>environment_cells
+</strong>::Union{Float32, Float64} (required): The mean of the linear fraction of each module in the cells of the environment of each block.
+</p>
+<p>
+<strong>block, module @ std
+<em>linear
+</em>fraction
+<em>in
+</em>environment_cells
+</strong>::Union{Float32, Float64} (required): The standard deviation of the linear fraction of each module in the cells of the environment of each block.
+</p>
+</div>
+</section>
+</details>
+</article>
+<article>
+<details class="docstring" open="true">
+<summary id="Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_per_block!">
+<a class="docstring-binding" href="#Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_per_block!">
+<code>Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_per_block!
+</code>
+</a> — 
+<span class="docstring-category">Function
+</span>
+</summary>
+<section>
+<div>
+<pre>
+<code class="language-julia hljs">compute_matrix_of_n_cells_per_prev_block_per_block!(;
+    other_daf::DafWriter,
+    prev_daf::DafReader,
+    overwrite::Bool = false,
+)::Nothing
+</code>
+</pre>
+<p>Compute and set 
+<a href="contracts.html#Metacells.Contracts.matrix_of_n_cells_per_prev_block_per_block">
+<code>matrix_of_n_cells_per_prev_block_per_block
+</code>
+</a>. This counts, for each pair of a 
+<code>prev_daf
+</code> block and an 
+<code>other_daf
+</code> block, the cells that are grouped in both. This will also copy 
+<a href="contracts.html#Metacells.Contracts.prev_block_axis">
+<code>prev_block_axis
+</code>
+</a> from the 
+<code>prev_daf
+</code> into the 
+<code>other_daf
+</code> if needed.
+</p>
+<p>
+<strong>Other
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>metacell
+</strong> (required): Minimal-sized groups of cells for robust point estimates.
+</p>
+<p>
+<strong>block
+</strong> (required): Distinct groups of metacells with &quot;very close&quot; cell state.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ metacell
+</strong>::AbstractString (required): The unique metacell each cell belongs to.
+</p>
+<p>
+<strong>metacell @ block
+</strong>::AbstractString (required): The unique block each metacell belongs to.
+</p>
+<p>
+<strong>Outputs
+</strong>
+</p>
+<p>
+<strong>Matrices
+</strong>
+</p>
+<p>
+<strong>prev
+<em>block, block @ n
+</em>cells
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The number of cells in each block that existed in each previous-round block.
+</p>
+<p>
+<strong>Previous
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>metacell
+</strong> (required): Minimal-sized groups of cells for robust point estimates.
+</p>
+<p>
+<strong>block
+</strong> (required): Distinct groups of metacells with &quot;very close&quot; cell state.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ metacell
+</strong>::AbstractString (required): The unique metacell each cell belongs to.
+</p>
+<p>
+<strong>metacell @ block
+</strong>::AbstractString (required): The unique block each metacell belongs to.
+</p>
+</div>
+</section>
+</details>
+</article>
+<article>
+<details class="docstring" open="true">
+<summary id="Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_type_per_block_type!">
+<a class="docstring-binding" href="#Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_type_per_block_type!">
+<code>Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_type_per_block_type!
+</code>
+</a> — 
+<span class="docstring-category">Function
+</span>
+</summary>
+<section>
+<div>
+<pre>
+<code class="language-julia hljs">compute_matrix_of_n_cells_per_prev_block_type_per_block_type!(;
+    other_daf::DafWriter,
+    prev_daf::DafReader,
+    overwrite::Bool = false,
+)::Nothing
+</code>
+</pre>
+<p>Compute and set 
+<a href="contracts.html#Metacells.Contracts.matrix_of_n_cells_per_prev_block_type_per_block_type">
+<code>matrix_of_n_cells_per_prev_block_type_per_block_type
+</code>
+</a>. This counts, for each pair of a previous-round block type and an 
+<code>other_daf
+</code> block type, the cells that are of both. The block type of a cell is the type of the block of the metacell of the cell, so it reflects this repository&#39;s blocks rather than any per-cell type annotation. The (shared) 
+<a href="contracts.html#Metacells.Contracts.type_axis">
+<code>type_axis
+</code>
+</a> must be identical between the 
+<code>prev_daf
+</code> and the 
+<code>other_daf
+</code>.
+</p>
+<p>
+<strong>Other
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>metacell
+</strong> (required): Minimal-sized groups of cells for robust point estimates.
+</p>
+<p>
+<strong>block
+</strong> (required): Distinct groups of metacells with &quot;very close&quot; cell state.
+</p>
+<p>
+<strong>type
+</strong> (required): Distinct named biological cell states.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ metacell
+</strong>::AbstractString (required): The unique metacell each cell belongs to.
+</p>
+<p>
+<strong>metacell @ block
+</strong>::AbstractString (required): The unique block each metacell belongs to.
+</p>
+<p>
+<strong>block @ type
+</strong>::AbstractString (required): The type each block belongs to.
+</p>
+<p>
+<strong>Outputs
+</strong>
+</p>
+<p>
+<strong>Matrices
+</strong>
+</p>
+<p>
+<strong>type, type @ n
+<em>cells
+</em>by_block
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The number of cells that were of each block type in the previous round and of each block type in the new.
+</p>
+<p>
+<strong>Previous
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>metacell
+</strong> (required): Minimal-sized groups of cells for robust point estimates.
+</p>
+<p>
+<strong>block
+</strong> (required): Distinct groups of metacells with &quot;very close&quot; cell state.
+</p>
+<p>
+<strong>type
+</strong> (required): Distinct named biological cell states.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ metacell
+</strong>::AbstractString (required): The unique metacell each cell belongs to.
+</p>
+<p>
+<strong>metacell @ block
+</strong>::AbstractString (required): The unique block each metacell belongs to.
+</p>
+<p>
+<strong>block @ type
+</strong>::AbstractString (required): The type each block belongs to.
+</p>
+</div>
+</section>
+</details>
+</article>
+<article>
+<details class="docstring" open="true">
+<summary id="Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_metacell_type_per_metacell_type!">
+<a class="docstring-binding" href="#Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_metacell_type_per_metacell_type!">
+<code>Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_metacell_type_per_metacell_type!
+</code>
+</a> — 
+<span class="docstring-category">Function
+</span>
+</summary>
+<section>
+<div>
+<pre>
+<code class="language-julia hljs">compute_matrix_of_n_cells_per_prev_metacell_type_per_metacell_type!(;
+    other_daf::DafWriter,
+    prev_daf::DafReader,
+    overwrite::Bool = false,
+)::Nothing
+</code>
+</pre>
+<p>Compute and set 
+<a href="contracts.html#Metacells.Contracts.matrix_of_n_cells_per_prev_metacell_type_per_metacell_type">
+<code>matrix_of_n_cells_per_prev_metacell_type_per_metacell_type
+</code>
+</a>. This counts, for each pair of a previous-round metacell type and an 
+<code>other_daf
+</code> metacell type, the cells that are of both. The metacell type of a cell is the type of the metacell of the cell. The (shared) 
+<a href="contracts.html#Metacells.Contracts.type_axis">
+<code>type_axis
+</code>
+</a> must be identical between the 
+<code>prev_daf
+</code> and the 
+<code>other_daf
+</code>.
+</p>
+<p>
+<strong>Other
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>metacell
+</strong> (required): Minimal-sized groups of cells for robust point estimates.
+</p>
+<p>
+<strong>type
+</strong> (required): Distinct named biological cell states.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ metacell
+</strong>::AbstractString (required): The unique metacell each cell belongs to.
+</p>
+<p>
+<strong>metacell @ type
+</strong>::AbstractString (required): The type each metacell belongs to.
+</p>
+<p>
+<strong>Outputs
+</strong>
+</p>
+<p>
+<strong>Matrices
+</strong>
+</p>
+<p>
+<strong>type, type @ n
+<em>cells
+</em>by_metacell
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The number of cells that were of each metacell type in the previous round and of each metacell type in the new.
+</p>
+<p>
+<strong>Previous
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>cell
+</strong> (required): Sequenced single cells.
+</p>
+<p>
+<strong>metacell
+</strong> (required): Minimal-sized groups of cells for robust point estimates.
+</p>
+<p>
+<strong>type
+</strong> (required): Distinct named biological cell states.
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>cell @ metacell
+</strong>::AbstractString (required): The unique metacell each cell belongs to.
+</p>
+<p>
+<strong>metacell @ type
+</strong>::AbstractString (required): The type each metacell belongs to.
+</p>
+</div>
+</section>
+</details>
+</article>
+<article>
+<details class="docstring" open="true">
+<summary id="Metacells.SharpenMetacells.compute_vector_of_global_flow_order_per_type!">
+<a class="docstring-binding" href="#Metacells.SharpenMetacells.compute_vector_of_global_flow_order_per_type!">
+<code>Metacells.SharpenMetacells.compute_vector_of_global_flow_order_per_type!
+</code>
+</a> — 
+<span class="docstring-category">Function
+</span>
+</summary>
+<section>
+<div>
+<pre>
+<code class="language-julia hljs">compute_vector_of_global_flow_order_per_type!(;
+    final_daf::DafReader,
+    daf_per_round::AbstractVector{&lt;:DafReader},
+    output_daf::DafWriter,
+    restarts::Integer = 20,
+    rng::AbstractRNG = default_rng(),
+    overwrite::Bool = false,
+)::Nothing
+</code>
+</pre>
+<p>Compute and set 
+<a href="contracts.html#Metacells.Contracts.vector_of_global_flow_order_per_type">
+<code>vector_of_global_flow_order_per_type
+</code>
+</a>, a global order of the types minimizing the total weighted crossings of the type flow across the sharpening rounds.
+</p>
+<p>The 
+<code>daf_per_round
+</code> are the repositories of the earlier rounds (rounds 0 to N-1) and 
+<code>final_daf
+</code> is the last round (round N); together they form the full sequence of rounds 0 to N, which must all share the same 
+<code>type
+</code> axis. For each consecutive pair of rounds we read both the 
+<a href="contracts.html#Metacells.Contracts.matrix_of_n_cells_per_prev_block_type_per_block_type">
+<code>matrix_of_n_cells_per_prev_block_type_per_block_type
+</code>
+</a> and the 
+<a href="contracts.html#Metacells.Contracts.matrix_of_n_cells_per_prev_metacell_type_per_metacell_type">
+<code>matrix_of_n_cells_per_prev_metacell_type_per_metacell_type
+</code>
+</a> (the type flow from the previous round, by block type and by metacell type) from the later round&#39;s repository, that is, from every repository except the first (round 0 has no previous round). Both matrices of a transition count the same cells, so they contribute crossings at the same scale. We minimize the total crossings of both using random-restart hill climbing (
+<code>restarts
+</code> restarts, since the problem is NP-hard) and write the resulting order into 
+<code>output_daf
+</code>, which is typically the prev repository shared by all the rounds, so that they all see the same order.
+</p>
+<p>
+<strong>Rounds
+</strong>
+</p>
+<p>The contract below is that of 
+<code>final_daf
+</code>. Each of the other repositories satisfies the same contract, except that the two 
+<code>n_cells
+</code> matrices are absent from the first (round 0).
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>type
+</strong> (required): Distinct named biological cell states.
+</p>
+<p>
+<strong>Matrices
+</strong>
+</p>
+<p>
+<strong>type, type @ n
+<em>cells
+</em>by_block
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of cells that were of each block type in the previous round and of each block type in the new.
+</p>
+<p>
+<strong>type, type @ n
+<em>cells
+</em>by_metacell
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (required): The number of cells that were of each metacell type in the previous round and of each metacell type in the new.
+</p>
+<p>
+<strong>Order
+</strong>
+</p>
+<p>
+<strong>Inputs
+</strong>
+</p>
+<p>
+<strong>Axes
+</strong>
+</p>
+<p>
+<strong>type
+</strong> (required): Distinct named biological cell states.
+</p>
+<p>
+<strong>Outputs
+</strong>
+</p>
+<p>
+<strong>Vectors
+</strong>
+</p>
+<p>
+<strong>type @ global
+<em>flow
+</em>order
+</strong>::Union{UInt16, UInt32, UInt64, UInt8} (created): The position of each type in a global ordering minimizing the weighted crossings between consecutive rounds.
+</p>
+</div>
+</section>
+</details>
+</article>
+<h2 id="Index">
+<a class="docs-heading-anchor" href="#Index">Index
+</a>
+<a id="Index-1">
+</a>
+<a class="docs-heading-anchor-permalink" href="#Index" title="Permalink">
+</a>
+</h2>
+<ul>
+<li>
+<a href="sharpen_metacells.html#Metacells.SharpenMetacells">
+<code>Metacells.SharpenMetacells
+</code>
+</a>
+</li>
+<li>
+<a href="sharpen_metacells.html#Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_per_block!">
+<code>Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_per_block!
+</code>
+</a>
+</li>
+<li>
+<a href="sharpen_metacells.html#Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_type_per_block_type!">
+<code>Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_block_type_per_block_type!
+</code>
+</a>
+</li>
+<li>
+<a href="sharpen_metacells.html#Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_metacell_type_per_metacell_type!">
+<code>Metacells.SharpenMetacells.compute_matrix_of_n_cells_per_prev_metacell_type_per_metacell_type!
+</code>
+</a>
+</li>
+<li>
+<a href="sharpen_metacells.html#Metacells.SharpenMetacells.compute_vector_of_global_flow_order_per_type!">
+<code>Metacells.SharpenMetacells.compute_vector_of_global_flow_order_per_type!
+</code>
+</a>
+</li>
+<li>
+<a href="sharpen_metacells.html#Metacells.SharpenMetacells.sharpen_metacells!">
+<code>Metacells.SharpenMetacells.sharpen_metacells!
+</code>
+</a>
+</li>
+</ul>
+</article>
+<nav class="docs-footer">
+<a class="docs-footer-prevpage" href="analyze_modules.html">« Analyze Modules
+</a>
+<a class="docs-footer-nextpage" href="project_cells.html">Project Cells »
+</a>
+<div class="flexbox-break">
+</div>
+<p class="footer-message">Powered by 
+<a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl
+</a> and the 
+<a href="https://julialang.org/">Julia Programming Language
+</a>.
+</p>
+</nav>
+</div>
+<div class="modal" id="documenter-settings">
+<div class="modal-background">
+</div>
+<div class="modal-card">
+<header class="modal-card-head">
+<p class="modal-card-title">Settings
+</p>
+<button class="delete">
+</button>
+</header>
+<section class="modal-card-body">
+<p>
+<label class="label">Theme
+</label>
+<div class="select">
+<select id="documenter-themepicker">
+<option value="auto">Automatic (OS)
+</option>
+<option value="documenter-light">documenter-light
+</option>
+<option value="documenter-dark">documenter-dark
+</option>
+<option value="catppuccin-latte">catppuccin-latte
+</option>
+<option value="catppuccin-frappe">catppuccin-frappe
+</option>
+<option value="catppuccin-macchiato">catppuccin-macchiato
+</option>
+<option value="catppuccin-mocha">catppuccin-mocha
+</option>
+</select>
+</div>
+</p>
+<hr/>
+<p>This document was generated with 
+<a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl
+</a> version 1.20.0. Using Julia version 1.12.6.
+</p>
+</section>
+<footer class="modal-card-foot">
+</footer>
+</div>
+</div>
+</div>
+</body>
+</html>
