@@ -108,6 +108,25 @@ function expected_correlation_per_gene(
     return correlation_per_gene
 end
 
+# A repository of 4 genes, the second excluded, and 3 metacells, with UMIs stored as `is_sparse` and with the
+# `total_UMIs_per_metacell` (of the included genes).
+function linear_fraction_daf(; is_sparse::Bool, total_UMIs_per_metacell::AbstractVector{<:Integer})::MemoryDaf
+    daf = MemoryDaf(; name = "linear_fraction!")
+    add_axis!(daf, "gene", ["A", "B", "C", "D"])
+    add_axis!(daf, "metacell", ["M1", "M2", "M3"])
+    set_vector!(daf, "gene", "is_excluded", Bool[false, true, false, false])
+    UMIs_per_gene_per_metacell = UInt32[1 0 3; 2 5 0; 0 0 7; 4 1 0]
+    set_matrix!(
+        daf,
+        "gene",
+        "metacell",
+        "UMIs",
+        is_sparse ? sparse(UMIs_per_gene_per_metacell) : UMIs_per_gene_per_metacell,
+    )
+    set_vector!(daf, "metacell", "total_UMIs", total_UMIs_per_metacell)
+    return daf
+end
+
 nested_test("analyze_metacells") do
     nested_test("knn distances leave the skeleton fractions query unchanged") do
         daf = dense_skeleton_fractions_daf()
@@ -142,6 +161,37 @@ nested_test("analyze_metacells") do
         UMIs_per_gene_per_metacell = Matrix(get_matrix(daf, "gene", "metacell", "UMIs"))
         compute_matrix_of_UMIs_per_gene_per_metacell!(daf; overwrite = true)
         @test get_matrix(daf, "gene", "metacell", "UMIs") == UMIs_per_gene_per_metacell
+    end
+
+    nested_test("linear_fraction_per_gene_per_metacell") do
+        total_UMIs_per_metacell = UInt64[5, 1, 10]
+        # The fraction of each UMIs of an included gene, as `Float32` of the `Float64` quotient.
+        expected_linear_fraction_per_metacell_per_gene = Float32[
+            1/5 0 0 4/5
+            0 0 0 1/1
+            3/10 0 7/10 0
+        ]
+
+        nested_test("dense") do
+            daf = linear_fraction_daf(; is_sparse = false, total_UMIs_per_metacell)
+            compute_matrix_of_linear_fraction_per_gene_per_metacell!(daf)
+            @test Matrix(get_matrix(daf, "metacell", "gene", "linear_fraction")) ==
+                  expected_linear_fraction_per_metacell_per_gene
+        end
+
+        nested_test("sparse") do
+            daf = linear_fraction_daf(; is_sparse = true, total_UMIs_per_metacell)
+            compute_matrix_of_linear_fraction_per_gene_per_metacell!(daf)
+            @test Matrix(get_matrix(daf, "metacell", "gene", "linear_fraction")) ==
+                  expected_linear_fraction_per_metacell_per_gene
+        end
+
+        nested_test("no UMIs") do
+            daf = linear_fraction_daf(; is_sparse = true, total_UMIs_per_metacell = UInt64[5, 0, 10])
+            @test_throws "a metacell has no UMIs in the included genes" begin
+                compute_matrix_of_linear_fraction_per_gene_per_metacell!(daf)
+            end
+        end
     end
 
     nested_test("correlation_per_gene_per_gene_of_subset_of_metacells") do

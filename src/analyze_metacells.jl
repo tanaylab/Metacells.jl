@@ -245,17 +245,28 @@ $(CONTRACT)
     n_metacells = axis_length(daf, "metacell")
 
     stored_indices_of_included_genes = get_query(daf, "@ gene [ ! is_excluded ] : index")
-    stored_UMIs_per_metacell_per_included_gene = daf["@ metacell @ gene [ ! is_excluded ] :: UMIs"]
+    stored_UMIs_per_metacell_per_gene = get_matrix(daf, "metacell", "gene", "UMIs")
     stored_total_UMIs_per_metacell = get_vector(daf, "metacell", "total_UMIs")
 
     @barrier daf::DafWriter begin
         indices_of_included_genes = stored_indices_of_included_genes.array
-        UMIs_per_metacell_per_included_gene = plain_array(stored_UMIs_per_metacell_per_included_gene)
+        UMIs_per_metacell_per_gene = stored_UMIs_per_metacell_per_gene.array
         total_UMIs_per_metacell = plain_array(stored_total_UMIs_per_metacell)
+        @assert all(>(0), total_UMIs_per_metacell) "a metacell has no UMIs in the included genes"
 
         linear_fraction_per_metacell_per_gene = zeros(Float32, n_metacells, n_genes)
-        @. linear_fraction_per_metacell_per_gene[:, indices_of_included_genes] =
-            UMIs_per_metacell_per_included_gene / total_UMIs_per_metacell
+        parallel_foreach_column_wo_rng(
+            UMIs_per_metacell_per_gene;
+            columns = indices_of_included_genes,
+            name = "linear_fraction_per_metacell_per_gene",
+        ) do _, gene_index, UMIs_per_metacell
+            fill_linear_fraction_column!(
+                view(linear_fraction_per_metacell_per_gene, :, gene_index),
+                UMIs_per_metacell,
+                total_UMIs_per_metacell,
+            )
+            return nothing
+        end
         set_matrix!(
             daf,
             "metacell",
@@ -266,6 +277,29 @@ $(CONTRACT)
         )
     end
 
+    return nothing
+end
+
+# Set the `linear_fraction_per_metacell` of a gene to its `UMIs_per_metacell` divided by the `total_UMIs_per_metacell`.
+# Only the stored values of a sparse column are visited, so the others must already be zero.
+function fill_linear_fraction_column!(
+    linear_fraction_per_metacell::AbstractVector{<:AbstractFloat},
+    UMIs_per_metacell::SparseArrays.SparseVectorUnion{<:Integer},
+    total_UMIs_per_metacell::AbstractVector{<:Integer},
+)::Nothing
+    @inbounds for (metacell_index, UMIs) in
+                  zip(SparseArrays.nonzeroinds(UMIs_per_metacell), nonzeros(UMIs_per_metacell))
+        linear_fraction_per_metacell[metacell_index] = UMIs / total_UMIs_per_metacell[metacell_index]
+    end
+    return nothing
+end
+
+function fill_linear_fraction_column!(
+    linear_fraction_per_metacell::AbstractVector{<:AbstractFloat},
+    UMIs_per_metacell::AbstractVector{<:Integer},
+    total_UMIs_per_metacell::AbstractVector{<:Integer},
+)::Nothing
+    @. linear_fraction_per_metacell = UMIs_per_metacell / total_UMIs_per_metacell
     return nothing
 end
 
